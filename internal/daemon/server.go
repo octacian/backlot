@@ -22,8 +22,12 @@ import (
 // Options selects private state placement and the bounded disposable client lease.
 type Options struct {
 	// serviceReady is a process-fixture seam before API admission.
-	serviceReady      func(*service)
-	sharedCheckpoint  func(string) error
+	serviceReady     func(*service)
+	sharedCheckpoint func(string) error
+	// StartupTimeout bounds Start waiting for compatible access; zero uses five minutes.
+	StartupTimeout time.Duration
+	// StartupProgress observes elapsed startup wait; an error cancels the owned child.
+	StartupProgress   func(time.Duration) error
 	Directory         string
 	LeaseDuration     time.Duration
 	RetentionAge      time.Duration

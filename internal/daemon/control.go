@@ -19,10 +19,21 @@ func CheckAccess(directory string) error {
 	return localipc.Access(SocketPath(directory))
 }
 
+// DefaultStartupTimeout bounds background daemon recovery and the API handshake.
+const DefaultStartupTimeout = 5 * time.Minute
+
 // Start backgrounds this executable's daemon and waits for typed API connectivity.
 // A failed startup terminates/reaps only the child it created.
 func Start(ctx context.Context, options Options) (v1.DaemonStatusResponse, error) {
 	var empty v1.DaemonStatusResponse
+	if options.StartupTimeout < 0 {
+		return empty, problem("invalid_arguments", "startup-timeout must be positive")
+	}
+	if options.StartupTimeout == 0 {
+		options.StartupTimeout = DefaultStartupTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, options.StartupTimeout)
+	defer cancel()
 	if options.RetentionAttempts == 0 {
 		options.RetentionAttempts = DefaultRetentionAttempts
 	}
@@ -52,6 +63,9 @@ func Start(ctx context.Context, options Options) (v1.DaemonStatusResponse, error
 	} else if !os.IsNotExist(err) {
 		return empty, problem("permissions", "cannot inspect daemon socket")
 	}
+	if ctx.Err() != nil {
+		return empty, problem("start_cancelled", "daemon start cancelled before spawning")
+	}
 	executable, err := os.Executable()
 	if err != nil {
 		return empty, err
@@ -78,29 +92,59 @@ func Start(ctx context.Context, options Options) (v1.DaemonStatusResponse, error
 	if startErr != nil {
 		return empty, errors.Join(problem("start_failed", "cannot spawn daemon; check executable permissions"), closeErr)
 	}
-	// Startup has a finite owner. After a successful handshake this explicit
-	// background daemon is detached; it remains controlled through the socket.
-	deadline := time.NewTimer(5 * time.Second)
-	defer deadline.Stop()
+	status, waitErr := waitStartup(ctx, command, c, options)
+	return status, errors.Join(waitErr, closeErr)
+}
+
+// waitStartup owns the sole Wait call. On failure it kills and joins only the
+// spawned child; after a handshake the waiter reaps that child when it exits.
+func waitStartup(ctx context.Context, command *exec.Cmd, c *client.Client, options Options) (v1.DaemonStatusResponse, error) {
+	var empty v1.DaemonStatusResponse
+	exited := make(chan error, 1)
+	probeCtx, cancelProbe := context.WithCancel(ctx)
+	defer cancelProbe()
+	go func() {
+		err := command.Wait()
+		cancelProbe() // Interrupt an in-flight handshake when its child exits.
+		exited <- err
+	}()
+	failed := func(err error) (v1.DaemonStatusResponse, error) {
+		_ = command.Process.Kill()
+		<-exited
+		return empty, err
+	}
+	started := time.Now()
+	progress := time.NewTicker(time.Second)
+	defer progress.Stop()
 	ticker := time.NewTicker(25 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			_ = command.Process.Kill()
-			_ = command.Wait()
-			return empty, problem("start_cancelled", "daemon start cancelled")
-		case <-deadline.C:
-			_ = command.Process.Kill()
-			_ = command.Wait()
-			return empty, problem("start_failed", "daemon did not become available; inspect private daemon.log")
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return failed(problem("start_failed", "daemon startup timed out; inspect private daemon.log"))
+			}
+			return failed(problem("start_cancelled", "daemon start cancelled"))
+		case <-exited:
+			return empty, problem("start_failed", "daemon exited before becoming available; inspect private daemon.log")
+		case <-progress.C:
+			if options.StartupProgress != nil {
+				if err := options.StartupProgress(time.Since(started)); err != nil {
+					return failed(err)
+				}
+			}
 		case <-ticker.C:
 			if err := CheckAccess(options.Directory); err != nil {
 				continue
 			}
-			status, err := c.Status(ctx)
-			if err == nil {
-				return status, errors.Join(closeErr, command.Process.Release())
+			status, err := c.Status(probeCtx)
+			if err == nil && probeCtx.Err() == nil {
+				select {
+				case <-exited:
+					return empty, problem("start_failed", "daemon exited before startup completed; inspect private daemon.log")
+				default:
+					return status, nil
+				}
 			}
 		}
 	}

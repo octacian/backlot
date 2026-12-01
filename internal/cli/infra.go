@@ -58,7 +58,7 @@ func infraAction(ctx context.Context, c *urfave.Command) error {
 	}
 	out := v1.InfraResponse{APIVersion: v1.Version, Directory: directory, Daemon: "unknown", Guidance: fmt.Sprintf("Inspect: backlot doctor --state-dir %q; no provider cleanup outside the daemon", directory)}
 	if c.Name == "start" {
-		_, err = daemon.Start(ctx, daemon.Options{Directory: directory})
+		_, err = daemon.Start(ctx, daemon.Options{Directory: directory, StartupProgress: daemonStartupProgress(c)})
 		if err == nil {
 			out.Daemon = "running"
 		}

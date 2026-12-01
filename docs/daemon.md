@@ -86,7 +86,14 @@ bin/backlot daemon stop --state-dir /absolute/private/backlot --json
 ```
 
 `daemon start` backgrounds this executable's `daemon serve` and waits for a typed
-handshake. `daemon serve` runs in the foreground until SIGINT, SIGTERM or an API
+handshake after recovery, for up to five minutes by default. Set a positive
+`daemon start --startup-timeout 10m` to change that wait. Human output reports
+elapsed waiting time on stderr; JSON keeps its single final result. The API is
+unavailable during recovery. Timeout, cancellation or a startup output failure
+terminates and reaps only the child spawned by that invocation; an existing daemon
+is never killed. A child that exits before the handshake fails immediately; inspect
+private `daemon.log` for its failure. `infra start` shares the five-minute default
+and human wait progress. `daemon serve` runs in the foreground until SIGINT, SIGTERM or an API
 stop request. `daemon stop` joins owned runtime cleanup before acknowledging
 `stopping`; cleanup or collection failure returns nonzero. The acknowledgment is
 not proof of final process exit or lock release; shutdown still finishes through

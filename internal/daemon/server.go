@@ -27,6 +27,8 @@ type Options struct {
 	// StartupTimeout bounds Start waiting for compatible access; zero uses five minutes.
 	StartupTimeout time.Duration
 	// StartupProgress observes elapsed startup wait; an error cancels the owned child.
+	// It runs synchronously: a blocked callback delays Start returning, but cannot
+	// delay timeout/cancellation terminating and reaping the spawned child.
 	StartupProgress   func(time.Duration) error
 	Directory         string
 	LeaseDuration     time.Duration

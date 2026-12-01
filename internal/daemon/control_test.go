@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -151,6 +152,10 @@ func TestDaemonStartupWait(t *testing.T) {
 			<-done
 			t.Fatal("late startup failed to complete")
 		}
+		cancel()
+		if _, err := cli.Status(context.Background()); err != nil {
+			t.Fatal("watchdog killed handed-off daemon", err)
+		}
 	})
 	sentinel, stop := startFixture(t, shortTemp(t), time.Second)
 	defer stop()
@@ -219,5 +224,90 @@ func TestDaemonStartupExistingOwnership(t *testing.T) {
 	}
 	if _, err := Start(context.Background(), Options{Directory: dir, StartupTimeout: -time.Second}); err == nil {
 		t.Fatal("negative timeout accepted")
+	}
+}
+
+func TestDaemonStartupBlockedProgress(t *testing.T) {
+	for _, timeout := range []bool{false, true} {
+		name := "cancel"
+		if timeout {
+			name = "timeout"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := shortTemp(t)
+			command, _ := startupChild(t, dir, false)
+			cli := client.New(SocketPath(dir))
+			defer cli.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			if timeout {
+				cancel()
+				ctx, cancel = context.WithTimeout(context.Background(), 2*time.Second)
+			}
+			defer cancel()
+			entered, release := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			unblock := func() { once.Do(func() { close(release) }) }
+			done := make(chan error, 1)
+			go func() {
+				_, err := waitStartup(ctx, command, cli, Options{Directory: dir, StartupProgress: func(time.Duration) error {
+					close(entered)
+					<-release
+					return io.ErrClosedPipe
+				}})
+				done <- err
+			}()
+			joined := false
+			t.Cleanup(func() {
+				cancel()
+				unblock()
+				if !joined {
+					<-done
+				}
+			})
+			select {
+			case <-entered:
+			case <-time.After(15 * time.Second):
+				t.Fatal("progress not entered")
+			}
+			if !timeout {
+				cancel()
+			}
+			// Signal zero observes the retained child's process state without actuating it.
+			// Wait4 is checked only after the Wait owner marks that handle done, so the
+			// assertion cannot steal the child's reap from the startup owner.
+			deadline := time.NewTimer(10 * time.Second)
+			defer deadline.Stop()
+			tick := time.NewTicker(10 * time.Millisecond)
+			defer tick.Stop()
+		reaped:
+			for {
+				select {
+				case <-tick.C:
+					if errors.Is(command.Process.Signal(syscall.Signal(0)), os.ErrProcessDone) {
+						break reaped
+					}
+				case <-deadline.C:
+					t.Fatal("blocked progress prevented owned child settlement")
+				}
+			}
+			var status syscall.WaitStatus
+			if _, err := syscall.Wait4(command.Process.Pid, &status, syscall.WNOHANG, nil); !errors.Is(err, syscall.ECHILD) {
+				t.Fatal("child not reaped before progress release", err)
+			}
+			select {
+			case <-done:
+				joined = true
+				t.Fatal("callback returned before release")
+			default:
+			}
+			unblock()
+			err := <-done
+			joined = true
+			want := "start_cancelled"
+			if timeout {
+				want = "start_failed"
+			}
+			code(t, err, want)
+		})
 	}
 }

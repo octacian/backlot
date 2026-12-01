@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	v1 "github.com/octacian/backlot/api/v1"
@@ -100,14 +101,38 @@ func Start(ctx context.Context, options Options) (v1.DaemonStatusResponse, error
 // spawned child; after a handshake the waiter reaps that child when it exits.
 func waitStartup(ctx context.Context, command *exec.Cmd, c *client.Client, options Options) (v1.DaemonStatusResponse, error) {
 	var empty v1.DaemonStatusResponse
-	exited := make(chan error, 1)
+	exited := make(chan struct{})
 	probeCtx, cancelProbe := context.WithCancel(ctx)
 	defer cancelProbe()
 	go func() {
-		err := command.Wait()
+		_ = command.Wait()
 		cancelProbe() // Interrupt an in-flight handshake when its child exits.
-		exited <- err
+		close(exited)
 	}()
+	// invariant: a caller-owned progress writer cannot delay child settlement.
+	// Handoff and the watchdog's kill share one lock; cancellation after successful
+	// handoff never grants authority to terminate the background daemon.
+	var ownership sync.Mutex
+	handedOff := false
+	stopWatch, watched := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(watched)
+		select {
+		case <-ctx.Done():
+			ownership.Lock()
+			kill := !handedOff
+			if kill {
+				_ = command.Process.Kill()
+			}
+			ownership.Unlock()
+			if kill {
+				<-exited
+			}
+		case <-exited:
+		case <-stopWatch:
+		}
+	}()
+	defer func() { close(stopWatch); <-watched }()
 	failed := func(err error) (v1.DaemonStatusResponse, error) {
 		_ = command.Process.Kill()
 		<-exited
@@ -121,15 +146,19 @@ func waitStartup(ctx context.Context, command *exec.Cmd, c *client.Client, optio
 	for {
 		select {
 		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				return failed(problem("start_failed", "daemon startup timed out; inspect private daemon.log"))
-			}
-			return failed(problem("start_cancelled", "daemon start cancelled"))
+			return failed(startupContextError(ctx))
 		case <-exited:
+			if ctx.Err() != nil {
+				return empty, startupContextError(ctx)
+			}
 			return empty, problem("start_failed", "daemon exited before becoming available; inspect private daemon.log")
 		case <-progress.C:
 			if options.StartupProgress != nil {
-				if err := options.StartupProgress(time.Since(started)); err != nil {
+				err := options.StartupProgress(time.Since(started))
+				if ctx.Err() != nil {
+					return failed(startupContextError(ctx))
+				}
+				if err != nil {
 					return failed(err)
 				}
 			}
@@ -141,13 +170,30 @@ func waitStartup(ctx context.Context, command *exec.Cmd, c *client.Client, optio
 			if err == nil && probeCtx.Err() == nil {
 				select {
 				case <-exited:
+					if ctx.Err() != nil {
+						return empty, startupContextError(ctx)
+					}
 					return empty, problem("start_failed", "daemon exited before startup completed; inspect private daemon.log")
 				default:
+					ownership.Lock()
+					if ctx.Err() != nil {
+						ownership.Unlock()
+						return failed(startupContextError(ctx))
+					}
+					handedOff = true
+					ownership.Unlock()
 					return status, nil
 				}
 			}
 		}
 	}
+}
+
+func startupContextError(ctx context.Context) error {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return problem("start_failed", "daemon startup timed out; inspect private daemon.log")
+	}
+	return problem("start_cancelled", "daemon start cancelled")
 }
 
 // Doctor inspects only local permissions, connectivity and versioned state access.

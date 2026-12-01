@@ -20,7 +20,11 @@ var stateMigrations = []stateMigration{{9, 10, migrateStateNine}, {10, 11, migra
 // migrateStateSixteen fences readers that discard unknown container creates.
 // Legacy missing-ID intents stay unknown; no provider effects run in migration.
 func migrateStateSixteen(tx *bolt.Tx) error {
-	return tx.Bucket([]byte("resources")).ForEach(func(_, raw []byte) error {
+	resources := tx.Bucket([]byte("resources"))
+	if resources == nil {
+		return problem("state_corrupt", "version 16 resource bucket missing; state preserved")
+	}
+	return resources.ForEach(func(_, raw []byte) error {
 		var source struct {
 			Containers []struct {
 				CreateOutcome json.RawMessage `json:"create_outcome"`

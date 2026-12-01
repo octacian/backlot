@@ -426,3 +426,31 @@ func TestStateSixteenRejectsNewCreateAuthorityUnchanged(t *testing.T) {
 		t.Fatal("source rejection changed bytes", err)
 	}
 }
+
+func TestStateSixteenMissingResourcesRejectedUnchanged(t *testing.T) {
+	dir := copyStateFixture(t, "testdata/state/v16/state.db")
+	path := filepath.Join(dir, "state.db")
+	db, err := bolt.Open(path, 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.Update(func(tx *bolt.Tx) error { return tx.DeleteBucket([]byte("resources")) })
+	closeErr := db.Close()
+	if err != nil || closeErr != nil {
+		t.Fatal(err, closeErr)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := openStore(dir)
+	if err == nil {
+		_ = state.db.Close()
+		t.Fatal("missing required source bucket accepted")
+	}
+	code(t, err, "state_corrupt")
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("rejected predecessor changed bytes", err)
+	}
+}

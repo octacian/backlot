@@ -292,7 +292,7 @@ func testDelayedContainerCreate(t *testing.T, binary, endpoint string, forward b
 				}
 				requestDone <- err
 			}()
-			http.Error(w, "fixture lost create reply", 503)
+			http.Error(w, "fixture lost create reply", http.StatusServiceUnavailable)
 			return
 		}
 		proxy.ServeHTTP(w, r)

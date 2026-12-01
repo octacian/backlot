@@ -15,6 +15,7 @@ import (
 
 	v1 "github.com/octacian/backlot/api/v1"
 	bolt "go.etcd.io/bbolt"
+	berrors "go.etcd.io/bbolt/errors"
 )
 
 func TestContainerReleaseRequiresExactAbsence(t *testing.T) {
@@ -210,7 +211,7 @@ func TestUnknownContainerCreateSettlement(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err = state.cleanupContainers(context.Background(), id, &g, d); !errors.Is(err, bolt.ErrDatabaseReadOnly) || removed {
+				if err = state.cleanupContainers(context.Background(), id, &g, d); !errors.Is(err, berrors.ErrDatabaseReadOnly) || removed {
 					t.Fatal("failed pin allowed cleanup", err, removed)
 				}
 				if g.Containers[0].ID != "" {

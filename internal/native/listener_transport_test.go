@@ -186,3 +186,87 @@ func TestSessionListenerDialPrivacy(t *testing.T) {
 		})
 	}
 }
+
+func TestSessionListenerObservationClassification(t *testing.T) {
+	for _, mode := range []string{"retry", "terminal", "mismatch", "absent"} {
+		t.Run(mode, func(t *testing.T) {
+			root, err := os.MkdirTemp("/tmp", "bl-listener-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = os.RemoveAll(root) }()
+			socket := filepath.Join(root, "control")
+			listener, err := net.Listen("unix", socket)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = listener.Close() }()
+			id := Identity{Protocol: 1, PID: 42, Purpose: "application", Control: socket, Token: strings.Repeat("a", 64), Birth: "fixture-birth", Component: "api", Attempt: strings.Repeat("b", 64)}
+			done := make(chan error, 1)
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					done <- err
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+				var request cleanupRequest
+				if err := json.NewDecoder(conn).Decode(&request); err != nil {
+					done <- err
+					return
+				}
+				proof := cleanupProof{Identity: id, Error: "query failed", ObservationUnavailable: mode == "retry" || mode == "mismatch"}
+				if mode == "mismatch" {
+					proof.Identity.Token = "different"
+				}
+				if mode == "absent" {
+					proof.Error = ""
+					proof.ObservationUnavailable = true
+					proof.Owned = true
+				}
+				done <- json.NewEncoder(conn).Encode(proof)
+			}()
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			owned, _, err := (&Group{Identity: id}).ListenerEndpoint(ctx, "127.0.0.1:12345")
+			if errors.Is(err, ErrListenerObservationUnavailable) != (mode == "retry") {
+				t.Fatal("incorrect retry classification", err)
+			}
+			if mode == "absent" {
+				if err != nil || !owned {
+					t.Fatal("successful observation rejected", err)
+				}
+			} else if err == nil || owned {
+				t.Fatal("failed observation accepted", err)
+			}
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal("fixture did not join")
+			}
+		})
+	}
+}
+
+func TestListenerQueryUnavailable(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("PATH", root)
+	if _, err := listenerOutput(context.Background(), 12345); err == nil || errors.Is(err, ErrListenerObservationUnavailable) {
+		t.Fatal("missing lsof must be terminal", err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "lsof"), []byte("#!/bin/sh\nexit 2\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := listenerOutput(context.Background(), 12345); !errors.Is(err, ErrListenerObservationUnavailable) {
+		t.Fatal("failed query not retryable", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := listenerOutput(ctx, 12345); !errors.Is(err, context.Canceled) {
+		t.Fatal("cancellation cause lost", err)
+	}
+}

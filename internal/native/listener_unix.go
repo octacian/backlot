@@ -133,11 +133,14 @@ func listenerOutput(ctx context.Context, port int) ([]byte, error) {
 	data, err := command.Output()
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, errors.Join(ErrListenerObservationUnavailable, ctx.Err())
 		}
 		var exit *exec.ExitError
 		if errors.As(err, &exit) && exit.ExitCode() == 1 && len(data) == 0 {
 			return nil, nil
+		}
+		if errors.As(err, &exit) {
+			return nil, errors.Join(ErrListenerObservationUnavailable, err)
 		}
 		return nil, errors.New("cannot prove listener ownership; lsof is required for native network probes")
 	}
@@ -285,7 +288,11 @@ func (g *Group) sessionListenerRequest(ctx context.Context, address string) (boo
 		}
 		// Readiness reports only the bounded message; the private daemon log keeps the cause.
 		_, _ = fmt.Fprintf(os.Stderr, "native diagnostic: listener component=%s attempt=%s cause=%q\n", g.Identity.Component, g.Identity.Attempt, cause)
-		return false, false, &authorityError{message: "session listener observation unavailable", cause: errors.New(cause)}
+		privateCause := errors.New(cause)
+		if proof.Identity == g.Identity && proof.Error != "" && proof.ObservationUnavailable {
+			privateCause = errors.Join(ErrListenerObservationUnavailable, privateCause)
+		}
+		return false, false, &authorityError{message: "session listener observation unavailable", cause: privateCause}
 	}
 	return proof.Owned, proof.Conflict, nil
 }

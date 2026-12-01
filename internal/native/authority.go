@@ -18,6 +18,10 @@ import (
 	"time"
 )
 
+// ErrListenerObservationUnavailable marks a failed listener query that can be retried
+// without weakening the requirement to prove ownership before readiness.
+var ErrListenerObservationUnavailable = errors.New("listener observation unavailable")
+
 type cleanupRequest struct {
 	ListenerAddress string `json:",omitempty"`
 	Identity        Identity
@@ -34,6 +38,8 @@ type cleanupProof struct {
 	Error    string
 	// Cause privately retains the initiating cleanup error behind a bounded Error.
 	Cause string `json:",omitempty"`
+	// ObservationUnavailable permits readiness polling only after a failed query.
+	ObservationUnavailable bool `json:",omitempty"`
 }
 type authorityRequest struct {
 	request cleanupRequest
@@ -353,6 +359,7 @@ func Supervise() error {
 					if err != nil {
 						proof.Error = "session listener ownership observation unavailable"
 						proof.Cause = err.Error()
+						proof.ObservationUnavailable = errors.Is(err, ErrListenerObservationUnavailable)
 					}
 				}
 				request.reply <- proof

@@ -3,8 +3,11 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -13,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -60,7 +64,10 @@ func TestContainerRecoveryEarly(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close(); _ = listener.Close(); <-done; transport.CloseIdleConnections() })
-	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+	binary := recipeBinary(t, "BACKLOT_INSTALLED_TEST_BINARY", "../../cmd/backlot")
+	t.Run("delayed-create", func(t *testing.T) { testDelayedContainerCreate(t, binary, endpoint, true) })
+	t.Run("unknown-no-effect", func(t *testing.T) { testDelayedContainerCreate(t, binary, endpoint, false) })
+	t.Run("rejected-create", func(t *testing.T) { testRejectedContainerCreate(t, binary, endpoint) })
 	h := newDockerHarness(t, binary, endpoint)
 	sentinel := newDockerHarness(t, binary, endpoint)
 	// Restore only our proxy before either harness's registered journal cleanup.
@@ -236,4 +243,159 @@ func TestContainerRecoveryEarly(t *testing.T) {
 		}
 	}
 	t.Log("real no-SQL CLI/daemon/client: ownerless interrupted live effects retained under outage; collection failed independently of exact container/network release; original outcome/completion and paired data retained; foreign-state live sentinel preserved; explicit destroy verified exact fixture absence")
+}
+
+// testDelayedContainerCreate forwards the original owned request only after the
+// failed CLI/daemon flow has observed a missing name and retained its obligation.
+func testDelayedContainerCreate(t *testing.T, binary, endpoint string, forward bool) {
+	target, _ := url.Parse(endpoint)
+	listener, err := net.Listen("unix", filepath.Join(shortTemp(t), "engine.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", target.Path)
+	}}
+	release := make(chan struct{})
+	requestDone := make(chan error, 1)
+	var once sync.Once
+	var intercepted atomic.Bool
+	proxy := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.Out.URL.Scheme = "http"; r.Out.URL.Host = "docker" }, Transport: transport}
+	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/containers/create") && intercepted.CompareAndSwap(false, true) {
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error(err)
+				w.WriteHeader(500)
+				return
+			}
+			delayed := r.Clone(context.Background())
+			delayed.RequestURI = ""
+			delayed.URL.Scheme = "http"
+			delayed.URL.Host = "docker"
+			delayed.Body = io.NopCloser(bytes.NewReader(body))
+			go func() {
+				<-release
+				if !forward {
+					requestDone <- nil
+					return
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				response, err := transport.RoundTrip(delayed.WithContext(ctx))
+				if err == nil {
+					_, _ = io.Copy(io.Discard, response.Body)
+					_ = response.Body.Close()
+					if response.StatusCode != 201 {
+						err = fmt.Errorf("delayed create status %d", response.StatusCode)
+					}
+				}
+				requestDone <- err
+			}()
+			http.Error(w, "fixture lost create reply", 503)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	})}
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener) }()
+	t.Cleanup(func() { _ = server.Close(); <-done; transport.CloseIdleConnections() })
+	h := newDockerHarness(t, binary, endpoint)
+	t.Cleanup(func() {
+		once.Do(func() { close(release) })
+		if intercepted.Load() {
+			select {
+			case err := <-requestDone:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(45 * time.Second):
+				t.Error("delayed create never joined")
+			}
+		}
+	})
+	h.alpine()
+	config, _ := json.Marshal(v1.MachineConfig{Version: v1.ManifestVersion, Docker: &v1.DockerConfig{Endpoint: "unix://" + listener.Addr().String()}})
+	if err = os.WriteFile(h.config, config, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, runErr := exec.Command(binary, "run", "--project", h.project, "--config", h.config, "--state-dir", h.dir, "--json", "dev").Output()
+	var failed v1.InstanceResponse
+	if runErr == nil || json.Unmarshal(out, &failed) != nil || failed.Instance.Execution == nil || failed.Instance.Execution.CleanupFailure == "" {
+		t.Fatal("failed create did not retain unresolved cleanup", runErr, string(out))
+	}
+	id := failed.Instance.ID
+	if _, err = h.cli.StopExecution(context.Background(), id); err == nil {
+		t.Fatal("NotFound prematurely settled unknown create")
+	}
+	h.crash()
+	g := h.generation(id)
+	if len(g.Containers) != 1 || g.Containers[0].Removed || g.Containers[0].ID != "" {
+		t.Fatal("pending original capability lost")
+	}
+	h.start()
+	if _, err = h.cli.StopExecution(context.Background(), id); err == nil {
+		t.Fatal("restart discarded unknown create")
+	}
+	once.Do(func() { close(release) })
+	select {
+	case err = <-requestDone:
+		if err != nil {
+			t.Fatal(err)
+		}
+		requestDone <- nil
+	case <-time.After(45 * time.Second):
+		t.Fatal("original request did not complete")
+	}
+	if forward {
+		if _, err = h.cli.Destroy(context.Background(), id); err != nil {
+			t.Fatal("late effect cleanup failed", err)
+		}
+	} else {
+		if _, err = h.cli.DestroyWithRequest(context.Background(), v1.DestroyRequest{APIVersion: v1.Version, InstanceID: id, Force: true}); err == nil {
+			t.Fatal("force silently acknowledged unknown outcome")
+		}
+		output, err := exec.Command(binary, "destroy", "--state-dir", h.dir, "--json", "--acknowledge-unknown-container-creates", id).CombinedOutput()
+		if err != nil {
+			t.Fatal("explicit CLI settlement failed", err, string(output))
+		}
+	}
+	if _, err = h.engine.ContainerInspect(context.Background(), g.Containers[0].Name, client.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
+		t.Fatal("late owned container remained", err)
+	}
+	for _, r := range g.Resources {
+		if r.Kind == "volume" {
+			if _, err = h.engine.VolumeInspect(context.Background(), resourceHandle(r), client.VolumeInspectOptions{}); !errdefs.IsNotFound(err) {
+				t.Fatal("owned volume remained", err)
+			}
+		}
+	}
+	if forward {
+		t.Log("real CLI/daemon retained missing-name obligation across restart; original delayed Engine effect completed; explicit destroy removed exact owned consumer and volume")
+	} else {
+		t.Log("real CLI/daemon retained no-effect unknown across restart; force rejected; original request joined without dispatch; explicit CLI acknowledgement destroyed owned resources")
+	}
+}
+
+func testRejectedContainerCreate(t *testing.T, binary, endpoint string) {
+	h := newDockerHarness(t, binary, endpoint)
+	h.alpine()
+	c := h.manifest.Components["init"]
+	c.Image = ptrValue(fixtureLiteral("backlot-missing-" + newID() + ":absent"))
+	h.manifest.Components["init"] = c
+	h.write()
+	output, err := exec.Command(binary, "run", "--project", h.project, "--config", h.config, "--state-dir", h.dir, "--json", "dev").Output()
+	var response v1.InstanceResponse
+	if err == nil || json.Unmarshal(output, &response) != nil || response.Instance.Execution == nil || response.Instance.Execution.CleanupFailure != "" {
+		t.Fatal("definitive rejection did not settle cleanup", err, string(output))
+	}
+	h.crash()
+	g := h.generation(response.Instance.ID)
+	if len(g.Containers) != 1 || !g.Containers[0].Removed || g.Containers[0].CreateOutcome != "rejected" {
+		t.Fatal("typed Engine rejection lost durable no-effect outcome")
+	}
+	h.start()
+	if _, err = h.cli.Destroy(context.Background(), response.Instance.ID); err != nil {
+		t.Fatal("rejected create prevented ordinary destroy", err)
+	}
 }

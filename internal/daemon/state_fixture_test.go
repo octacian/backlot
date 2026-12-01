@@ -52,6 +52,28 @@ func TestRetainedStateFifteen(t *testing.T) {
 	testRetainedState(t, copyStateFixture(t, "testdata/state/v15/state.db"), 15)
 }
 
+func TestRetainedStateSixteen(t *testing.T) {
+	dir := copyStateFixture(t, "testdata/state/v16/state.db")
+	db, err := bolt.Open(filepath.Join(dir, "state.db"), 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := stateContents(t, &store{db: db})
+	_ = db.Close()
+	before["meta"]["version"] = strconv.Itoa(v1.StateVersion)
+	for range 2 {
+		state, err := openStore(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after := stateContents(t, state)
+		_ = state.db.Close()
+		if !reflect.DeepEqual(before, after) {
+			t.Fatal("semantic migration changed historical bytes or reopen")
+		}
+	}
+}
+
 func TestRetainedStateTwelve(t *testing.T) {
 	testRetainedState(t, copyStateFixture(t, "testdata/state/v12/state.db"), 12)
 }
@@ -372,5 +394,35 @@ func TestTaskMigrationRejectsInventedLegacyCapturesUnchanged(t *testing.T) {
 	}
 	if !bytes.Equal(before, after) {
 		t.Fatal("failed migration changed predecessor bytes")
+	}
+}
+
+func TestStateSixteenRejectsNewCreateAuthorityUnchanged(t *testing.T) {
+	dir := copyStateFixture(t, "testdata/state/v16/state.db")
+	path := filepath.Join(dir, "state.db")
+	db, err := bolt.Open(path, 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = db.Update(func(tx *bolt.Tx) error {
+		id, _ := tx.Bucket([]byte("instances")).Cursor().First()
+		g := resourceGeneration{ID: newID(), Resources: map[string]ownedResource{}, Initialized: map[string]bool{}, Containers: []ownedResource{{Kind: "container", Name: "pending", Token: newID(), Attempt: newID(), CreateOutcome: "operator_acknowledged"}}}
+		return put(tx, "resources", string(id), g)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state, err := openStore(dir); err == nil {
+		_ = state.db.Close()
+		t.Fatal("version16 carried unrecognized future create authority")
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("source rejection changed bytes", err)
 	}
 }

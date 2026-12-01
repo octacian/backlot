@@ -36,6 +36,13 @@ func sceneCommand() *urfave.Command {
 		command.ArgsUsage = "<scene>"
 		command.Description = strings.Replace(command.Description, "backlot "+command.Name+" INSTANCE_ID", "backlot scene "+command.Name+" dev", 1)
 		if command.Name == "destroy" {
+			filtered := command.Flags[:0]
+			for _, flag := range command.Flags {
+				if flag.Names()[0] != "acknowledge-unknown-container-creates" {
+					filtered = append(filtered, flag)
+				}
+			}
+			command.Flags = filtered
 			command.Description += "\nUse export --allow-partial when evidence is incomplete."
 		}
 		command.Description += "\nSelect exactly one recorded persistent scene; --project selects its recorded project."

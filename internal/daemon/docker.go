@@ -649,6 +649,9 @@ func (s *service) launchContainer(ctx context.Context, id string, c v1.PlannedCo
 			networking.EndpointsConfig[connection.Network.Name] = &network.EndpointSettings{NetworkID: connection.Network.ID}
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	entry.resources.Containers = append(entry.resources.Containers, r)
 	index := len(entry.resources.Containers) - 1
 	if err = s.store.saveResources(id, *entry.resources); err != nil {
@@ -656,6 +659,14 @@ func (s *service) launchContainer(ctx context.Context, id string, c v1.PlannedCo
 	}
 	out, err := entry.docker.ContainerCreate(ctx, client.ContainerCreateOptions{Name: r.Name, Config: config, HostConfig: host, NetworkingConfig: networking})
 	if err != nil {
+		// Only typed definitive rejections establish no effect; transport and server failures remain unknown.
+		if errdefs.IsInvalidArgument(err) || errdefs.IsNotFound(err) {
+			r.CreateOutcome = "rejected"
+			entry.resources.Containers[index] = r
+			if saveErr := s.store.saveResources(id, *entry.resources); saveErr != nil {
+				return nil, errors.Join(err, saveErr)
+			}
+		}
 		action := "create container (use external Docker tooling to pull/build the declared image)"
 		if len(host.ExtraHosts) > 0 {
 			action = "create container (pre-pull/build the declared image; explicit origin mappings require Engine host-gateway support)"
@@ -777,7 +788,11 @@ func (s *store) cleanupContainers(ctx context.Context, id string, g *resourceGen
 		if err := cleanupBefore(ctx); err != nil {
 			return errors.Join(failures, err)
 		}
-		if err := removeContainer(ctx, d, r); err != nil {
+		r, err := s.pinContainer(ctx, id, g, i, d, false)
+		if err == nil && r.ID != "" {
+			err = removeContainer(ctx, d, r)
+		}
+		if err != nil {
 			cleanupResourceOutcome(ctx, r.Component, "container", "unresolved")
 			failures = errors.Join(failures, err)
 			continue
@@ -1006,21 +1021,15 @@ func (s *store) recoverContainers(id string, g *resourceGeneration) (collection,
 		}
 		// Each capability gets its own budget; one survivor cannot hide other releases.
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		if r.ID == "" {
-			r.ID, err = recoverResourceEffect(ctx, d, r)
-			if err == nil {
-				g.Containers[i] = r
-				err = s.saveResources(id, *g)
-			}
+		r, err = s.pinContainer(ctx, id, g, i, d, false)
+		if err != nil || r.ID == "" {
+			cancel()
 			if err != nil {
-				cancel()
-				if errdefs.IsNotFound(err) {
-					cleanup = errors.Join(cleanup, s.containerRemoved(id, g, i))
-				} else {
-					cleanup = errors.Join(cleanup, err)
-				}
-				continue
+				cleanup = errors.Join(cleanup, err)
+			} else {
+				cleanup = errors.Join(cleanup, s.containerRemoved(id, g, i))
 			}
+			continue
 		}
 		collected, removed := s.recoverContainer(ctx, id, d, r)
 		cancel()

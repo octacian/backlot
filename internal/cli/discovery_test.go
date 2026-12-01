@@ -55,6 +55,8 @@ func TestCheckoutAndNamedLifecycleArguments(t *testing.T) {
 				}
 			}
 		}
+		// The unknown-create acknowledgement is deliberately exact-ID only.
+		delete(root, "acknowledge-unknown-container-creates")
 		if !named["project"] || len(named) != len(root)+1 {
 			t.Fatal("flag parity", name, root, named)
 		}

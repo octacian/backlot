@@ -15,7 +15,28 @@ type stateMigration struct {
 
 // Retain each real step from v9 onward. Source checks belong to the step,
 // before conversion; current layout/authority checks run only after the chain.
-var stateMigrations = []stateMigration{{9, 10, migrateStateNine}, {10, 11, migrateStateTen}, {11, 12, migrateStateEleven}, {12, 13, migrateStateTwelve}, {13, 14, migrateStateThirteen}, {14, 15, migrateStateFourteen}, {15, 16, migrateStateFifteen}}
+var stateMigrations = []stateMigration{{9, 10, migrateStateNine}, {10, 11, migrateStateTen}, {11, 12, migrateStateEleven}, {12, 13, migrateStateTwelve}, {13, 14, migrateStateThirteen}, {14, 15, migrateStateFourteen}, {15, 16, migrateStateFifteen}, {16, 17, migrateStateSixteen}}
+
+// migrateStateSixteen fences readers that discard unknown container creates.
+// Legacy missing-ID intents stay unknown; no provider effects run in migration.
+func migrateStateSixteen(tx *bolt.Tx) error {
+	return tx.Bucket([]byte("resources")).ForEach(func(_, raw []byte) error {
+		var source struct {
+			Containers []struct {
+				CreateOutcome json.RawMessage `json:"create_outcome"`
+			} `json:"containers"`
+		}
+		if json.Unmarshal(raw, &source) != nil {
+			return problem("state_corrupt", "invalid version 16 resource record")
+		}
+		for _, r := range source.Containers {
+			if r.CreateOutcome != nil {
+				return problem("state_corrupt", "version 16 source contains version 17 create authority")
+			}
+		}
+		return nil
+	})
+}
 
 // migrateStateFifteen fences new release/diagnostic semantics without inventing
 // historical proof. Validate the real predecessor before accepting current readers.

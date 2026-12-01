@@ -162,6 +162,15 @@ Backlot cannot infer undeclared writes or side effects delegated to other engine
 Intent is committed before Docker create and capability labels precede activation.
 Actual engine IDs are recorded before exposing readiness. Cleanup verifies each
 recorded label/token, including name lookup for an interrupted create intent.
+For instance execution containers, NotFound at an unacknowledged create name does
+not prove the Engine finished: retain the obligation and resource fences until a
+matching effect can be authenticated and its immutable ID recorded before removal.
+Typed definitive create rejection permits ordinary absence cleanup; transport
+errors, cancellation and legacy missing-ID intents stay unknown. True no-effect
+unknown outcomes require the explicitly authorized [exact-ID destroy
+acknowledgement](cli.md#unknown-container-create-recovery) after externally quiescing the
+original Engine requests. This does not apply to shared-service server journals;
+their related recovery defect is tracked in [#171](https://github.com/octacian/backlot/issues/171).
 Directory cleanup requires a private directory and its matching ownership marker;
 missing markers, replaced/symlinked paths and mismatched Docker labels are preserved
 with diagnostics. Native group cleanup must finish before retained data is removed.

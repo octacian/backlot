@@ -24,14 +24,16 @@ import (
 // Resource intents precede external mutation. An absent effect is reconciled by
 // exact capability labels, never by names alone. Secret values stay private.
 type ownedResource struct {
-	Kind      string `json:"kind"`
-	Name      string `json:"name"`
-	Token     string `json:"token"`
-	ID        string `json:"id,omitempty"`
-	Value     string `json:"value,omitempty"`
-	Component string `json:"component,omitempty"`
-	Attempt   string `json:"attempt,omitempty"`
-	Removed   bool   `json:"removed,omitempty"`
+	// CreateOutcome distinguishes definitive rejection and operator authority from observed Engine absence. Empty means unknown until ID is pinned.
+	CreateOutcome string `json:"create_outcome,omitempty"`
+	Kind          string `json:"kind"`
+	Name          string `json:"name"`
+	Token         string `json:"token"`
+	ID            string `json:"id,omitempty"`
+	Value         string `json:"value,omitempty"`
+	Component     string `json:"component,omitempty"`
+	Attempt       string `json:"attempt,omitempty"`
+	Removed       bool   `json:"removed,omitempty"`
 }
 type resourceGeneration struct {
 	BuildImages map[string]v1.BuildImageResult `json:"build_images,omitempty"`
@@ -80,6 +82,9 @@ func decodeResources(data []byte) (g resourceGeneration, err error) {
 		}
 	}
 	for _, r := range g.Containers {
+		if r.CreateOutcome != "" && r.CreateOutcome != "rejected" && r.CreateOutcome != "operator_acknowledged" {
+			return g, problem("state_corrupt", "invalid container create outcome; preserved")
+		}
 		if r.Kind != "container" || !validID(r.Token) || r.Name == "" || !validID(r.Attempt) {
 			return g, problem("state_corrupt", "container ownership incomplete; resources preserved")
 		}
@@ -579,6 +584,13 @@ func (s *service) destroyWithForce(ctx context.Context, id string, force bool) (
 }
 
 func (s *service) destroySelected(ctx context.Context, id string, force bool, target *v1.SceneTarget) (v1.Instance, error) {
+	return s.destroyAcknowledged(ctx, id, force, target, false)
+}
+
+func (s *service) destroyAcknowledged(ctx context.Context, id string, force bool, target *v1.SceneTarget, acknowledge bool) (v1.Instance, error) {
+	if acknowledge && target != nil {
+		return v1.Instance{}, problem("invalid_request", "unknown container create acknowledgement requires an exact instance ID")
+	}
 	ctx, finish, admissionErr := s.beginMutation(ctx)
 	if admissionErr != nil {
 		return v1.Instance{}, admissionErr
@@ -607,12 +619,16 @@ func (s *service) destroySelected(ctx context.Context, id string, force bool, ta
 			return v1.Instance{}, err
 		}
 	}
-	return s.destroyLocked(ctx, id, force, false)
+	return s.destroyLockedAcknowledged(ctx, id, force, false, acknowledge)
 }
 
 // destroyLocked requires evidence deletion, evidence mutation and instance locks.
 // Batch callers opt into step cancellation; existing ID semantics retain cleanup budgets.
 func (s *service) destroyLocked(ctx context.Context, id string, force, cancellable bool) (v1.Instance, error) {
+	return s.destroyLockedAcknowledged(ctx, id, force, cancellable, false)
+}
+
+func (s *service) destroyLockedAcknowledged(ctx context.Context, id string, force, cancellable, acknowledge bool) (v1.Instance, error) {
 	if !cancellable {
 		ctx = context.WithoutCancel(ctx)
 	}
@@ -667,7 +683,43 @@ func (s *service) destroyLocked(ctx context.Context, id string, force, cancellab
 		}
 	}
 	if keptStopErr != nil {
-		return instance, keptStopErr
+		var typed *v1.PlanError
+		if !acknowledge || !errors.As(keptStopErr, &typed) || typed.Code != "cleanup_failed" {
+			return instance, keptStopErr
+		}
+	}
+	if acknowledge {
+		// authz: assertion applies only after the selected execution and kept owner join.
+		var typed *v1.PlanError
+		if err != nil && (!errors.As(err, &typed) || typed.Code != "cleanup_failed") {
+			return instance, err
+		}
+		s.mu.Lock()
+		entry := s.executions[id]
+		s.mu.Unlock()
+		if entry != nil {
+			select {
+			case <-entry.done:
+			default:
+				return instance, problem("cleanup_failed", "runtime owner not joined; unknown container create acknowledgement rejected")
+			}
+		}
+		if ackErr := s.store.acknowledgeContainerCreates(ctx, id); ackErr != nil {
+			return instance, ackErr
+		}
+		if entry != nil {
+			generation, readErr := s.store.resources(id)
+			if readErr != nil {
+				return instance, readErr
+			}
+			entry.mu.Lock()
+			entry.resources = &generation
+			entry.mu.Unlock()
+		}
+		instance, err = s.stopExecution(id)
+		if instance.Execution != nil && instance.Execution.Kept && entry != nil {
+			instance, err = s.stopKept(id, entry)
+		}
 	}
 	if err != nil {
 		var typed *v1.PlanError

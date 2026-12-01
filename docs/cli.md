@@ -482,6 +482,19 @@ preview for protected compatibility and repair blockers, in the same daemon scop
 See [requested scope and diagnostic limits](daemon.md#scoped-provider-diagnostics)
 and the [probe image contract](daemon.md#explicit-owned-container-probe).
 
+<a id="unknown-container-create-recovery"></a>
+
+`destroy --acknowledge-unknown-container-creates ID` resolves an instance's
+unknown container-create outcomes only after you have externally quiesced the
+original Engine request processing. This is an operator assertion, not a provider
+completion observation. If the assertion is wrong, a late container may survive
+and consume deleted data. Waiting, repeated inspection or restarting only Backlot
+is insufficient. Backlot inspects each pending name again: matching owned effects
+are removed normally, while foreign collisions and provider failures still block.
+This option applies only to exact-ID destroy, never stop, named scenes or batch
+cleanup. Ordinary cleanup retains unresolved obligations for later retry, including
+after daemon restart. Existing `--force` does not grant this authority.
+
 `stop --force ID` and `gateway stop --force` can relinquish unresolved native
 claims with survivor risk. `destroy --force ID` and `shared destroy --force SERVICE_ID`
 waive shared ownership proof only; consumer/native/private-resource fences remain.

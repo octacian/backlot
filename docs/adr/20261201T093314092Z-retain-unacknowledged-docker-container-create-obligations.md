@@ -12,7 +12,7 @@ supersedes: []
 superseded_by: []
 related: ["/docs/adr/20261022T201438827Z-retain-cumulative-daemon-state-migrations-from-version-9.md"]
 tracking: ["https://github.com/octacian/backlot/issues/162", "https://github.com/octacian/backlot/issues/171"]
-implemented_by: ["/internal/daemon/container_create.go", "/internal/daemon/resources.go"]
+implemented_by: ["https://github.com/octacian/backlot/pull/173"]
 ---
 
 # Retain unacknowledged Docker container create obligations

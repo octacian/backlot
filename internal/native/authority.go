@@ -22,6 +22,12 @@ import (
 // without weakening the requirement to prove ownership before readiness.
 var ErrListenerObservationUnavailable = errors.New("listener observation unavailable")
 
+// retryableListenerObservation classifies the complete guardian query, including
+// membership checks after lsof has returned. Authority transport is outside this boundary.
+func retryableListenerObservation(err error) bool {
+	return errors.Is(err, ErrListenerObservationUnavailable) || errors.Is(err, context.DeadlineExceeded)
+}
+
 type cleanupRequest struct {
 	ListenerAddress string `json:",omitempty"`
 	Identity        Identity
@@ -359,7 +365,7 @@ func Supervise() error {
 					if err != nil {
 						proof.Error = "session listener ownership observation unavailable"
 						proof.Cause = err.Error()
-						proof.ObservationUnavailable = errors.Is(err, ErrListenerObservationUnavailable)
+						proof.ObservationUnavailable = retryableListenerObservation(err)
 					}
 				}
 				request.reply <- proof

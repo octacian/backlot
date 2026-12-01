@@ -270,3 +270,29 @@ func TestListenerQueryUnavailable(t *testing.T) {
 		t.Fatal("cancellation cause lost", err)
 	}
 }
+
+func TestListenerObservationMembershipDeadline(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	inspected := false
+	owned, conflict, err := listenerStateWith(context.Background(), 15*time.Second, syscall.Getpgrp(), listener.Addr().(*net.TCPAddr).Port, "127.0.0.1", func(int) (int, error) {
+		// Reaching membership proves lsof already returned a listener. Expire the
+		// membership operation here rather than racing a short lsof deadline.
+		inspected = true
+		expired, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+		defer cancel()
+		return 0, expired.Err()
+	})
+	if !inspected || owned || conflict || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("membership deadline not exercised", inspected, owned, conflict, err)
+	}
+	if !retryableListenerObservation(err) {
+		t.Fatal("guardian query deadline was terminal", err)
+	}
+	if retryableListenerObservation(errors.New("missing prerequisite")) || retryableListenerObservation(context.Canceled) {
+		t.Fatal("terminal observation became retryable")
+	}
+}

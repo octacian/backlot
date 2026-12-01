@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -141,7 +142,7 @@ func TestInterruptedRecoverySelectsOnlyDurableObligations(t *testing.T) {
 }
 
 func TestUnknownContainerCreateSettlement(t *testing.T) {
-	for _, mode := range []string{"unknown", "rejected", "acknowledged", "foreign", "provider", "late-effect"} {
+	for _, mode := range []string{"unknown", "rejected", "acknowledged", "foreign", "provider", "late-effect", "failed-pin"} {
 		t.Run(mode, func(t *testing.T) {
 			root := shortTemp(t)
 			config := writeFixture(t, root)
@@ -164,7 +165,7 @@ func TestUnknownContainerCreateSettlement(t *testing.T) {
 					return
 				}
 				if strings.HasSuffix(r.URL.Path, "/json") {
-					if removed || mode != "late-effect" && mode != "foreign" {
+					if removed || mode != "late-effect" && mode != "failed-pin" && mode != "foreign" {
 						w.WriteHeader(404)
 						return
 					}
@@ -200,6 +201,29 @@ func TestUnknownContainerCreateSettlement(t *testing.T) {
 			if err = state.saveResources(id, g); err != nil {
 				t.Fatal(err)
 			}
+			if mode == "failed-pin" {
+				path := state.db.Path()
+				if err = state.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+				state.db, err = bolt.Open(path, 0600, &bolt.Options{ReadOnly: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = state.cleanupContainers(context.Background(), id, &g, d); !errors.Is(err, bolt.ErrDatabaseReadOnly) || removed {
+					t.Fatal("failed pin allowed cleanup", err, removed)
+				}
+				if g.Containers[0].ID != "" {
+					t.Error("failed pin published removal authority in memory")
+				}
+				if err = state.db.Close(); err != nil {
+					t.Fatal(err)
+				}
+				state.db, err = bolt.Open(path, 0600, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			if mode == "acknowledged" || mode == "foreign" || mode == "provider" {
 				err = state.acknowledgeContainerCreates(context.Background(), id)
 			} else {
@@ -222,7 +246,7 @@ func TestUnknownContainerCreateSettlement(t *testing.T) {
 			if wantError && (stored.Containers[0].CreateOutcome != "" || removed) {
 				t.Fatal("uncertain/foreign effect was waived")
 			}
-			if mode == "late-effect" && (!removed || !seenPin || stored.Containers[0].ID != effect) {
+			if (mode == "late-effect" || mode == "failed-pin") && (!removed || !seenPin || stored.Containers[0].ID != effect) {
 				t.Fatal("late effect was not pinned and removed")
 			}
 		})

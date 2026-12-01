@@ -28,8 +28,14 @@ func (s *store) pinContainer(ctx context.Context, id string, g *resourceGenerati
 	} else {
 		return r, err
 	}
+	previous := g.Containers[index]
 	g.Containers[index] = r
-	return r, s.saveResources(id, *g)
+	if err := s.saveResources(id, *g); err != nil {
+		// invariant: retries cannot use authority whose journal commit failed.
+		g.Containers[index] = previous
+		return previous, err
+	}
+	return r, nil
 }
 
 // acknowledgeContainerCreates records operator authority only for absent unknown

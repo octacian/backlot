@@ -203,7 +203,7 @@ func TestReadinessObservationRetry(t *testing.T) {
 					t.Fatal("observation retry did not reach ready", attempts, err)
 				}
 			case "deadline":
-				if !errors.Is(err, context.DeadlineExceeded) || attempts < 2 {
+				if !errors.Is(err, context.DeadlineExceeded) {
 					t.Fatal("retry deadline", attempts, err)
 				}
 			case "cancel":

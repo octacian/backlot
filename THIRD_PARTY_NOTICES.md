@@ -7,7 +7,7 @@ remain with their upstream distributions; they are not bundled with Backlot.
 Inventories are labeled separately below. Reviewed embedded notices are version/source-bound in `cmd/notices/supplements.json`.
 Do not edit this generated file by hand.
 
-## Go standard library go1.27.4
+## Go standard library go1.27.3
 
 Linked into: all inventories above.
 

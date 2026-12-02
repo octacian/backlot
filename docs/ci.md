@@ -214,9 +214,10 @@ Every Backlot child, including daemon, direct run, export and post cleanup, sele
 an authenticated external job registry using `BACKLOT_PROJECT_CONFIG_DIR`.
 HOME/XDG and unrelated tool configuration stay unchanged; raw structured payload
 environment keys are removed from children. Existing `version --json` API/state
-metadata must advertise v1/state8 before any configuration resolution, even when
-project setup was not requested. Older runtime pins fail rather than silently
-ignoring these options or consulting default storage.
+metadata must advertise API v1 and an integer state version of at least 10 before
+any configuration resolution, even when project setup was not requested. Older
+runtime pins fail rather than silently ignoring these options or consulting
+default storage.
 
 Successful cleanup stops consumers then removes the owned private registry,
 generations and snapshots with the job root. Never upload/cache these private

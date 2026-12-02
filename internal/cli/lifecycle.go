@@ -72,7 +72,9 @@ func recordLifecycleOutcome(ctx context.Context, value any, err error) {
 		}
 		if instance != nil && instance.Execution != nil {
 			result := instance.Execution
-			observation.failed = observation.failed || result.Failure != "" || result.CollectionFailure != "" || result.CleanupFailure != "" || result.TerminalExitCode != nil && *result.TerminalExitCode != 0
+			// Cancelled terminal codes describe interruption, not an independent job failure.
+			// Failures observed before cancellation remain latched.
+			observation.failed = observation.failed || result.Failure != "" || result.CollectionFailure != "" || result.CleanupFailure != "" || result.TerminalExitCode != nil && *result.TerminalExitCode != 0 && !result.Cancelled
 			observation.complete = observation.complete || instance.Status == v1.RuntimeReady && !observation.attached || instance.Status != v1.RuntimeReady && instance.Status != v1.Starting && instance.Status != v1.Stopping
 		}
 		observation.mu.Unlock()

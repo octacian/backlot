@@ -311,3 +311,52 @@ func TestLifecycleEscapeRetainsIntermediateFailure(t *testing.T) {
 		})
 	}
 }
+
+func TestLifecycleCancelledTerminalPreservesSignalAndEarlierFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		terminal       int
+		earlierFailure bool
+		cleanupFailure string
+		signal         os.Signal
+		want           int
+	}{
+		{"native-signal", -1, false, "", os.Interrupt, 130},
+		{"cancelled-terminal-exit", 23, false, "", syscall.SIGTERM, 143},
+		{"earlier-terminal-failure", -1, true, "", os.Interrupt, 1},
+		{"independent-cleanup-failure", -1, false, "cleanup failed", syscall.SIGTERM, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cancelled := make(chan struct{})
+			cli, requests := lifecycleSignalClient(t, func() { close(cancelled) })
+			signals := make(chan os.Signal, 2)
+			started := make(chan struct{})
+			result := make(chan error, 1)
+			command := &urfave.Command{Name: "fixture", Writer: io.Discard, ErrWriter: io.Discard}
+			go func() {
+				result <- observeLifecycle(context.Background(), command, cli, "run", func(ctx context.Context, c *urfave.Command, _ *v1.LifecycleIdentity) error {
+					if tc.earlierFailure {
+						exit := 23
+						recordLifecycleOutcome(ctx, v1.InstanceResponse{Instance: v1.Instance{Status: v1.Stopping, Execution: &v1.ExecutionResult{TerminalExitCode: &exit}}}, nil)
+					}
+					close(started)
+					<-cancelled
+					instance := v1.Instance{Status: v1.Cancelled, Execution: &v1.ExecutionResult{Cancelled: true, TerminalExitCode: &tc.terminal, CleanupFailure: tc.cleanupFailure}}
+					if err := lifecycleOutput(ctx, c, v1.InstanceResponse{Instance: instance}, nil); err != nil {
+						return err
+					}
+					return executionExit(instance)
+				}, signals)
+			}()
+			<-started
+			signals <- tc.signal
+			var exit *ExitError
+			if err := lifecycleResult(t, result); !errors.As(err, &exit) || exit.Code != tc.want {
+				t.Fatalf("cancelled terminal result %v (exit %+v), want %d", err, exit, tc.want)
+			}
+			if requests.Load() != 1 {
+				t.Fatalf("cancellation requests %d, want 1", requests.Load())
+			}
+		})
+	}
+}

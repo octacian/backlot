@@ -212,26 +212,37 @@ identifiable independent targets can still stop, but an unreadable task binding
 can prevent proving which parent resources are safe to release.
 
 Human output prints one compact outcome as each target wraps up, then a summary
-of stopped, failed and unresolved counts plus failed/unresolved IDs for inspection.
+of stopped, failed, unresolved and cancellation-unattempted counts plus affected IDs for inspection.
 Detailed diagnostics remain available through `inspect ID` and `activity` in the
 same state directory. `stopped` means successful verified runtime cleanup;
 `failed` includes collection failures even when runtime settlement is complete;
 `unresolved` means cleanup could not finish or release could not be proved.
+`collection_failed` preserves a known collection gap even on a skipped target and
+keeps the operation unsuccessful. `unattempted` means cancellation prevented
+starting that selected target; it does
+not imply the target was stopped. Cancellation during selection leaves selection
+incomplete without inventing a count for unseen work.
 
 `--json` emits typed `StopAllRecord` NDJSON: `accepted`, one `target` event per
-selected identity, then `summary`. Every event carries `api_version`,
+selected identity, then `summary`. Local `control` events report cancellation
+delivery independently of target outcomes; `observation` reports an intentional
+second-Ctrl-C escape. Every event carries `api_version`,
 `daemon_generation` and a transient `operation_id`. Target events carry the
 identity, selected attempt/generation when readable, outcome, short controlled
 reason and last observed settlement state; they do not embed detailed blocker lists.
-The summary carries counts, failed/unresolved ID lists, `admissions_joined`,
+The summary carries counts, failed/unresolved/unattempted ID lists, `cancelled`, `admissions_joined`,
 `selection_complete`, optional `selection_failure` and a `partial_failure` error
-when incomplete. ID lists grow with the operation. Partial failure returns nonzero
+for independent failures or unresolved work. Clean cancellation can leave
+unattempted targets or cancelled selection without a failure. ID lists grow with the operation. Partial failure returns nonzero
 without replacing useful target events with an error-only result. Missing the
 final summary leaves overall completion unknown; earlier target observations
 remain useful. Never automatically retry a lost stream.
 
-Client and daemon require the `stop-all-stream/v1` request contract. Older strict
-daemons reject the new request; new daemons reject the old request before effects.
+Client and daemon require the `stop-all-control/v2` request contract and a
+side-effect-free control reservation before execution. The reservation binds one
+operation to one daemon generation. Unused reservations expire after one minute;
+accepted operations have no aggregate expiry. Older daemons cannot accept the new
+control setup; new daemons reject the old execution contract before effects.
 Use matching binaries; there is no silent fallback to the former finite result.
 The temporary fence reopens when coordination settles unless daemon shutdown has
 permanently closed admission. Completion describes this finite selection; it
@@ -244,14 +255,30 @@ consumers. Idle retained data, shared servers, gateway and daemon are left alone
 Previously accepted destructive cleanup and application writes cannot be undone.
 Ordinary disposable completion/cancellation keeps its existing cleanup policy.
 
-SIGINT/SIGTERM, caller timeout, a slow output pipe or disconnect ends observation,
-not accepted cleanup. Existing
-execution owners can continue after bounded joining. Started kept/recovery cleanup
-retains its registered shutdown-joined owner and exact-attempt serialization until
-it finishes, including after the fence reopens. There is no operation journal,
-replay, cancellation endpoint or automatic retry. After a missing reply, inspect
-activity and known targets in the same scope before explicit recovery; operation
-IDs cannot be replayed after a daemon restart.
+SIGINT/SIGTERM requests cooperative cancellation through the exact pre-effect
+control handle, including before observed acceptance. Cancellation acknowledgement
+is separate from completion: the CLI reports acknowledged, too-late, rejected or
+unknown delivery and continues observing necessary safe settlement. No later
+independent target or cleanup action is admitted after acknowledgement. An already
+started indivisible effect or execution owner can finish; issued workload
+cancellations cannot be retracted. Known collection/cleanup failures remain failures.
+Clean confirmed cancellation exits 130 for SIGINT or 143 for SIGTERM. Unknown
+acknowledgement/completion and independent failures exit 1. Too-late cancellation
+preserves the operation's completed result.
+
+A second Ctrl-C immediately abandons observation, without repeating cancellation
+or waiting for cancellation delivery, output or cleanup. Best-effort human/typed
+output warns that cleanup may continue and distinguishes acknowledged cancellation
+from unknown delivery. Completion stays unknown unless the summary was already
+observed. This intentional escape exits 130 unless a known failure requires 1;
+it never force-kills workloads or releases daemon ownership.
+
+Caller timeout, slow/broken output and accidental disconnect alone do not request
+cancellation. Started kept/recovery cleanup retains its registered shutdown-joined
+owner and exact-attempt serialization until it finishes, including after the fence
+reopens. There is no durable operation journal, replay or automatic retry. After a
+missing reply or daemon loss, inspect activity and known targets in the same scope
+and explicitly retry residual work. Handles cannot address a replacement daemon.
 
 ### Checkout and orphan cleanup
 
@@ -570,7 +597,7 @@ See [results and evidence](evidence.md) for exit and cancellation rules.
 | `install-replace` | Terminal/text only; `--json` rejected with `invalid_arguments`, no successful JSON document |
 | `infra start` / `infra status` | `InfraResponse`, including independently available daemon on partial startup |
 | `infra stop` | `InfraStopRecord` NDJSON through cleanup and foreground completion; absent/unknown/failed are not successful cleanup |
-| `stop --all` | `StopAllRecord` NDJSON: accepted, target outcomes, final summary |
+| `stop --all` | `StopAllRecord` NDJSON: accepted, target outcomes, summary; local cancellation control/observer-escape records |
 | `daemon serve` | Foreground service; no successful JSON document; normal error framing on failure |
 | `schema` | Raw finite JSON Schema in all modes |
 | Explicit help, no-action root/group help, `licenses` | Human text even with `--json`; canonical license bytes |

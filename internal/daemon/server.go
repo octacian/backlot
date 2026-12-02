@@ -296,6 +296,8 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 				return
 			}
 			writeJSON(w, out)
+		case "/v1/runtime/stop-all/control":
+			s.handleBulkControl(w, r)
 		case "/v1/runtime/stop-all":
 			var q v1.StopAllRequest
 			if !decode(w, r, &q) || !compatible(w, q.APIVersion) {

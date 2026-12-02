@@ -429,7 +429,10 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 	go s.execute(runCtx, id, snapshot, r, entry, result, identity)
 	return response, nil
 }
-func (s *service) stopExecution(id string) (v1.Instance, error) {
+func (s *service) stopExecution(id string, checkpoints ...func() bool) (v1.Instance, error) {
+	if !stopCheckpoint(checkpoints) {
+		return v1.Instance{}, context.Canceled
+	}
 	s.mu.Lock()
 	if entry := s.executions[id]; entry != nil {
 		entry.cancelMCP()
@@ -438,7 +441,7 @@ func (s *service) stopExecution(id string) (v1.Instance, error) {
 	if err := s.store.fenceTaskAdmission(id); err != nil {
 		return v1.Instance{}, err
 	}
-	if err := s.stopDependents(id); err != nil {
+	if err := s.stopDependents(id, checkpoints...); err != nil {
 		return v1.Instance{}, err
 	}
 	s.mu.Lock()
@@ -449,7 +452,7 @@ func (s *service) stopExecution(id string) (v1.Instance, error) {
 		entry.attachment.ended = true
 	}
 	s.mu.Unlock()
-	instance, err := s.joinExecution(id)
+	instance, err := s.joinExecution(id, checkpoints...)
 	var typed *v1.PlanError
 	s.mu.Lock()
 	entry := s.executions[id]
@@ -487,7 +490,10 @@ func (s *service) stopExecution(id string) (v1.Instance, error) {
 		}
 
 		emptyVerified := entry != nil && entry.attempt == instance.Execution.Attempt && len(entry.groups) == 0 && len(entry.containers) == 0
-		if recoveryErr := s.store.recoverExecutionCause(id, v1.SettlementExplicitStop, emptyVerified); recoveryErr != nil {
+		if !stopCheckpoint(checkpoints) {
+			return instance, context.Canceled
+		}
+		if recoveryErr := s.store.recoverExecutionCause(id, v1.SettlementExplicitStop, emptyVerified, checkpoints...); recoveryErr != nil {
 			return instance, recoveryErr
 		}
 		instance, err = s.store.inspect(id)
@@ -499,7 +505,7 @@ func (s *service) stopExecution(id string) (v1.Instance, error) {
 		}
 	}
 	if err == nil && !active(instance.Status) && (instance.Execution == nil || !instance.Execution.Kept) {
-		err = s.stopInstanceNetworks(&instance)
+		err = s.stopInstanceNetworks(&instance, checkpoints...)
 	}
 	if err == nil && instance.Execution != nil && (instance.Execution.Settlement == nil || instance.Execution.Settlement.State != v1.ConsumerSettled) {
 		// A repeated acknowledged force-stop is idempotent, but its unknown native
@@ -523,7 +529,7 @@ func (s *service) stopExecution(id string) (v1.Instance, error) {
 }
 
 // Explicit stop also retires networks from older, already-stopped records.
-func (s *service) stopInstanceNetworks(instance *v1.Instance) error {
+func (s *service) stopInstanceNetworks(instance *v1.Instance, checkpoints ...func() bool) error {
 	g, err := s.store.resources(instance.ID)
 	if err != nil {
 		return err
@@ -534,6 +540,9 @@ func (s *service) stopInstanceNetworks(instance *v1.Instance) error {
 	}
 	if !pending {
 		return nil
+	}
+	if !stopCheckpoint(checkpoints) {
+		return context.Canceled
 	}
 	if instance.Execution == nil {
 		return problem("cleanup_failed", "network allocation has no execution ownership; preserved")
@@ -549,7 +558,7 @@ func (s *service) stopInstanceNetworks(instance *v1.Instance) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if err = s.store.removeNetworks(ctx, instance.ID, &g, nil); err != nil {
+	if err = s.store.removeNetworks(bulkStopContext(ctx, checkpoints), instance.ID, &g, nil); err != nil {
 		result := *instance.Execution
 		result.CleanupFailure = "instance network cleanup incomplete; restore provider/ownership or remove foreign consumers and retry stop"
 		result.CleanupDetails = cleanupDetails(err)
@@ -568,7 +577,7 @@ func (s *service) stopInstanceNetworks(instance *v1.Instance) error {
 // a slower owner reports cleanup_failed and retains state ownership.
 func OwnerJoin(grace time.Duration) time.Duration { return 2*grace + 50*time.Second }
 
-func (s *service) joinExecution(id string) (v1.Instance, error) {
+func (s *service) joinExecution(id string, checkpoints ...func() bool) (v1.Instance, error) {
 	s.mu.Lock()
 	entry := s.executions[id]
 	s.mu.Unlock()
@@ -579,7 +588,7 @@ func (s *service) joinExecution(id string) (v1.Instance, error) {
 			kept := entry.kept
 			entry.mu.Unlock()
 			if kept {
-				return s.stopKept(id, entry)
+				return s.stopKept(id, entry, checkpoints...)
 			}
 		default:
 		}
@@ -595,6 +604,10 @@ func (s *service) joinExecution(id string) (v1.Instance, error) {
 		return instance, nil
 	}
 	entry.mu.Lock()
+	if !stopCheckpoint(checkpoints) {
+		entry.mu.Unlock()
+		return v1.Instance{}, context.Canceled
+	}
 	entry.cancel()
 	entry.mu.Unlock()
 	if err := s.store.sharedPoint("cancel-effect"); err != nil {

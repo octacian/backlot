@@ -507,3 +507,14 @@ func startMCPPendingCall(t *testing.T, ctx context.Context, pendingSession *mcp.
 	}
 	return pendingDone
 }
+
+// A rejected stop checkpoint must not interrupt a caller's live MCP session.
+func TestMCPRejectedStopPreservesSession(t *testing.T) {
+	cancelled := false
+	entry := &execution{mcpCancel: map[*mcpBackend]context.CancelFunc{new(mcpBackend): func() { cancelled = true }}}
+	s := &service{executions: map[string]*execution{"selected": entry}}
+	_, err := s.stopExecution("selected", func() bool { return false })
+	if !errors.Is(err, context.Canceled) || cancelled {
+		t.Fatalf("rejected stop interrupted MCP session: cancelled=%v err=%v", cancelled, err)
+	}
+}

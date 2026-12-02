@@ -619,6 +619,9 @@ type cleanupSteps struct {
 }
 
 func cleanupBefore(ctx context.Context) error {
+	if checkpoints, _ := ctx.Value(bulkStopStepsKey{}).([]func() bool); !stopCheckpoint(checkpoints) {
+		return context.Canceled
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}

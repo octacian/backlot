@@ -194,7 +194,7 @@ func TestBulkOwnerlessAcceptedRecovery(t *testing.T) {
 	if _, err := s.store.acceptExecution(id, journal, result, false); err != nil {
 		t.Fatal(err)
 	}
-	out, err := s.stopAll(context.Background(), bulkRequest())
+	out, err := s.stopAll(context.Background(), bulkRequest(s))
 	checkBulk(t, out, err)
 	if len(out.Targets) != 1 || out.Targets[0].Settlement != v1.ConsumerSettled || !out.Targets[0].CollectionFailed || out.Error == nil {
 		t.Fatal(out)

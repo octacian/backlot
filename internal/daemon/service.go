@@ -37,6 +37,7 @@ type service struct {
 	cleanupFences         map[string]bool
 	checkoutRevocations   map[string]uint64
 	cleanupOperations     map[string]*cleanupOperation
+	bulkControls          map[string]*bulkControl
 	admissionGeneration   uint64
 	admissionSequence     uint64
 	directory             string
@@ -59,6 +60,8 @@ type service struct {
 	beforeExecution func(string)
 	// beforeSceneMutation is a test seam between recorded resolution and its mutation lock.
 	beforeSceneMutation func(string)
+	// beforeBulkTarget gates tests after finite selection, before target action admission.
+	beforeBulkTarget func()
 	// beforeTaskMutation gates tests between parent observation and serialized admission.
 	beforeTaskMutation func(string)
 	// ownerJoinWait, cleanupCallBudget and bulkWriteWait shorten production waits in
@@ -377,6 +380,7 @@ func (s *service) recoverUnownedExecutions() error {
 // expire dispatches each eligible owner independently. It never joins native
 // cleanup in the daemon event loop; later sweeps and shutdown remain responsive.
 func (s *service) expire() error {
+	s.expireBulkControls()
 	if err := s.expireOwners(); err != nil {
 		return err
 	}

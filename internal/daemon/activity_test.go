@@ -19,8 +19,16 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-func bulkRequest() v1.StopAllRequest {
-	return v1.StopAllRequest{APIVersion: v1.Version, All: true, Contract: v1.StopAllContract}
+func bulkRequest(services ...*service) v1.StopAllRequest {
+	if len(services) == 0 {
+		return v1.StopAllRequest{APIVersion: v1.Version, All: true, Contract: v1.StopAllContract}
+	}
+	s := services[0]
+	control, err := s.bulkControl(v1.BulkControlRequest{APIVersion: v1.Version, Contract: v1.StopAllContract})
+	if err != nil {
+		return v1.StopAllRequest{}
+	}
+	return v1.StopAllRequest{APIVersion: v1.Version, All: true, Contract: v1.StopAllContract, DaemonGeneration: control.DaemonGeneration, OperationID: control.OperationID}
 }
 func checkBulk(t *testing.T, r v1.StopAllResponse, err error) {
 	t.Helper()
@@ -37,7 +45,7 @@ func TestBulkAdmissionGeneration(t *testing.T) {
 	}
 	joined := make(chan struct{})
 	go func() { defer close(joined); <-ctx.Done(); finish() }()
-	out, err := s.stopAll(context.Background(), bulkRequest())
+	out, err := s.stopAll(context.Background(), bulkRequest(s))
 	checkBulk(t, out, err)
 	awaitControlled(t, joined, "admission owner not joined")
 	if !out.AdmissionsJoined || !out.SelectionComplete || out.Error != nil {
@@ -114,7 +122,7 @@ func TestBulkRejectsWaitingWriters(t *testing.T) {
 				}
 			}
 			s.mu.Unlock()
-			out, err := s.stopAll(context.Background(), bulkRequest())
+			out, err := s.stopAll(context.Background(), bulkRequest(s))
 			checkBulk(t, out, err)
 			awaitControlled(t, joined, "writer not joined")
 			if writerErr == nil {
@@ -203,7 +211,7 @@ func TestBulkBusyOwnerWaitLeavesNoDetachedCoordinator(t *testing.T) {
 	if owners != 0 {
 		t.Fatal("timed-out wait spawned a cleanup owner", owners)
 	}
-	result, err := s.stopAll(context.Background(), bulkRequest())
+	result, err := s.stopAll(context.Background(), bulkRequest(s))
 	checkBulk(t, result, err)
 	if result.Error != nil {
 		t.Fatal(result)
@@ -225,7 +233,7 @@ func TestBulkDisconnectedWaitingAndFence(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := make(chan error, 1)
-	go func() { _, err := s.stopAll(ctx, bulkRequest()); result <- err }()
+	go func() { _, err := s.stopAll(ctx, bulkRequest(s)); result <- err }()
 	<-admission.Done()
 	s.mu.Lock()
 	closed := s.bulkStopping
@@ -236,7 +244,7 @@ func TestBulkDisconnectedWaitingAndFence(t *testing.T) {
 	if _, _, err := s.beginWorkload(context.Background()); err == nil {
 		t.Fatal("new admission crossed fence")
 	}
-	if _, err := s.stopAll(context.Background(), bulkRequest()); err == nil {
+	if _, err := s.stopAll(context.Background(), bulkRequest(s)); err == nil {
 		t.Fatal("overlapping bulk accepted")
 	}
 	cancel()
@@ -290,7 +298,7 @@ func TestBulkCompletesBeyondTargetAndScanCeilings(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
-	out, err := s.stopAll(ctx, bulkRequest())
+	out, err := s.stopAll(ctx, bulkRequest(s))
 	checkBulk(t, out, err)
 	if out.Error != nil || len(out.Targets) != 10001 || out.Summary().Stopped != 10001 {
 		t.Fatal("large metadata operation did not complete", len(out.Targets), out.Error)
@@ -315,7 +323,7 @@ func TestBulkUnreadableSelectionRetainsUnknownDependencyFences(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	out, err := s.stopAll(context.Background(), bulkRequest())
+	out, err := s.stopAll(context.Background(), bulkRequest(s))
 	checkBulk(t, out, err)
 	if out.SelectionComplete || out.Error == nil || len(out.Targets) != 2 {
 		t.Fatal("corrupt selection claimed all-success", out)
@@ -356,7 +364,7 @@ func TestBulkUnreadableJournalIsolatesIndependentTargets(t *testing.T) {
 			t.Error(err)
 		}
 	})
-	out, err := s.stopAll(context.Background(), bulkRequest())
+	out, err := s.stopAll(context.Background(), bulkRequest(s))
 	checkBulk(t, out, err)
 	if out.SelectionComplete || out.Error == nil || len(out.Targets) != 2 {
 		t.Fatal(out)
@@ -663,7 +671,7 @@ func TestBulkTaskAdmissionInvalidated(t *testing.T) {
 		}
 	}
 	s.mu.Unlock()
-	out, err := s.stopAll(context.Background(), bulkRequest())
+	out, err := s.stopAll(context.Background(), bulkRequest(s))
 	checkBulk(t, out, err)
 	awaitControlled(t, joined, "task not joined")
 	if taskErr == nil {
@@ -753,7 +761,7 @@ func TestBulkRegisteredOutputWaiterAndCrossProject(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := s.stopAll(context.Background(), bulkRequest())
+	out, err := s.stopAll(context.Background(), bulkRequest(s))
 	checkBulk(t, out, err)
 	if out.Error != nil || len(out.Targets) != 28 {
 		t.Fatal(out)
@@ -786,7 +794,7 @@ func TestActivityBoundsOwnersButBulkAcceptsScope(t *testing.T) {
 		s.mutationOwners[&mutationOwner{cancel: func() {}, done: make(chan struct{})}] = struct{}{}
 	}
 	before := s.admissionGeneration
-	out, err := s.stopAll(context.Background(), bulkRequest())
+	out, err := s.stopAll(context.Background(), bulkRequest(s))
 	checkBulk(t, out, err)
 	if out.Error != nil || s.bulkStopping || s.admissionGeneration != before+1 || len(s.mutationOwners) != 10001 {
 		t.Fatal("bulk retained owner-count ceiling", out)
@@ -821,7 +829,7 @@ func TestBulkInvalidatesInstanceLockWaiterAfterReopen(t *testing.T) {
 		}
 	}
 	s.mu.Unlock()
-	out, err := s.stopAll(context.Background(), bulkRequest())
+	out, err := s.stopAll(context.Background(), bulkRequest(s))
 	checkBulk(t, out, err)
 	if !out.AdmissionsJoined || out.Error != nil || len(out.Targets) != 1 || out.Targets[0].Outcome != "stopped" {
 		t.Fatal("bulk did not wait for serialized admission", out)
@@ -867,7 +875,7 @@ func TestBulkSceneDiscoveryAdmissionSurvivesReopen(t *testing.T) {
 				t.Fatal("scene discovery lacks its single admission owner", owners)
 			}
 			// Exercise the real bounded join timeout: the request resumes only after reopen.
-			out, err := s.stopAll(context.Background(), bulkRequest())
+			out, err := s.stopAll(context.Background(), bulkRequest(s))
 			checkBulk(t, out, err)
 			if out.AdmissionsJoined || out.Error == nil || !out.SelectionComplete {
 				t.Fatal("unjoined discovery was not reported", out)
@@ -966,7 +974,7 @@ func TestBulkRetainsLaterDisposableBeforeTargetJoin(t *testing.T) {
 			done := make(chan v1.StopAllResponse, 1)
 			if bulk {
 				go func() {
-					out, err := s.stopAll(context.Background(), bulkRequest())
+					out, err := s.stopAll(context.Background(), bulkRequest(s))
 					if err != nil {
 						t.Error(err)
 					}

@@ -349,7 +349,8 @@ format and rejection/cleanup rules.
 | `POST /v1/renew` | `LeaseRequest` | `InstanceResponse` |
 | `POST /v1/run`, `/v1/restart`, `/v1/reset` | `RunRequest` | `InstanceResponse` |
 | `POST /v1/activity` | `ActivityRequest` | `ActivityResponse` (bounded recorded page, owner/settlement provenance) |
-| `POST /v1/runtime/stop-all` | `StopAllRequest` (`all: true`, required `contract: "stop-all-stream/v1"`, no ID/force) | `StopAllRecord` NDJSON (`accepted`, compact `target` outcomes, `summary`) |
+| `POST /v1/runtime/stop-all/control` | `BulkControlRequest` (v2 contract; omit identity to reserve, exact daemon generation/operation ID to cancel) | `BulkControlResponse` (pending, cancelled intent, or too_late; acknowledgement is separate from settlement) |
+| `POST /v1/runtime/stop-all` | `StopAllRequest` (`all: true`, required `contract: "stop-all-control/v2"`, reserved daemon generation/operation ID, no target ID/force) | `StopAllRecord` NDJSON (`accepted`, compact `target` outcomes, `summary`) |
 | `POST /v1/runtime/stop` | `StopRequest` (force requires selected `expected_attempt`) | `InstanceResponse` |
 | `POST /v1/destroy` | `DestroyRequest` (required `contract: "erase-attempt-history/v1"`) | `InstanceResponse` (execution-free destroyed identity) |
 | `POST /v1/cleanup` | `CleanupRequest` (required `contract: "checkout-cleanup/v1"`; optional `apply_preview`) | `CleanupRecord` NDJSON preview or accepted destructive progress |

@@ -32,6 +32,7 @@ func testShutdownCLICommitBoundary(t *testing.T, binary string) {
 			var once sync.Once
 			ready := make(chan *service, 1)
 			served := make(chan error, 1)
+			serveJoined := false
 			phase := "owners"
 			if mode != "precommit" && mode != "joined" {
 				phase = "gateway"
@@ -53,6 +54,10 @@ func testShutdownCLICommitBoundary(t *testing.T, binary string) {
 			defer func() {
 				once.Do(func() { close(release) })
 				cancel()
+				if serveJoined {
+					_ = os.RemoveAll(directory)
+					return
+				}
 				select {
 				case <-served:
 					_ = os.RemoveAll(directory)
@@ -60,7 +65,15 @@ func testShutdownCLICommitBoundary(t *testing.T, binary string) {
 					t.Error("retained daemon owner did not join; fixture preserved", directory)
 				}
 			}()
-			svc := <-ready
+			var svc *service
+			select {
+			case svc = <-ready:
+			case err := <-served:
+				serveJoined = true
+				t.Fatal("daemon exited before readiness", err)
+			case <-time.After(15 * time.Second):
+				t.Fatal("daemon did not become ready")
+			}
 			var original *shutdownOperation
 			if mode == "joined" {
 				q := reserveShutdown(t, svc)
@@ -93,18 +106,18 @@ func testShutdownCLICommitBoundary(t *testing.T, binary string) {
 			if err := command.Start(); err != nil {
 				t.Fatal(err)
 			}
-			child := waitFixtureChild(command)
+			var child chan error
 			waited := false
 			defer func() {
 				if waited {
 					return
 				}
-				select {
-				case <-child:
-				default:
-					_ = command.Process.Kill()
-					<-child
+				// Close the reader before Wait so a failed assertion cannot strand the scanner.
+				_ = stdout.Close()
+				if child == nil {
+					child = waitFixtureChild(command)
 				}
+				cleanupFixtureChild(t, command, child)
 			}()
 			records := make(chan v1.InfraStopRecord, 32)
 			readDone := make(chan error, 1)
@@ -177,8 +190,14 @@ func testShutdownCLICommitBoundary(t *testing.T, binary string) {
 			if err := <-readDone; err != nil {
 				t.Fatal(err)
 			}
-			err = <-child
-			waited = true
+			// StdoutPipe must be drained before Wait closes its read side.
+			child = waitFixtureChild(command)
+			select {
+			case err = <-child:
+				waited = true
+			case <-time.After(15 * time.Second):
+				t.Fatal("CLI closed output without exiting")
+			}
 			code := 0
 			var exit *exec.ExitError
 			if errors.As(err, &exit) {

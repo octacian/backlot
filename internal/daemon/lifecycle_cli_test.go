@@ -43,7 +43,10 @@ func lifecycleHandler(t *testing.T, s *service) {
 }
 func lifecycleCLI(t *testing.T, binary, dir string, want int, args ...string) []byte {
 	t.Helper()
-	command := exec.Command(binary, append(args, "--state-dir", dir, "--json")...)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, binary, append(args, "--state-dir", dir, "--json")...)
+	command.WaitDelay = 15 * time.Second
 	var diagnostic bytes.Buffer
 	command.Stderr = &diagnostic
 	data, err := command.Output()
@@ -123,8 +126,7 @@ func testLifecycleSharedCLIProtocol(t *testing.T, binary string) {
 	waited := false
 	defer func() {
 		if !waited {
-			_ = command.Process.Kill()
-			<-done
+			cleanupFixtureChild(t, command, done)
 		}
 	}()
 	awaitControlled(t, stopped, "shared stop did not reach provider")
@@ -172,8 +174,7 @@ func testLifecycleSharedCLIProtocol(t *testing.T, binary string) {
 	removalWaited := false
 	defer func() {
 		if !removalWaited {
-			_ = removal.Process.Kill()
-			<-removalDone
+			cleanupFixtureChild(t, removal, removalDone)
 		}
 	}()
 	awaitControlled(t, removeEntered, "shared removal did not reach provider")
@@ -291,8 +292,7 @@ func testLifecycleStopCheckpointCLI(t *testing.T, binary string) {
 			done, waited := waitFixtureChild(command), false
 			defer func() {
 				if !waited {
-					_ = command.Process.Kill()
-					<-done
+					cleanupFixtureChild(t, command, done)
 				}
 			}()
 			for {
@@ -303,7 +303,7 @@ func testLifecycleStopCheckpointCLI(t *testing.T, binary string) {
 					break
 				}
 				if deadline.Err() != nil {
-					t.Fatal("stop did not reach live owner before checkpoint", output.String(), diagnostic.String())
+					t.Fatal("stop did not reach live owner before checkpoint")
 				}
 				runtime.Gosched()
 			}
@@ -342,7 +342,7 @@ func testLifecycleStopCheckpointCLI(t *testing.T, binary string) {
 				if !errors.As(err, &exit) || exit.ExitCode() != want || !bytes.Contains(output.Bytes(), []byte(`"code":"`+errorCode+`"`)) {
 					t.Fatal("pure checkpoint cancellation became independent failure", err, output.String(), diagnostic.String())
 				}
-			case <-deadline.Done():
+			case <-time.After(15 * time.Second):
 				t.Fatal("checkpoint cancellation did not settle")
 			}
 			if !independent {

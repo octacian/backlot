@@ -98,7 +98,11 @@ func TestLifecycleAcknowledgementDoesNotInventSettlement(t *testing.T) {
 					return lifecycleOutput(ctx, c, nil, &v1.PlanError{Code: code, Message: "owned fixture outcome"})
 				}, signals)
 			}()
-			<-started
+			select {
+			case <-started:
+			case <-time.After(15 * time.Second):
+				t.Fatal("lifecycle worker did not start")
+			}
 			signals <- syscall.SIGTERM
 			err := lifecycleResult(t, result)
 			if unknown {
@@ -202,7 +206,11 @@ func TestLifecycleCallerContextEndsOnlyObservation(t *testing.T) {
 			return ctx.Err()
 		}, make(chan os.Signal, 2))
 	}()
-	<-started
+	select {
+	case <-started:
+	case <-time.After(15 * time.Second):
+		t.Fatal("lifecycle worker did not start")
+	}
 	cancel()
 	if err := lifecycleResult(t, result); !errors.Is(err, context.Canceled) || cancellations.Load() != 0 {
 		t.Fatal("caller context acquired cancellation authority", err, cancellations.Load())
@@ -348,7 +356,11 @@ func TestLifecycleCancelledTerminalPreservesSignalAndEarlierFailures(t *testing.
 					return executionExit(instance)
 				}, signals)
 			}()
-			<-started
+			select {
+			case <-started:
+			case <-time.After(15 * time.Second):
+				t.Fatal("lifecycle worker did not start")
+			}
 			signals <- tc.signal
 			var exit *ExitError
 			if err := lifecycleResult(t, result); !errors.As(err, &exit) || exit.Code != tc.want {

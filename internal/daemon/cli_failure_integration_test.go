@@ -62,12 +62,23 @@ func testCLIAcceptedNativeFailure(t *testing.T, binary string) {
 			server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v1/inspect" {
 					<-started
-					deadline := time.Now().Add(5 * time.Second)
-					for time.Now().Before(deadline) {
+					deadline := time.NewTimer(15 * time.Second)
+					defer deadline.Stop()
+					poll := time.NewTicker(10 * time.Millisecond)
+					defer poll.Stop()
+					for {
 						if _, err := os.Stat(marker); err == nil {
 							break
 						}
-						time.Sleep(10 * time.Millisecond)
+						select {
+						case <-poll.C:
+						case <-deadline.C:
+							t.Error("native application/probe did not start")
+							w.WriteHeader(http.StatusGatewayTimeout)
+							return
+						case <-r.Context().Done():
+							return
+						}
 					}
 					if _, err := os.Stat(marker); err != nil {
 						t.Error("native application/probe did not start", err)
@@ -125,8 +136,9 @@ func testCLIAcceptedNativeFailure(t *testing.T, binary string) {
 			joined := false
 			t.Cleanup(func() {
 				if !joined {
-					_ = command.Process.Kill()
-					<-done
+					if !cleanupFixtureChild(t, command, done) {
+						h.cleanupUnverified = true
+					}
 				}
 			})
 			select {

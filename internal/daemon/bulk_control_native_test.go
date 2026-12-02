@@ -23,8 +23,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-func TestBulkCLISignalControl(t *testing.T) {
-	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+func testBulkCLISignalControl(t *testing.T, binary string) {
 	for _, mode := range []string{"before-acceptance", "sigterm", "lost-ack", "escape-blocked-cancel-output", "escape-known-failure", "escape-final-error-output"} {
 		t.Run(mode, func(t *testing.T) {
 			blockedOutput := mode == "escape-blocked-cancel-output" || mode == "escape-final-error-output"
@@ -130,6 +129,7 @@ func TestBulkCLISignalControl(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, binary, "stop", "--all", "--state-dir", s.directory, "--json")
+			cmd.WaitDelay = 15 * time.Second
 			var diagnostic bytes.Buffer
 			cmd.Stderr = &diagnostic
 			var reader io.ReadCloser
@@ -168,8 +168,7 @@ func TestBulkCLISignalControl(t *testing.T) {
 			joined := false
 			defer func() {
 				if !joined {
-					_ = cmd.Process.Kill()
-					_ = cmd.Wait()
+					cleanupFixtureChild(t, cmd, waitFixtureChild(cmd))
 				}
 			}()
 			select {

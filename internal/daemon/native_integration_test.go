@@ -1471,8 +1471,9 @@ func TestNativeRuntime(t *testing.T) {
 				joined := false
 				t.Cleanup(func() {
 					if !joined {
-						_ = command.Process.Kill()
-						<-done
+						if !cleanupFixtureChild(t, command, done) {
+							h.cleanupUnverified = true
+						}
 					}
 				})
 				deadline := time.NewTimer(15 * time.Second)

@@ -244,6 +244,8 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 			return
 		}
 		switch r.URL.Path {
+		case "/v1/mcp/connect":
+			s.serveMCP(w, r)
 		case "/v1/infra/start", "/v1/infra/status", "/v1/infra/stop":
 			var q v1.InfraRequest
 			if !decode(w, r, &q) {

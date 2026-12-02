@@ -130,6 +130,7 @@ then use the [CLI reference](docs/cli.md), [manifest reference](docs/manifest.md
 and [results/evidence guide](docs/evidence.md). For a small native browser recipe,
 start with [Playwright over loopback HTTP](examples/native-playwright/README.md).
 For GitHub Actions, use the [CI quickstart](docs/ci.md).
+For agent access to project MCP tools, use [MCP setup and routing](docs/mcp.md).
 
 Native application work must stay within its supervised session; new sessions,
 privilege changes and unrelated supervisors are unsupported. See the

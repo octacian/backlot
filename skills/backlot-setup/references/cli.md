@@ -842,3 +842,14 @@ Ctrl-C does not prove descendant termination. No implicit elevation occurs.
 The [HTTPS guide](https.md#explicit-host-trust-and-retirement) owns target stores,
 permissioned receipt placement, ownership limits, distro-hook effects,
 replacement/removal impact and damaged/legacy/partial recovery.
+
+## Project MCP routing
+
+`backlot mcp` serves project tools over stdio, bound to its launch checkout through
+the private daemon. It accepts `--state-dir`, no positional arguments and no
+`--json`. Stdout is MCP protocol; diagnostics go to stderr and failures exit
+nonzero. Closing stdin, losing the daemon connection or receiving SIGINT/SIGTERM
+releases backend sessions without stopping scenes.
+
+See [MCP setup and tool use](mcp.md) for host configuration, endpoint declarations,
+tool contracts and recovery after interrupted calls.

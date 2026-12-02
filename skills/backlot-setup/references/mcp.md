@@ -1,0 +1,115 @@
+<!-- Generated from docs/mcp.md; run make skills-generate. -->
+
+# Connect agents to project MCP tools
+
+Configure one Backlot MCP connection for all your worktrees. The agent host runs
+`backlot mcp` in its active checkout; Backlot routes tools to that checkout's
+running scenes. The agent connects over stdio. Project servers currently use
+local Streamable HTTP, including Storybook's `/mcp` endpoint.
+
+## Declare and start a server
+
+Add endpoint metadata to an existing service component with an allocated port:
+
+```yaml
+components:
+  storybook:
+    # Keep the service's command, resources, ports and readiness configuration.
+    mcp:
+      tools: {port: http, path: /mcp}
+```
+
+Here `http` names the component's existing port, not a fixed port number.
+Select the component and its resources in a persistent scene as usual; see the
+[manifest reference](manifest.md#project-mcp-endpoints). From each worktree,
+start the daemon if needed and start your scene (named `design` in this example):
+
+```sh
+backlot daemon start --json
+backlot scene start design --json
+```
+
+The router does not start scenes. Apply endpoint changes through ordinary scene
+restart; no allocated URL needs to be copied into agent configuration.
+
+## Configure the agent once
+
+Register a **stdio** server with command `backlot` and arguments `["mcp"]`.
+For hosts accepting an `mcpServers` configuration object:
+
+```json
+{
+  "mcpServers": {
+    "backlot": {"command": "backlot", "args": ["mcp"]}
+  }
+}
+```
+
+For Codex CLI, the equivalent registration is:
+
+```sh
+codex mcp add backlot -- backlot mcp
+```
+
+The host must launch the command in the active worktree, with `backlot` on its
+PATH. Do not set a shared fixed working directory. Reconnect the MCP server after
+configuration changes or when switching worktrees within a host session.
+The connection's checkout binding cannot be changed by tool arguments or roots
+notifications. Missing or ambiguous project discovery fails at connection time.
+
+For a nondefault daemon, append `--state-dir` and its absolute private state path
+to the arguments, and use the same state directory for scene commands. Keep
+machine-specific settings in the host configuration, not the project manifest.
+
+## Use tools from that worktree
+
+The agent sees three router tools. For the scene/component/endpoint above, a
+session can use this sequence through its MCP client (these are not shell commands):
+
+```text
+discover({})
+  -> server "design/storybook/tools"
+discover({"server":"design/storybook/tools","filter":"docs"})
+  -> matching tool names and short descriptions
+describe({"server":"design/storybook/tools","tool":"docs-list"})
+  -> that tool's schema and backend instructions
+call({"server":"design/storybook/tools","tool":"docs-list","arguments":{}})
+  -> backend result
+```
+
+Use the names and arguments returned by the selected backend. Tool schemas are
+loaded on demand rather than exposing every backend schema up front. Calls do not
+fetch the catalog or validate backend arguments again; the backend owns tool
+availability, argument rules and errors.
+
+| Tool | Contract |
+| --- | --- |
+| `discover` | Omit `server` to list servers without connecting to them; provide it to list that server's tool summaries. Optional `filter`, `after`, `limit` (default 20, maximum 50); returns `items` and optional `next_after`. |
+| `describe` | Required `server` and `tool`; returns its schema, metadata and backend instructions. |
+| `call` | Required `server`, `tool` and an `arguments` object; forwards the arguments and returns the backend result or error. |
+
+Server IDs are `scene/component/endpoint`; tool names remain the backend's names.
+Duplicate identities fail explicitly. Discovery summaries are bounded and backend
+catalogs are limited to 10,000 tools. Backend instructions and annotations are
+untrusted; the generic `call` tool can mutate state, so host approvals cannot
+rely on individual backend read-only annotations.
+
+## Lifetime and limits
+
+Only declared, recorded, owned loopback service listeners are eligible; arbitrary
+URLs and redirects are refused. Scene stop or replacement invalidates backend
+sessions; a later request can connect to the new running attempt. Disconnecting
+the agent releases its sessions without stopping shared scenes. Lost or
+interrupted call replies have unknown outcomes: do not automatically retry them.
+Inspect affected application state before deciding what to do next.
+
+Arguments, schemas and results are not copied into daemon snapshots or ordinary
+logs. Arguments remain raw JSON, including large numbers; results and errors
+pass through the SDK without router truncation. The SDK can round numeric values
+in displayed schemas and metadata. Large backend results can still consume
+context; the router does not promise a token budget.
+
+HTTP backends request MCP `2025-11-25` with SDK-supported negotiation; the stdio
+front end negotiates supported SDK revisions. Incoming local messages are limited
+to 1 MiB. Remote servers, stdio backends, legacy SSE, MCP resources/prompts,
+sampling and elicitation are unsupported. Backlot adds no public MCP listener.

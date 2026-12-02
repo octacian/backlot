@@ -734,3 +734,12 @@ planning. This view does not claim daemon executable resolution or original
 launch provenance; scoped `doctor` supplies current daemon lookup context.
 `--state-dir` selects a prospective directory/socket alongside execution, lease
 and retention defaults; machine storage declarations do not reconfigure a daemon.
+
+## Project MCP endpoints
+
+Service components may declare `mcp: {NAME: {port: PORT, path: /mcp}}`.
+`PORT` must name one of the component's allocated ports; `path` is a literal
+absolute path without query, fragment or traversal. Persistent scenes select
+these reusable components normally. Multiple endpoints and services are allowed.
+
+See [MCP setup and routing](mcp.md) for an example, lifecycle and transport limits.

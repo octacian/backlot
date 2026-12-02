@@ -135,7 +135,7 @@ func resolveSelected(request v1.PlanRequest, snapshot *Snapshot, source Source, 
 		if snapshot == nil && c.Runtime == v1.Container && config.Docker == nil {
 			return v1.PlanResponse{}, problem("missing_provider", "config.docker", "selected container work requires local Docker settings; supply --config PATH")
 		}
-		planned := v1.PlannedComponent{Artifacts: c.Artifacts, Name: name, Kind: c.Kind, Runtime: c.Runtime, Command: c.Command, Args: slices.Clone(c.Args), Policy: c.Policy, Initializes: c.Initializes, DependsOn: c.DependsOn, Resources: c.Resources, Outputs: c.Outputs, Ports: c.Ports, Mounts: c.Mounts, HostMappings: c.HostMappings}
+		planned := v1.PlannedComponent{MCP: c.MCP, Artifacts: c.Artifacts, Name: name, Kind: c.Kind, Runtime: c.Runtime, Command: c.Command, Args: slices.Clone(c.Args), Policy: c.Policy, Initializes: c.Initializes, DependsOn: c.DependsOn, Resources: c.Resources, Outputs: c.Outputs, Ports: c.Ports, Mounts: c.Mounts, HostMappings: c.HostMappings}
 		if c.Command != nil {
 			planned.WorkingDirectory, err = WorkingDirectory(project, c.Command.WorkingDirectory)
 			if err != nil {

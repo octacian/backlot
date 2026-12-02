@@ -337,6 +337,7 @@ format and rejection/cleanup rules.
 
 | Endpoint | Named request | Named response |
 | --- | --- | --- |
+| `POST /v1/mcp/connect` | `MCPBinding` first NDJSON line (at most 8 KiB), then SDK MCP messages | Full-duplex MCP NDJSON after binding; typed error envelope before admission |
 | `GET /v1/status` | None | `DaemonStatusResponse` |
 | `POST /v1/shared/list`, `/v1/shared/inspect`, `/v1/shared/start`, `/v1/shared/stop`, `/v1/shared/restart` | `SharedRequest` | `SharedResponse` (durable status; no credentials/ownership authority) |
 | `POST /v1/shared/destroy` | `SharedDestroyRequest` | `SharedResponse` |
@@ -887,3 +888,11 @@ daemon leaves that policy unchanged; inspect it, then explicitly stop/start to
 apply different settings. See [local composition](manifest.md#discover-declarations-before-setup)
 for prospective caller settings. New read contracts on an older daemon fail with
 `unsupported_feature`; no autostart, retry or fallback mutation occurs.
+
+## Project MCP streams
+
+`POST /v1/mcp/connect` owns one duplex request. Its first NDJSON line is an
+`MCPBinding` (`api_version`, absolute `cwd`); after binding, both directions use
+SDK MCP framing over `application/x-ndjson`. Binding failures use a finite typed
+error envelope before streaming. The request owns cancellation and session joins;
+there is no durable router registry. See the [MCP guide](mcp.md) for client use.

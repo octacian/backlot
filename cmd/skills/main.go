@@ -22,10 +22,10 @@ import (
 const sourceURL = "https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/"
 
 var guides = map[string][]string{
-	"adoption": nil, "cli": nil, "platforms": nil, "evidence": nil,
+	"adoption": nil, "cli": nil, "platforms": nil, "evidence": nil, "mcp": nil,
 	"agent-skills": {"Compatibility"},
 	"operations":   {"Release installer and updates", "Go installation", "Release archive installation", "Upgrade, removal and compatibility", "Daily loop", "Diagnosis and recovery"},
-	"manifest":     {"Project declarations", "Declared native tasks", "Native working directories", "Components and scenes", "Values and environment", "Machine schema and results", "Registered private project configuration", "Shared-service declarations", "Execution-scoped build images"},
+	"manifest":     {"Project declarations", "Declared native tasks", "Native working directories", "Components and scenes", "Values and environment", "Machine schema and results", "Registered private project configuration", "Shared-service declarations", "Execution-scoped build images", "Project MCP endpoints"},
 	"daemon":       {"Identity and lifecycle", "Tasks borrowing a ready parent", "Named persistent scenes", "Scoped provider diagnostics", "Declared startup details", "Bounded recorded discovery and active policy"},
 	"containers":   {"State compatibility", "Generations, jobs and drift", "Ownership and recovery", "Project-scoped shared services"},
 	"https":        {"Managed local HTTPS", "Explicit application trust", "Scene contract", "Conflicts, failures and recovery"},

@@ -168,8 +168,18 @@ type ServicePort struct {
 	ContainerPort int    `json:"container_port,omitempty" yaml:"container_port,omitempty" jsonschema:"minimum=0,maximum=65535" jsonschema_description:"Container listener port 1..65535; native services omit this or use zero."`
 }
 
+// MCPEndpoint declares a local Streamable HTTP endpoint on an owned service port.
+type MCPEndpoint struct {
+	// Port names an allocated service port.
+	Port string `json:"port" yaml:"port"`
+	// Path is a literal absolute URL path without query or fragment.
+	Path string `json:"path" yaml:"path"`
+}
+
 // Component declares native or container work with explicit dependencies.
 type Component struct {
+	// MCP declares named Streamable HTTP endpoints selected with this service.
+	MCP             map[string]MCPEndpoint    `json:"mcp,omitempty" yaml:"mcp,omitempty"`
 	Artifacts       map[string]ArtifactSource `json:"artifacts,omitempty" yaml:"artifacts,omitempty"`
 	Fixtures        map[string]Fixture        `json:"fixtures,omitempty" yaml:"fixtures,omitempty"`
 	Kind            ComponentKind             `json:"kind" yaml:"kind" jsonschema_description:"Explicit discriminator; see the supported values and conditional fields."`

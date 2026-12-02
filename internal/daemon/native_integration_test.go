@@ -52,6 +52,9 @@ func TestNativeFixtureProcess(t *testing.T) {
 	fmt.Println("fixture", mode, "stdout")
 	fmt.Fprintln(os.Stderr, "fixture stderr")
 	switch mode {
+	case "mcp":
+		runMCPFixture(t)
+		return
 	case "child":
 		signal.Ignore(syscall.SIGTERM)
 		for {

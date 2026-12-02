@@ -344,6 +344,16 @@
         }
       ],
       "properties": {
+        "mcp": {
+          "additionalProperties": {
+            "$ref": "#/$defs/MCPEndpoint"
+          },
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+          },
+          "type": "object",
+          "description": "MCP declares named Streamable HTTP endpoints selected with this service."
+        },
         "artifacts": {
           "additionalProperties": {
             "$ref": "#/$defs/ArtifactSource"
@@ -766,6 +776,25 @@
       "additionalProperties": false,
       "type": "object",
       "description": "Input declares a required externally supplied value and its sensitivity."
+    },
+    "MCPEndpoint": {
+      "properties": {
+        "port": {
+          "type": "string",
+          "description": "Port names an allocated service port."
+        },
+        "path": {
+          "type": "string",
+          "description": "Path is a literal absolute URL path without query or fragment."
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "port",
+        "path"
+      ],
+      "description": "MCPEndpoint declares a local Streamable HTTP endpoint on an owned service port."
     },
     "Manifest": {
       "properties": {

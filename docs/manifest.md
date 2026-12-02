@@ -734,3 +734,26 @@ planning. This view does not claim daemon executable resolution or original
 launch provenance; scoped `doctor` supplies current daemon lookup context.
 `--state-dir` selects a prospective directory/socket alongside execution, lease
 and retention defaults; machine storage declarations do not reconfigure a daemon.
+
+## Project MCP endpoints
+
+A reusable service component may declare named local Streamable HTTP endpoints:
+
+```yaml
+components:
+  storybook:
+    # Existing service command, readiness and allocation declarations go here.
+    ports: {http: {resource: storybook_port}}
+    mcp:
+      tools: {port: http, path: /mcp}
+```
+
+`mcp` belongs to the central component; persistent scenes select that component
+normally. Each endpoint names one of the service's allocated ports and a literal
+absolute path without query, fragment or traversal. Multiple named endpoints and
+services are supported. Endpoints are resolved from recorded running instances,
+so manifest edits take effect through ordinary scene restart. This metadata does
+not start a service or publish a public route. Only owned loopback listeners are
+eligible; remote Docker endpoints and arbitrary URLs are unsupported.
+
+See [project MCP routing](cli.md#project-mcp-routing) for agent configuration.

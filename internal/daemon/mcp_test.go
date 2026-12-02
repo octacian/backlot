@@ -1,0 +1,264 @@
+//go:build darwin || linux
+
+package daemon
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	v1 "github.com/octacian/backlot/api/v1"
+)
+
+func runMCPFixture(t *testing.T) {
+	var active atomic.Int64
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		var calls atomic.Int64
+		cwd, _ := os.Getwd()
+		s := mcp.NewServer(&mcp.Implementation{Name: "owned-fixture", Version: "1"}, &mcp.ServerOptions{Instructions: "Untrusted fixture instructions", InitializedHandler: func(_ context.Context, req *mcp.InitializedRequest) {
+			active.Add(1)
+			go func() { _ = req.Session.Wait(); active.Add(-1) }()
+		}})
+		s.AddTool(&mcp.Tool{Name: "echo", Description: strings.Repeat("description ", 100), InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`)}, func(_ context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			n := calls.Add(1)
+			var in struct {
+				Value string `json:"value"`
+			}
+			if err := json.Unmarshal(r.Params.Arguments, &in); err != nil {
+				return nil, err
+			}
+			if in.Value == "rpc-error" {
+				return nil, &jsonrpc.Error{Code: -32042, Message: "fixture-known-error", Data: json.RawMessage(`{"fixture":true}`)}
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: in.Value}}, StructuredContent: map[string]any{"value": in.Value, "calls": n, "checkout": cwd, "active": active.Load()}, IsError: in.Value == "error", Meta: mcp.Meta{"fixture": "preserved"}}, nil
+		})
+		s.AddTool(&mcp.Tool{Name: "external", InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"$ref":"file:///not-allowed-mcp-schema.json"}}}`)}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			t.Error("external schema was invoked")
+			return nil, nil
+		})
+		return s
+	}, nil)
+	listener, err := net.Listen("tcp", "127.0.0.1:"+os.Getenv("PORT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := http.Serve(listener, handler); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestMCPStreamIsolation guards the private stream, selected schema/result contract,
+// checkout isolation and scene lifecycle using the real daemon and owned services.
+func TestMCPStreamIsolation(t *testing.T) {
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+	h := newNativeHarness(t, binary)
+	component := h.manifest.Components["server"]
+	component.Command.Args = v1.StringArguments("-test.run=TestNativeFixtureProcess", "--", "mcp")
+	component.MCP = map[string]v1.MCPEndpoint{"primary": {Port: "http", Path: "/mcp"}, "secondary": {Port: "http", Path: "/mcp"}}
+	h.manifest.Components["server"] = component
+	h.write()
+	first := h.run("dev")
+	h.state(first.Instance.ID, v1.RuntimeReady)
+	// A second recorded checkout uses the same scene/component identity. Its
+	// existence must neither add ambiguity nor let the bound caller select it.
+	other := filepath.Join(filepath.Dir(h.project), "other")
+	if err := os.Mkdir(other, 0700); err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(h.manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(other, "backlot.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	otherRequest := h.request("dev")
+	otherRequest.Plan.ProjectPath = other
+	second, err := h.cli.Run(context.Background(), otherRequest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.state(second.Instance.ID, v1.RuntimeReady)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	connect := func(cwd string) *mcp.ClientSession {
+		t.Helper()
+		stream, err := h.cli.ConnectMCP(ctx, v1.MCPBinding{APIVersion: v1.Version, CWD: cwd})
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "contract-test", Version: "1"}, nil).Connect(ctx, &mcp.IOTransport{Reader: stream, Writer: stream}, &mcp.ClientSessionOptions{ProtocolVersion: "2025-11-25"})
+		if err != nil {
+			_ = stream.Close()
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = session.Close() })
+		return session
+	}
+	a, b := connect(h.project), connect(h.project)
+	peer := connect(other)
+	call := func(session *mcp.ClientSession, name string, args any) *mcp.CallToolResult {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	discovery := call(a, "discover", map[string]any{"limit": 1})
+	raw, _ := json.Marshal(discovery.StructuredContent)
+	var page mcpDiscovery
+	if err := json.Unmarshal(raw, &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Items) != 1 || page.Items[0].ID != "dev/server/primary" || page.NextAfter != "dev/server/primary" {
+		t.Fatalf("server pagination: %s", raw)
+	}
+	discovery = call(a, "discover", map[string]any{"after": page.NextAfter})
+	raw, _ = json.Marshal(discovery.StructuredContent)
+	if err := json.Unmarshal(raw, &page); err != nil || len(page.Items) != 1 || page.Items[0].ID != "dev/server/secondary" {
+		t.Fatalf("second endpoint: %s %v", raw, err)
+	}
+	discovery = call(a, "discover", map[string]any{"server": "dev/server/primary", "filter": "echo"})
+	raw, _ = json.Marshal(discovery.StructuredContent)
+	if strings.Contains(string(raw), "inputSchema") || len(raw) > 1024 || !strings.Contains(string(raw), "echo") {
+		t.Fatalf("unbounded or eager discovery: %s", raw)
+	}
+	describe := call(a, "describe", mcpSelection{Server: "dev/server/primary", Tool: "echo"})
+	raw, _ = json.Marshal(describe.StructuredContent)
+	if !strings.Contains(string(raw), "inputSchema") || !strings.Contains(string(raw), "Untrusted fixture instructions") {
+		t.Fatalf("missing selected contract: %s", raw)
+	}
+	invocation := func(session *mcp.ClientSession, value string) *mcp.CallToolResult {
+		return call(session, "call", map[string]any{"server": "dev/server/primary", "tool": "echo", "arguments": map[string]any{"value": value}})
+	}
+	result := invocation(a, "private-mcp-canary")
+	if result.IsError || result.Meta["fixture"] != "preserved" || fmt.Sprint(result.StructuredContent.(map[string]any)["calls"]) != "1" || result.Content[0].(*mcp.TextContent).Text != "private-mcp-canary" {
+		t.Fatalf("backend result changed: %+v", result)
+	}
+	peerResult := invocation(peer, "peer-positive")
+	if peerResult.StructuredContent.(map[string]any)["checkout"] != other || result.StructuredContent.(map[string]any)["checkout"] != h.project {
+		t.Fatal("caller crossed checkout boundary")
+	}
+	isolated := invocation(b, "error")
+	if !isolated.IsError || fmt.Sprint(isolated.StructuredContent.(map[string]any)["calls"]) != "1" {
+		t.Fatalf("sessions or error results changed: %+v", isolated)
+	}
+	_, err = a.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/server/primary", "tool": "echo", "arguments": map[string]any{"value": 42}}})
+	if err == nil {
+		t.Fatal("invalid backend arguments were accepted")
+	}
+	result = invocation(a, "valid-after-rejection")
+	if fmt.Sprint(result.StructuredContent.(map[string]any)["calls"]) != "2" {
+		t.Fatal("invalid arguments reached backend")
+	}
+	_, err = a.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/server/primary", "tool": "external", "arguments": map[string]any{"value": "x"}}})
+	if err == nil {
+		t.Fatal("external schema reference was accepted")
+	}
+	_, err = a.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/server/primary", "tool": "echo", "arguments": map[string]any{"value": "rpc-error"}}})
+	var reply *jsonrpc.Error
+	if !errors.As(err, &reply) || reply.Code != -32042 || reply.Message != "fixture-known-error" || !bytes.Equal(reply.Data, json.RawMessage(`{"fixture":true}`)) {
+		t.Fatalf("backend RPC reply changed: %v", err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		observed := invocation(b, "disconnect-observation")
+		if fmt.Sprint(observed.StructuredContent.(map[string]any)["active"]) == "1" {
+			break
+		}
+		select {
+		case <-deadline.C:
+			t.Fatal("disconnect did not close backend session")
+		case <-tick.C:
+		}
+	}
+	h.state(first.Instance.ID, v1.RuntimeReady) // caller disconnect never stops shared scene
+	if _, err := h.cli.StopScene(ctx, v1.SceneRequest{APIVersion: v1.Version, Target: v1.SceneTarget{InstanceID: first.Instance.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	unavailable := call(b, "describe", mcpSelection{Server: "dev/server/primary", Tool: "echo"})
+	if !unavailable.IsError {
+		t.Fatal("stopped checkout routed to sibling checkout")
+	}
+	h.state(second.Instance.ID, v1.RuntimeReady)
+	// Arguments and results must not leak into ordinary snapshots or daemon logs.
+	snapshot, err := h.cli.Inspect(ctx, first.Instance.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = json.Marshal(snapshot)
+	if strings.Contains(string(raw), "private-mcp-canary") {
+		t.Fatal("MCP payload leaked into snapshot")
+	}
+	checkMCPIdleShutdown(t, ctx, h)
+}
+
+// checkMCPIdleShutdown keeps stdin open while the daemon disconnects. Protocol
+// framing here is a single owned SDK initialization, not a second protocol stack.
+func checkMCPIdleShutdown(t *testing.T, ctx context.Context, h *nativeHarness) {
+	t.Helper()
+	cmd := exec.CommandContext(ctx, h.binary, "mcp", "--state-dir", h.dir)
+	cmd.Dir = h.project
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	input, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	output, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	owner := &fixtureOwnerJoin{done: waitFixtureChild(cmd)}
+	t.Cleanup(func() {
+		_ = input.Close()
+		if err := owner.join(15*time.Second, 5*time.Second, cmd.Process.Kill); err != nil {
+			t.Error(err)
+		}
+	})
+	if _, err := io.WriteString(input, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"idle-stdio-test","version":"1"}}}`+"\n"); err != nil {
+		t.Fatal(err)
+	}
+	var response map[string]json.RawMessage
+	if err := json.NewDecoder(output).Decode(&response); err != nil {
+		t.Fatal(err)
+	}
+	if response["result"] == nil {
+		t.Fatalf("MCP initialization failed: %s", response["error"])
+	}
+	h.close()
+	if err := owner.join(15*time.Second, 5*time.Second, cmd.Process.Kill); err != nil {
+		t.Fatal("MCP command did not exit with idle stdin", err)
+	}
+	var exit *exec.ExitError
+	if owner.waitErr != nil && (!errors.As(owner.waitErr, &exit) || exit.ExitCode() != 1) {
+		t.Fatal(owner.waitErr, stderr.String())
+	}
+	if strings.Contains(stderr.String(), "DATA RACE") || strings.Contains(stderr.String(), "panic:") {
+		t.Fatal(stderr.String())
+	}
+}

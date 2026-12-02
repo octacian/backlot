@@ -465,6 +465,11 @@ func component(m v1.Manifest, name string, c v1.Component) error {
 		return err
 	}
 	portResources := map[string]bool{}
+	for name, endpoint := range c.MCP {
+		if !identifier.MatchString(name) || c.Kind != v1.Service || c.Ports[endpoint.Port].Resource == "" || !routePath.MatchString(endpoint.Path) || path.Clean(endpoint.Path) != endpoint.Path {
+			return invalid(f+".mcp", "MCP endpoints require names, a service port and a literal absolute path")
+		}
+	}
 	for name, port := range c.Ports {
 		r := port.Resource
 		if (c.Runtime == v1.Native && port.ContainerPort != 0) || (c.Runtime == v1.Container && (port.ContainerPort < 1 || port.ContainerPort > 65535)) {

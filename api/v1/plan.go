@@ -45,6 +45,8 @@ type PlannedValue struct {
 
 // PlannedComponent contains selected work in dependency order.
 type PlannedComponent struct {
+	// MCP preserves selected endpoint metadata without resolved destinations.
+	MCP map[string]MCPEndpoint `json:"mcp,omitempty"`
 	// WorkingDirectory is the canonical native cwd; empty means the manifest directory.
 	WorkingDirectory string `json:"working_directory,omitempty"`
 

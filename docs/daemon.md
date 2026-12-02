@@ -335,6 +335,7 @@ format and rejection/cleanup rules.
 
 | Endpoint | Named request | Named response |
 | --- | --- | --- |
+| `POST /v1/mcp/connect` | `MCPBinding` first NDJSON line (at most 8 KiB), then SDK MCP messages | Full-duplex MCP NDJSON after binding; typed error envelope before admission |
 | `GET /v1/status` | None | `DaemonStatusResponse` |
 | `POST /v1/shared/list`, `/v1/shared/inspect`, `/v1/shared/start`, `/v1/shared/stop`, `/v1/shared/restart` | `SharedRequest` | `SharedResponse` (durable status; no credentials/ownership authority) |
 | `POST /v1/shared/destroy` | `SharedDestroyRequest` | `SharedResponse` |
@@ -869,3 +870,14 @@ daemon leaves that policy unchanged; inspect it, then explicitly stop/start to
 apply different settings. See [local composition](manifest.md#discover-declarations-before-setup)
 for prospective caller settings. New read contracts on an older daemon fail with
 `unsupported_feature`; no autostart, retry or fallback mutation occurs.
+
+## Project MCP streams
+
+The private MCP connection is owned by one duplex request, with no durable
+session registry. The first NDJSON line contains `MCPBinding` (`api_version`,
+absolute `cwd`); subsequent request and response lines use SDK protocol framing.
+Binding errors use the ordinary finite JSON error envelope before streaming
+begins. Both directions then use `application/x-ndjson`. The launch directory
+selects an immutable project/checkout identity. The stream owns its upstream
+sessions and joins them on disconnect or daemon shutdown; persistent scenes
+retain their ordinary lifecycle ownership. See the [client contract](cli.md#project-mcp-routing).

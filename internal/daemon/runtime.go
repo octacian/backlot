@@ -21,8 +21,9 @@ import (
 )
 
 type execution struct {
-	bulkCancelled       bool // guarded by service.mu; retains data and suppresses investigation keep
-	taskAdmissionClosed bool // guarded by service.mu; teardown closes before joining dependents
+	mcpCancel           map[*mcpBackend]context.CancelFunc // guarded by service.mu
+	bulkCancelled       bool                               // guarded by service.mu; retains data and suppresses investigation keep
+	taskAdmissionClosed bool                               // guarded by service.mu; teardown closes before joining dependents
 	borrowed            bool
 	referenceID         string
 	referencePlan       *v1.PlanResponse
@@ -429,6 +430,11 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 	return response, nil
 }
 func (s *service) stopExecution(id string) (v1.Instance, error) {
+	s.mu.Lock()
+	if entry := s.executions[id]; entry != nil {
+		entry.cancelMCP()
+	}
+	s.mu.Unlock()
 	if err := s.store.fenceTaskAdmission(id); err != nil {
 		return v1.Instance{}, err
 	}
@@ -655,7 +661,10 @@ func (s *service) acquireOutputs(ctx context.Context, p v1.PlanResponse) (func()
 }
 func (s *service) execute(ctx context.Context, id string, snapshot plan.Snapshot, journal runtimeRecord, entry *execution, result *v1.ExecutionResult, identity capturedSource) {
 	defer func() {
+		s.mu.Lock()
+		entry.cancelMCP()
 		close(entry.done)
+		s.mu.Unlock()
 		if entry.borrowed && result.CompletedAt != "" && result.CleanupFailure == "" {
 			s.mu.Lock()
 			if s.executions[id] == entry {
@@ -976,7 +985,9 @@ func (s *service) execute(ctx context.Context, id string, snapshot plan.Snapshot
 				group, err = s.launch(componentCtx, id, component.Name, component.Executable, *component.Command, component.WorkingDirectory, component.Environment, snapshot, result, entry, &journal)
 			}
 			if err == nil {
+				s.mu.Lock()
 				entry.components[component.Name] = group
+				s.mu.Unlock()
 				if component.Kind == v1.Job {
 					entry.jobs[component.Name] = group
 				}

@@ -41,6 +41,7 @@ type mcpBackend struct {
 	session           *mcp.ClientSession
 	cancel            context.CancelFunc
 	transport         *http.Transport
+	closeProtocol     func()
 	instance, attempt string
 }
 type mcpDestination struct {
@@ -291,6 +292,10 @@ func (r *mcpRouter) destinations() ([]mcpDestination, error) {
 			default:
 			}
 			for _, c := range instance.Plan.Components {
+				if c.Kind == v1.MCPStdio {
+					out = append(out, mcpDestination{id: instance.Plan.Scene + "/" + c.Name + "/stdio", instance: instance, component: c, entry: entry})
+					continue
+				}
 				for name, e := range c.MCP {
 					port := instance.Execution.Ports[c.Ports[e.Port].Resource]
 					group := entry.components[c.Name]
@@ -441,13 +446,16 @@ func (r *mcpRouter) backend(ctx context.Context, id string) (*mcpBackend, error)
 		}
 		b.cancel()
 		_ = b.session.Close()
-		b.transport.CloseIdleConnections()
+		b.closeTransport()
 		delete(r.backends, id)
 		r.service.mu.Lock()
 		if entry := r.service.executions[b.instance]; entry != nil {
 			delete(entry.mcpCancel, b)
 		}
 		r.service.mu.Unlock()
+	}
+	if d.component.Kind == v1.MCPStdio {
+		return r.stdioBackend(ctx, d)
 	}
 	// Detach cancellation so caller disconnect can still send bounded remote
 	// session termination. The router joins these sessions before releasing its
@@ -540,6 +548,15 @@ func (r *mcpRouter) owned(ctx context.Context, d mcpDestination) error {
 	}
 	return nil
 }
+func (b *mcpBackend) closeTransport() {
+	if b.transport != nil {
+		b.transport.CloseIdleConnections()
+	}
+	if b.closeProtocol != nil {
+		b.closeProtocol()
+	}
+}
+
 func (r *mcpRouter) close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -550,7 +567,7 @@ func (r *mcpRouter) close() {
 		closed.Go(func() {
 			_ = b.session.Close()
 			b.cancel()
-			b.transport.CloseIdleConnections()
+			b.closeTransport()
 			r.service.mu.Lock()
 			if entry := r.service.executions[b.instance]; entry != nil {
 				delete(entry.mcpCancel, b)

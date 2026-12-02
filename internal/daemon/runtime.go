@@ -22,6 +22,7 @@ import (
 )
 
 type execution struct {
+	mcpMu               sync.Mutex                         // serializes lazy launches and protocol cleanup with scene teardown
 	mcpCancel           map[*mcpBackend]context.CancelFunc // guarded by service.mu
 	startupReady        atomic.Bool                        // execution-owner readiness retires persistent initiation control
 	bulkCancelled       bool                               // guarded by service.mu; retains data and suppresses investigation keep
@@ -449,6 +450,7 @@ func (s *service) stopExecution(id string, checkpoints ...func() bool) (v1.Insta
 	}
 	s.mu.Lock()
 	if entry := s.executions[id]; entry != nil {
+		entry.taskAdmissionClosed = true
 		entry.cancelMCP()
 	}
 	s.mu.Unlock()
@@ -726,7 +728,18 @@ func (s *service) execute(ctx context.Context, id string, snapshot plan.Snapshot
 		s.mu.Lock()
 		entry.taskAdmissionClosed = true
 		shuttingDown := s.closing || entry.bulkCancelled
+		entry.cancelMCP()
 		s.mu.Unlock()
+		// Admission is closed before joining any in-flight lazy activation. Reload
+		// the shared native journal so cleanup cannot overwrite its new obligations.
+		entry.mcpMu.Lock()
+		defer entry.mcpMu.Unlock()
+		var journalFailure error
+		if current, err := s.store.runtime(id); err == nil {
+			journal = current
+		} else {
+			journalFailure = err
+		}
 		sanitizeResult(result, snapshot, entry)
 		_ = save(v1.Stopping)
 		if !entry.borrowed {
@@ -740,7 +753,7 @@ func (s *service) execute(ctx context.Context, id string, snapshot plan.Snapshot
 			}
 		}
 		potentialKeep := journal.Options.KeepOnFailure && snapshot.Plan.Lifetime == v1.Disposable && !shuttingDown
-		var cleanup error
+		cleanup := journalFailure
 		var cleanupMu sync.Mutex
 		var stopped sync.WaitGroup
 		// Stop finite work before reading artifacts. Without investigation retention,
@@ -965,6 +978,10 @@ func (s *service) execute(ctx context.Context, id string, snapshot plan.Snapshot
 	consumedPorts := map[string]string{}
 	published := false
 	for _, component := range snapshot.Plan.Components {
+		if component.Kind == v1.MCPStdio {
+			result.Components = append(result.Components, v1.ComponentResult{Name: component.Name, Status: "available"})
+			continue
+		}
 		if err := startup.Err(); err != nil {
 			failure = err
 			return
@@ -1217,7 +1234,7 @@ func waitJob(ctx context.Context, g workload, services map[string]workload) (*na
 		}
 	}
 }
-func (s *service) launch(ctx context.Context, id, name, executable string, command v1.Command, workingDirectory string, environment map[string]v1.PlannedValue, snapshot plan.Snapshot, result *v1.ExecutionResult, entry *execution, journal *runtimeRecord) (*native.Group, error) {
+func (s *service) launch(ctx context.Context, id, name, executable string, command v1.Command, workingDirectory string, environment map[string]v1.PlannedValue, snapshot plan.Snapshot, result *v1.ExecutionResult, entry *execution, journal *runtimeRecord, protocol ...*os.File) (*native.Group, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -1278,7 +1295,13 @@ func (s *service) launch(ctx context.Context, id, name, executable string, comma
 		_ = file.Close()
 		return nil, err
 	}
-	group, startErr := native.StartApplication(self, file, file, name, result.Attempt)
+	var group *native.Group
+	var startErr error
+	if len(protocol) == 2 {
+		group, startErr = native.StartProtocol(self, file, protocol[0], protocol[1], name, result.Attempt)
+	} else {
+		group, startErr = native.StartApplication(self, file, file, name, result.Attempt)
+	}
 	journal.LaunchPending, journal.PendingBoot = false, ""
 	closeErr := file.Close()
 	if group != nil {
@@ -1314,7 +1337,7 @@ func (s *service) launch(ctx context.Context, id, name, executable string, comma
 	if workingDirectory == "" {
 		workingDirectory = filepath.Dir(snapshot.Plan.ManifestPath)
 	}
-	err = group.Activate(native.Spec{Executable: executable, Args: args, Environment: env, Directory: workingDirectory, InstanceID: id, Component: name, Attempt: result.Attempt})
+	err = group.Activate(native.Spec{Protocol: len(protocol) == 2, Executable: executable, Args: args, Environment: env, Directory: workingDirectory, InstanceID: id, Component: name, Attempt: result.Attempt})
 	return group, err
 }
 func runtimeValue(value v1.PlannedValue, id string, p v1.PlanResponse, ports map[string]int) (string, error) {

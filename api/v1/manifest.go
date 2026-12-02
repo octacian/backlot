@@ -12,13 +12,15 @@ const (
 	Disposable Lifetime = "disposable"
 )
 
-// ComponentKind distinguishes long-running services from finite jobs.
+// ComponentKind distinguishes scene services, finite jobs and connection-scoped MCP work.
 type ComponentKind string
 
 // Supported component kinds.
 const (
 	Service ComponentKind = "service"
-	Job     ComponentKind = "job"
+	// MCPStdio declares connection-scoped native MCP work in a persistent scene.
+	MCPStdio ComponentKind = "mcp-stdio"
+	Job      ComponentKind = "job"
 )
 
 // Runtime selects native or generic container execution.
@@ -59,7 +61,7 @@ type Manifest struct {
 	Environments   map[string]Environment   `json:"environments,omitempty" yaml:"environments,omitempty" jsonschema_description:"Reusable environment layers; include them explicitly."`
 	Resources      map[string]Resource      `json:"resources,omitempty" yaml:"resources,omitempty" jsonschema_description:"Instance-owned allocations selected explicitly; planning does not provision them."`
 	Outputs        map[string]Output        `json:"outputs,omitempty" yaml:"outputs,omitempty" jsonschema_description:"Checkout output paths and serialization groups."`
-	Components     map[string]Component     `json:"components" yaml:"components" jsonschema_description:"Reusable native or container services and jobs."`
+	Components     map[string]Component     `json:"components" yaml:"components" jsonschema_description:"Reusable services, jobs and native connection-scoped MCP commands."`
 	Scenes         map[string]Scene         `json:"scenes" yaml:"scenes" jsonschema_description:"Named workflows with explicit selection and lifetime."`
 }
 

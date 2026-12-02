@@ -742,4 +742,7 @@ Service components may declare `mcp: {NAME: {port: PORT, path: /mcp}}`.
 absolute path without query, fragment or traversal. Persistent scenes select
 these reusable components normally. Multiple endpoints and services are allowed.
 
-See [MCP setup and routing](mcp.md) for an example, lifecycle and transport limits.
+Native connection-scoped servers use `kind: mcp-stdio` and `runtime: native`,
+selected by persistent scenes. Their `available` status means callers may connect;
+no command runs at scene startup. See [MCP setup and routing](mcp.md) for examples,
+component restrictions, lifecycle and transport limits.

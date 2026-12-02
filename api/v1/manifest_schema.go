@@ -175,7 +175,7 @@ func (HostMapping) JSONSchemaExtend(s *jsonschema.Schema) {
 // JSONSchemaExtend adds native/container and service/job conditional constraints.
 func (Component) JSONSchemaExtend(s *jsonschema.Schema) {
 	schemaProperty(s, "image").AllOf = append(schemaProperty(s, "image").AllOf, schemaForbid("format", "host_port", "url_path", "file_path"))
-	schemaProperty(s, "kind").Enum = schemaEnum(string(Service), string(Job)).Enum
+	schemaProperty(s, "kind").Enum = schemaEnum(string(Service), string(Job), string(MCPStdio)).Enum
 	schemaProperty(s, "runtime").Enum = schemaEnum(string(Native), string(Container)).Enum
 	schemaProperty(s, "policy").Enum = schemaEnum("", string(FreshOnly), string(EachStart)).Enum
 	schemaNamedMaps(s)
@@ -221,6 +221,7 @@ func (Component) JSONSchemaExtend(s *jsonschema.Schema) {
 		schemaWhen("runtime", string(Container), container),
 		schemaWhen("kind", string(Service), service),
 		schemaWhen("kind", string(Job), job),
+		schemaWhen("kind", string(MCPStdio), &jsonschema.Schema{AllOf: []*jsonschema.Schema{schemaForbid("readiness"), schemaProperties(map[string]*jsonschema.Schema{"runtime": {Const: "native"}, "policy": {Const: ""}, "initializes": {MaxItems: schemaZero()}, "ports": {MaxProperties: schemaZero()}, "mcp": {MaxProperties: schemaZero()}, "outputs": {MaxItems: schemaZero()}, "artifacts": {MaxProperties: schemaZero()}, "fixtures": {MaxProperties: schemaZero()}})}}),
 		schemaWhen("policy", string(FreshOnly), fresh),
 		schemaWhen("policy", string(EachStart), schemaProperties(map[string]*jsonschema.Schema{"initializes": {MaxItems: schemaZero()}})),
 	}

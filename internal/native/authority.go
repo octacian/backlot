@@ -537,7 +537,18 @@ func startWorkload(spec Spec, publish func(Exit)) (*ownedWorkload, error) {
 	root.Env = spec.Environment
 	root.Stdout = outWrite
 	root.Stderr = errWrite
+	if spec.Protocol {
+		// Descriptors 4/5 are inherited only by the declared protocol root. The
+		// guardian retains authority independently of protocol EOF or caller loss.
+		root.Stdin = os.NewFile(4, "mcp-input")
+		root.Stdout = os.NewFile(5, "mcp-output")
+		root.Stderr = io.Discard
+	}
 	startErr := root.Start()
+	if spec.Protocol {
+		_ = root.Stdin.(*os.File).Close()
+		_ = root.Stdout.(*os.File).Close()
+	}
 	_ = outWrite.Close()
 	_ = errWrite.Close()
 	publish(Exit{AnchorPID: anchor.Process.Pid})

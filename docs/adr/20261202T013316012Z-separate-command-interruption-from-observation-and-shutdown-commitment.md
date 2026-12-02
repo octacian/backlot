@@ -2,14 +2,14 @@
 title: "Separate command interruption from observation and shutdown commitment"
 date: 2026-12-02
 status: accepted
-implementation: not-started
+implementation: implemented
 summary: "Cancel initiated command work at safe checkpoints, keep passive readers observational, and make shutdown commitment explicit without breaking installer handoff."
 tags: [cli, api, lifecycle, compatibility]
 supersedes: [/docs/adr/20261112T235351793Z-compose-infrastructure-controls-with-verified-shutdown-completion.md]
 superseded_by: []
 related: [/docs/adr/20261112T235351793Z-compose-infrastructure-controls-with-verified-shutdown-completion.md, /docs/adr/20261028T235219299Z-install-verified-releases-with-bounded-daemon-maintenance.md, /docs/adr/20261113T011910349Z-confirm-recorded-checkout-cleanup-before-streaming-destruction.md, /docs/adr/20261202T013315504Z-cancel-workload-wide-stop-through-explicit-operation-control.md]
 tracking: [https://github.com/octacian/backlot/issues/149]
-implemented_by: []
+implemented_by: [https://github.com/octacian/backlot/pull/177]
 ---
 
 # Separate command interruption from observation and shutdown commitment

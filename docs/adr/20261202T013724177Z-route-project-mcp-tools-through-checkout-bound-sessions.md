@@ -9,7 +9,7 @@ supersedes: []
 superseded_by: []
 related: ["/docs/adr/20261007T052013961Z-use-go-with-a-shared-typed-local-api-and-urfave-cli.md"]
 tracking: ["https://github.com/octacian/backlot/issues/170"]
-implemented_by: ["https://github.com/octacian/backlot/pull/178"]
+implemented_by: ["https://github.com/octacian/backlot/pull/178", "https://github.com/octacian/backlot/pull/183"]
 ---
 
 # Route project MCP tools through checkout-bound sessions

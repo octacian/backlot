@@ -65,6 +65,11 @@ func TestBulkCLISignalControl(t *testing.T) {
 				}
 			}
 			controlEntered := make(chan struct{})
+			controlRelease := make(chan struct{})
+			controlReturned := make(chan struct{})
+			var controlOnce sync.Once
+			unblockControl := func() { controlOnce.Do(func() { close(controlRelease) }) }
+			defer unblockControl()
 			base := handler(s, v1.DaemonStatusResponse{}, func() {})
 			listener, err := net.Listen("unix", SocketPath(s.directory))
 			if err != nil {
@@ -98,8 +103,9 @@ func TestBulkCLISignalControl(t *testing.T) {
 						cancelCalls++
 						callsMu.Unlock()
 						if blockedOutput {
+							defer close(controlReturned)
 							close(controlEntered)
-							<-release
+							<-controlRelease
 						}
 						if mode == "lost-ack" {
 							if _, err := s.bulkControl(q); err != nil {
@@ -120,7 +126,7 @@ func TestBulkCLISignalControl(t *testing.T) {
 			})}
 			serveDone := make(chan error, 1)
 			go func() { serveDone <- server.Serve(listener) }()
-			defer func() { unblock(); _ = server.Close(); <-serveDone; s.waitOwners() }()
+			defer func() { unblockControl(); unblock(); _ = server.Close(); <-serveDone; s.waitOwners() }()
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, binary, "stop", "--all", "--state-dir", s.directory, "--json")
@@ -236,6 +242,20 @@ func TestBulkCLISignalControl(t *testing.T) {
 				}
 			} else if mode != "lost-ack" && !strings.Contains(diagnostic.String(), "Cancellation acknowledged") {
 				t.Fatal(diagnostic.String())
+			}
+			if blockedOutput {
+				current, err := s.store.inspect(instance.ID)
+				if err != nil || current.Status != instance.Status {
+					t.Fatal("observer escape released held target", current.Status, instance.Status, err)
+				}
+				// Unknown acknowledgement permits ongoing work. Deliver the held intent
+				// before admitting the target so the cancellation assertion has an owner.
+				unblockControl()
+				select {
+				case <-controlReturned:
+				case <-time.After(15 * time.Second):
+					t.Fatal("held cancellation did not finish")
+				}
 			}
 			unblock()
 			s.waitOwners()

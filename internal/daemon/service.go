@@ -144,15 +144,22 @@ func (s *service) enrollSource(ctx context.Context, source plan.Source) error {
 	if err := ctx.Err(); err != nil {
 		return problem("cancelled", "request cancelled before acceptance")
 	}
-	checkout, err := identify(source.CheckoutPath)
+	// Keep observation and claim lookup coherent with first binding publication.
+	// Release the selected-store gate before enrollment takes marker locks.
+	err := func() error {
+		s.store.bindingGate.Lock()
+		defer s.store.bindingGate.Unlock()
+		checkout, err := identify(source.CheckoutPath)
+		if err != nil {
+			return err
+		}
+		var parent string
+		if err := s.store.db.View(func(tx *bolt.Tx) error { var err error; parent, err = locateCheckout(tx, checkout); return err }); err != nil {
+			return err
+		}
+		return s.bindCheckout(ctx, parent)
+	}()
 	if err != nil {
-		return err
-	}
-	var parent string
-	if err := s.store.db.View(func(tx *bolt.Tx) error { var err error; parent, err = locateCheckout(tx, checkout); return err }); err != nil {
-		return err
-	}
-	if err := s.bindCheckout(ctx, parent); err != nil {
 		return err
 	}
 	err = projectconfig.EnrollSource(ctx, source.ProjectPath, source.CheckoutPath, source.ManifestPath)

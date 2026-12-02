@@ -124,8 +124,11 @@ manual/Go replacement, use
 the old matching binary to stop the daemon in each selected state directory:
 `/path/to/old/backlot daemon stop --state-dir /absolute/private/state --json`.
 Wait for exit/lock release, install the verified new binary, then explicitly run
-`backlot daemon start --state-dir /absolute/private/state --json`. Binary upgrade
-preserves private state and CA identity; do not delete them to bypass a version
+`backlot infra start --state-dir /absolute/private/state --json` to restore the
+daemon and selected managed gateway. This also retries eligible pending scene-route
+cleanup; inspect remaining blockers as described in
+[managed recovery](https.md#managed-gateway-recovery). Binary upgrade preserves
+private state and CA identity; do not delete them to bypass a version
 error. Existing API/state checks reject incompatible pairings. See
 [state compatibility](containers.md#state-compatibility) for retained forward
 upgrades from v9 and matching-binary recovery; pinning an older executable does

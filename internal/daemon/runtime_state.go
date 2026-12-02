@@ -272,6 +272,13 @@ func (s *store) recoverExecution(id string) error {
 }
 
 func (s *store) recoverExecutionCause(id string, cause v1.ConsumerSettlementCause, emptyVerified bool, checkpoints ...func() bool) error {
+	return s.recoverExecutionContext(context.Background(), id, cause, emptyVerified, checkpoints...)
+}
+
+func (s *store) recoverExecutionContext(ctx context.Context, id string, cause v1.ConsumerSettlementCause, emptyVerified bool, checkpoints ...func() bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !stopCheckpoint(checkpoints) {
 		return context.Canceled
 	}
@@ -280,7 +287,7 @@ func (s *store) recoverExecutionCause(id string, cause v1.ConsumerSettlementCaus
 		return err
 	}
 	for _, child := range ids {
-		if err := s.recoverExecutionCause(child, cause, false, checkpoints...); err != nil {
+		if err := s.recoverExecutionContext(ctx, child, cause, false, checkpoints...); err != nil {
 			return err
 		}
 	}
@@ -362,7 +369,7 @@ func (s *store) recoverExecutionCause(id string, cause v1.ConsumerSettlementCaus
 	if !stopCheckpoint(checkpoints) {
 		return context.Canceled
 	}
-	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	cleanupCtx, cleanupCancel := context.WithTimeout(ctx, 20*time.Second)
 	gatewayCleanup := s.removeGateway(cleanupCtx, id, &r)
 	cleanupCancel()
 	g, err := s.resources(id)
@@ -451,7 +458,7 @@ func (s *store) recoverExecutionCause(id string, cause v1.ConsumerSettlementCaus
 	cleanup = errors.Join(gatewayCleanup, cleanup)
 	consumersStopped := cleanup == nil
 	if consumersStopped {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		cleanup = s.removeNetworks(bulkStopContext(ctx, checkpoints), id, &g, nil)
 		cancel()
 	} else {
@@ -468,7 +475,7 @@ func (s *store) recoverExecutionCause(id string, cause v1.ConsumerSettlementCaus
 		return err
 	}
 	if cleanup == nil && nativeReleased && consumerProof && !released {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		cleanup = s.recordConsumerRelease(ctx, id, r, cause, pendingAbsent || emptyVerified)
 		cancel()
 	}

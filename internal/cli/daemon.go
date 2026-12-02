@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/client"
@@ -222,7 +223,7 @@ func output(c *urfave.Command, value any, err error) error {
 func daemonCommand() *urfave.Command {
 	children := []*urfave.Command{daemonConfigurationCommand()}
 	for _, name := range []string{"serve", "start", "stop", "status"} {
-		children = append(children, &urfave.Command{Name: name, ArgsUsage: " ", Description: "Example: backlot daemon " + name, Usage: map[string]string{"serve": "Serve the local daemon in the foreground until shutdown or signal", "start": "Start the local daemon and wait for compatible access", "stop": "Request daemon shutdown (acknowledgment does not prove exit)", "status": "Observe daemon connectivity and API/state compatibility"}[name], Flags: daemonFlags(name == "serve" || name == "start"), Action: func(ctx context.Context, c *urfave.Command) error {
+		children = append(children, &urfave.Command{Name: name, ArgsUsage: " ", Description: "Example: backlot daemon " + name, Usage: map[string]string{"serve": "Serve the local daemon in the foreground until shutdown or signal", "start": "Start the local daemon and wait for compatible access", "stop": "Request daemon shutdown (acknowledgment does not prove exit)", "status": "Observe daemon connectivity and API/state compatibility"}[name], Flags: daemonCommandFlags(name), Action: func(ctx context.Context, c *urfave.Command) error {
 			if c.Args().Len() != 0 {
 				return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "daemon commands take flags only"})
 			}
@@ -244,6 +245,14 @@ func daemonCommand() *urfave.Command {
 			}
 			var response v1.DaemonStatusResponse
 			if c.Name == "start" {
+				if c.Duration("startup-timeout") <= 0 {
+					return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "startup-timeout must be positive"})
+				}
+				options.StartupTimeout = c.Duration("startup-timeout")
+				options.StartupProgress = daemonStartupProgress(c)
+				signalCtx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+				defer cancel()
+				ctx = signalCtx
 				response, err = daemon.Start(ctx, options)
 			} else {
 				if err = daemon.CheckAccess(dir); err == nil {
@@ -261,6 +270,24 @@ func daemonCommand() *urfave.Command {
 	}
 	return &urfave.Command{Name: "daemon", Usage: "Explicit local metadata daemon control", Commands: children}
 }
+func daemonCommandFlags(name string) []urfave.Flag {
+	flags := daemonFlags(name == "serve" || name == "start")
+	if name == "start" {
+		flags = append(flags, &urfave.DurationFlag{Name: "startup-timeout", Value: daemon.DefaultStartupTimeout, OnlyOnce: true, Usage: "Positive wait for daemon recovery and compatible access"})
+	}
+	return flags
+}
+
+func daemonStartupProgress(c *urfave.Command) func(time.Duration) error {
+	if c.Bool("json") {
+		return nil
+	}
+	return func(elapsed time.Duration) error {
+		_, err := fmt.Fprintf(c.ErrWriter, "Waiting for daemon recovery and compatible access (%s elapsed)\n", elapsed.Truncate(time.Second))
+		return err
+	}
+}
+
 func preparationCommands() []*urfave.Command {
 	commands := []*urfave.Command{{Name: "prepare", Description: "Preparation does not establish runtime readiness; use run or scene start to execute.\nExample: backlot prepare dev", ArgsUsage: "<scene>", Usage: "Persist scene metadata without executing application work", Flags: append(daemonFlags(false), &urfave.StringFlag{Name: "project", Usage: "Project directory or manifest path (default: discover from working directory)"}, &urfave.StringFlag{Name: "config", Usage: "Machine configuration path (default: per-user configuration)"}), Action: func(ctx context.Context, c *urfave.Command) error {
 		if c.Args().Len() != 1 {

@@ -58,7 +58,7 @@ accept `--state-dir PATH` and operate only in that daemon's scope.
 | `infra start [--config PATH]` | Start compatible administration, then the selected managed gateway; preserve the daemon on partial failure |
 | `infra status` | Compatible API/listener readiness plus one bounded recorded activity page; no startup or recovery |
 | `infra stop` | Clean up workloads and owned infrastructure by default, stream progress, then verify held state ownership; retain data/CA/history |
-| `daemon start` / `daemon serve` | Background handshake / foreground service; capture startup environment and policy |
+| `daemon start [--startup-timeout 5m]` / `daemon serve` | Background recovery/handshake with a positive wait / foreground service; capture startup environment and policy |
 | `daemon status` / `daemon config` | Connectivity/compatibility / active policy; neither reloads configuration |
 | `daemon stop` | Shutdown and owned cleanup; stopping acknowledgment does not prove exit/lock release |
 | `gateway start [--config PATH]` / `gateway restart [--config PATH]` | Managed Caddy only; first selection loads explicit/default file, later omission uses retained settings |

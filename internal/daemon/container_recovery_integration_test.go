@@ -39,6 +39,11 @@ func TestContainerRecoveryEarly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	type recoveryDelay struct {
+		reached, release chan struct{}
+		once             sync.Once
+	}
+	var delay atomic.Pointer[recoveryDelay]
 	var unavailable, rejectLogs atomic.Bool
 	var rejectedLogs atomic.Int32
 	transport := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -50,6 +55,14 @@ func TestContainerRecoveryEarly(t *testing.T) {
 		r.Out.Host = "docker"
 	}, Transport: transport}
 	server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if gate := delay.Load(); gate != nil {
+			gate.once.Do(func() { close(gate.reached) })
+			select {
+			case <-gate.release:
+			case <-r.Context().Done():
+				return
+			}
+		}
 		if unavailable.Load() {
 			http.Error(w, "owned fixture provider unavailable", http.StatusServiceUnavailable)
 			return
@@ -210,6 +223,113 @@ func TestContainerRecoveryEarly(t *testing.T) {
 	}
 	verifyWitness(h, ownedServer(next), witness)
 	verifyWitness(sentinel, peerConsumer, peerWitness)
+	// Recovery still owns live effects here. Exercise the real background launcher,
+	// with only our proxy delayed; the foreign-state sentinel remains live.
+	t.Cleanup(func() {
+		delay.Store(nil)
+		if !h.waited {
+			return
+		} // The ordinary harness owns any later foreground child.
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := InfraStop(ctx, h.dir, func(v1.InfraStopRecord) error { return nil }); err != nil {
+			h.cleanupUnverified = true
+			t.Error("background startup fixture cleanup failed", err)
+		}
+	})
+	for _, timeout := range []string{"2s", ""} {
+		gate := &recoveryDelay{reached: make(chan struct{}), release: make(chan struct{})}
+		delay.Store(gate)
+		var release sync.Once
+		releaseGate := func() { release.Do(func() { close(gate.release) }) }
+		t.Cleanup(releaseGate)
+		args := []string{"daemon", "start", "--state-dir", h.dir, "--json"}
+		if timeout != "" {
+			args = append(args, "--startup-timeout", timeout)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		command := exec.CommandContext(ctx, binary, args...)
+		command.Cancel = func() error { return command.Process.Signal(os.Interrupt) }
+		var startup bytes.Buffer
+		command.Stdout = &startup
+		command.Stderr = io.Discard
+		if err := command.Start(); err != nil {
+			cancel()
+			t.Fatal(err)
+		}
+		started := waitFixtureChild(command)
+		select {
+		case <-gate.reached:
+		case <-ctx.Done():
+			releaseGate()
+			<-started
+			cancel()
+			t.Fatal("recovery never reached delayed provider")
+		}
+		if _, err := os.Lstat(SocketPath(h.dir)); !os.IsNotExist(err) {
+			releaseGate()
+			cancel()
+			<-started
+			t.Fatal("socket bound during provider recovery", err)
+		}
+		if _, err := h.cli.Status(ctx); err == nil {
+			releaseGate()
+			cancel()
+			<-started
+			t.Fatal("API admitted during recovery")
+		}
+		if timeout != "" {
+			err := <-started
+			var failure v1.ErrorResponse
+			if err == nil || json.Unmarshal(startup.Bytes(), &failure) != nil || failure.Error.Code != "start_failed" {
+				releaseGate()
+				cancel()
+				t.Fatal("bounded startup did not fail", err)
+			}
+			if err := InfraAbsent(h.dir); err != nil {
+				releaseGate()
+				cancel()
+				t.Fatal("failed startup retained daemon ownership", err)
+			}
+			releaseGate()
+		} else {
+			// This timer proves the former five-second failure boundary. Provider-entry
+			// and API assertions above synchronize the actual recovery work.
+			timer := time.NewTimer(6 * time.Second)
+			select {
+			case err := <-started:
+				timer.Stop()
+				releaseGate()
+				cancel()
+				t.Fatal("launcher ended before provider release", err)
+			case <-timer.C:
+			}
+			releaseGate()
+			if err := <-started; err != nil {
+				cancel()
+				t.Fatal("first default startup failed", err)
+			}
+			var status v1.DaemonStatusResponse
+			if json.Unmarshal(startup.Bytes(), &status) != nil || status.Status != "running" {
+				cancel()
+				t.Fatal("invalid startup result")
+			}
+			delay.Store(nil)
+			recovered, err := h.cli.Inspect(ctx, id)
+			if err != nil || recovered.Instance.Execution.CleanupFailure != "" {
+				cancel()
+				t.Fatal("delayed live recovery failed", err)
+			}
+			verifyWitness(sentinel, peerConsumer, peerWitness)
+			// The background child belongs to socket control after the handshake.
+			if err := InfraStop(ctx, h.dir, func(v1.InfraStopRecord) error { return nil }); err != nil {
+				cancel()
+				t.Fatal(err)
+			}
+		}
+		delay.Store(nil)
+		cancel()
+	}
 	h.start()
 	sentinel.start()
 	for _, item := range []struct {

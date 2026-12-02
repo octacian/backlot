@@ -86,7 +86,15 @@ bin/backlot daemon stop --state-dir /absolute/private/backlot --json
 ```
 
 `daemon start` backgrounds this executable's `daemon serve` and waits for a typed
-handshake. `daemon serve` runs in the foreground until SIGINT, SIGTERM or an API
+handshake after recovery, for up to five minutes by default. Set a positive
+`daemon start --startup-timeout 10m` to change that wait. Human output reports
+elapsed waiting time on stderr; JSON keeps its single final result. The API is
+unavailable during recovery. Timeout, cancellation or a startup output failure
+terminates and reaps only the child spawned by that invocation; an existing daemon
+is never killed. A blocked progress destination can delay the command returning,
+but timeout or cancellation still terminates and reaps its spawned child. A child that exits before the handshake is detected immediately; inspect
+private `daemon.log` for its failure. `infra start` shares the five-minute default
+and human wait progress. `daemon serve` runs in the foreground until SIGINT, SIGTERM or an API
 stop request. `daemon stop` joins owned runtime cleanup before acknowledging
 `stopping`; cleanup or collection failure returns nonzero. The acknowledgment is
 not proof of final process exit or lock release; shutdown still finishes through
@@ -448,7 +456,9 @@ jobs follow the [private-state lifecycle](containers.md). Publication follows th
 supported declarations. Native TCP/HTTP probes additionally require `lsof` on the
 daemon PATH, to prove the listener belongs to the authenticated application session at the actual
 dialed destination; an unrelated listener never satisfies
-readiness and is never killed. Targets must resolve exclusively to loopback
+readiness and is never killed. Unavailable listener queries are retried within the
+readiness budget; each successful probe still requires a fresh ownership proof.
+Missing `lsof`, lost guardian authority, and unrelated listeners remain terminal. Targets must resolve exclusively to loopback
 addresses. Resolution is validated once per attempt and the owned numeric
 endpoint is pinned for TCP and HTTP dialing, including HTTPS hostname checks.
 Remote dependency probes are outside this native contract. IPv6 wildcard listeners

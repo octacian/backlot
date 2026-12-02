@@ -18,6 +18,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	v1 "github.com/octacian/backlot/api/v1"
+	"github.com/octacian/backlot/internal/native"
 	"github.com/octacian/backlot/internal/plan"
 )
 
@@ -351,5 +352,65 @@ func TestMCPStdioCancelledActivationReleasesGuardian(t *testing.T) {
 	journal, err := state.runtime(id)
 	if err != nil || len(journal.Groups) != 1 {
 		t.Fatalf("rollback discarded durable cleanup identity: %+v %v", journal, err)
+	}
+}
+
+// TestMCPProtocolRootExitClosesOutput guards descriptor ownership: the live
+// anchor must not keep an exited protocol root's output pipe open.
+func TestMCPProtocolRootExitClosesOutput(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := os.CreateTemp(t.TempDir(), "protocol-log")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = log.Close() }()
+	input, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = input.Close(); _ = writer.Close() }()
+	reader, output, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = reader.Close(); _ = output.Close() }()
+	group, err := native.StartProtocol(self, log, input, output, "protocol", strings.Repeat("a", 64))
+	if group != nil {
+		t.Cleanup(func() {
+			if err := group.Stop(0); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = input.Close()
+	_ = output.Close()
+	_ = writer.Close()
+	if err := group.Activate(native.Spec{Protocol: true, Executable: "/usr/bin/true", Directory: t.TempDir(), Component: "protocol", Attempt: strings.Repeat("a", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	result, err := group.Wait(ctx)
+	if err != nil || !result.Known || result.Code != 0 {
+		t.Fatalf("protocol root exit: %+v %v", result, err)
+	}
+	if !group.Alive() || syscall.Kill(group.PGID(), 0) != nil {
+		t.Fatal("protocol fixture lost its live anchor")
+	}
+	if err := reader.SetReadDeadline(time.Now().Add(15 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var data [1]byte
+	if n, err := reader.Read(data[:]); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("exited protocol root did not produce EOF with anchor alive: n=%d err=%v", n, err)
+	}
+	if !group.Alive() {
+		t.Fatal("EOF depended on guardian shutdown")
 	}
 }

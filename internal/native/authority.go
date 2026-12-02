@@ -209,6 +209,11 @@ func stopAuthorityResult(id Identity, grace time.Duration) (*v1.NativeCleanupRes
 
 // Supervise owns an unreaped anchor child throughout every workload-group signal.
 func Supervise() error {
+	// Protocol descriptors arrive via ExtraFiles without close-on-exec. Keep
+	// them out of the anchor and helpers; activation explicitly maps them onto
+	// the protocol root's stdin/stdout, so root exit alone produces EOF.
+	syscall.CloseOnExec(4)
+	syscall.CloseOnExec(5)
 	if !supported() {
 		return errors.New("native execution unsupported")
 	}

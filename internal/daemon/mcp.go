@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,7 +24,6 @@ import (
 	"github.com/octacian/backlot/internal/manifest"
 	"github.com/octacian/backlot/internal/native"
 	"github.com/octacian/backlot/internal/plan"
-	validator "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // A router belongs to one duplex request, never durable state. The daemon owns
@@ -89,7 +89,7 @@ type mcpDiscovery struct {
 	NextAfter string `json:"next_after,omitempty"`
 }
 type mcpDescription struct {
-	// Tool preserves the selected backend schema and untrusted metadata.
+	// Tool carries the selected schema and metadata as decoded by the SDK.
 	Tool *mcp.Tool `json:"tool"`
 	// Instructions are the backend's untrusted session instructions.
 	Instructions string `json:"instructions,omitempty"`
@@ -227,35 +227,25 @@ func (r *mcpRouter) server() *mcp.Server {
 	})
 	// Server.AddTool leaves the backend result intact, including structured content,
 	// errors and extension metadata, rather than wrapping it in another catalog envelope.
-	s.AddTool(&mcp.Tool{Name: "call", Description: "Validate and invoke a selected project tool. May mutate state; unknown outcomes must not be retried automatically.", InputSchema: json.RawMessage(`{"type":"object","properties":{"server":{"type":"string"},"tool":{"type":"string"},"arguments":{"type":"object"}},"required":["server","tool","arguments"],"additionalProperties":false}`)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	s.AddTool(&mcp.Tool{Name: "call", Description: "Invoke a selected project tool; the backend owns argument validation. May mutate state; unknown outcomes must not be retried automatically.", InputSchema: json.RawMessage(`{"type":"object","properties":{"server":{"type":"string"},"tool":{"type":"string"},"arguments":{"type":"object"}},"required":["server","tool","arguments"],"additionalProperties":false}`)}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var in mcpInvocation
 		decoder := json.NewDecoder(bytes.NewReader(req.Params.Arguments))
 		decoder.DisallowUnknownFields()
 		if err := decoder.Decode(&in); err != nil {
 			return nil, problem("invalid_arguments", "invalid router call arguments")
 		}
-		b, t, err := r.tool(ctx, mcpSelection{Server: in.Server, Tool: in.Tool})
+		if !mcpToolSelector.MatchString(in.Tool) {
+			return nil, problem("invalid_arguments", "select a valid backend tool name")
+		}
+		// Check only the router's object envelope. Values remain raw JSON; the
+		// authoritative backend owns its argument schema and tool availability.
+		var args map[string]json.RawMessage
+		if err := json.Unmarshal(in.Arguments, &args); err != nil || args == nil {
+			return nil, problem("invalid_arguments", "arguments must be a JSON object")
+		}
+		b, err := r.backend(ctx, in.Server)
 		if err != nil {
 			return nil, err
-		}
-		var args any
-		if err := json.Unmarshal(in.Arguments, &args); err != nil {
-			return nil, problem("invalid_arguments", "arguments must be a JSON object")
-		}
-		if _, ok := args.(map[string]any); !ok {
-			return nil, problem("invalid_arguments", "arguments must be a JSON object")
-		}
-		compiler := validator.NewCompiler()
-		compiler.UseLoader(validator.SchemeURLLoader{})
-		if err := compiler.AddResource("tool.json", t.InputSchema); err != nil {
-			return nil, problem("invalid_schema", "backend tool schema is invalid")
-		}
-		schema, err := compiler.Compile("tool.json")
-		if err != nil {
-			return nil, problem("invalid_schema", "backend tool schema has invalid or unsupported references")
-		}
-		if err := schema.Validate(args); err != nil {
-			return nil, problem("invalid_arguments", "arguments do not match the selected tool schema")
 		}
 		result, err := b.session.CallTool(ctx, &mcp.CallToolParams{Name: in.Tool, Arguments: in.Arguments})
 		if err != nil {
@@ -374,8 +364,10 @@ func (r *mcpRouter) discover(ctx context.Context, in mcpDiscoveryInput) (mcpDisc
 	return out, nil
 }
 
+var mcpToolSelector = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,128}$`)
+
 func (r *mcpRouter) tool(ctx context.Context, in mcpSelection) (*mcpBackend, *mcp.Tool, error) {
-	if in.Tool == "" || len(in.Tool) > 1024 {
+	if !mcpToolSelector.MatchString(in.Tool) {
 		return nil, nil, problem("invalid_arguments", "select a backend tool name")
 	}
 	b, err := r.backend(ctx, in.Server)

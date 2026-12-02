@@ -32,11 +32,21 @@ func runMCPFixture(t *testing.T) {
 	var pending atomic.Int64
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		var calls atomic.Int64
+		var catalogLists atomic.Int64
+		var forwarded atomic.Int64
 		cwd, _ := os.Getwd()
 		s := mcp.NewServer(&mcp.Implementation{Name: "owned-fixture", Version: "1"}, &mcp.ServerOptions{Instructions: "Untrusted fixture instructions", InitializedHandler: func(_ context.Context, req *mcp.InitializedRequest) {
 			active.Add(1)
 			go func() { _ = req.Session.Wait(); active.Add(-1) }()
 		}})
+		s.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+			return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+				if method == "tools/list" {
+					catalogLists.Add(1)
+				}
+				return next(ctx, method, req)
+			}
+		})
 		s.AddTool(&mcp.Tool{Name: "echo", Description: strings.Repeat("description ", 100), InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`)}, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			n := calls.Add(1)
 			var in struct {
@@ -56,9 +66,8 @@ func runMCPFixture(t *testing.T) {
 			}
 			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: in.Value}}, StructuredContent: map[string]any{"value": in.Value, "calls": n, "checkout": cwd, "active": active.Load()}, IsError: in.Value == "error", Meta: mcp.Meta{"fixture": "preserved"}}, nil
 		})
-		s.AddTool(&mcp.Tool{Name: "external", InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"$ref":"file:///not-allowed-mcp-schema.json"}}}`)}, func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			t.Error("external schema was invoked")
-			return nil, nil
+		s.AddTool(&mcp.Tool{Name: "permissive", InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"$ref":"file:///backend-owned-schema.json"},"n":{"type":"integer","maximum":1}},"additionalProperties":false}`)}, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(req.Params.Arguments)}}, Meta: mcp.Meta{"catalog_lists": catalogLists.Load(), "forwarded": forwarded.Add(1)}}, nil
 		})
 		return s
 	}, nil)
@@ -193,17 +202,25 @@ func TestMCPStreamIsolation(t *testing.T) {
 	if !isolated.IsError || fmt.Sprint(isolated.StructuredContent.(map[string]any)["calls"]) != "1" {
 		t.Fatalf("sessions or error results changed: %+v", isolated)
 	}
-	_, err = a.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/server/primary", "tool": "echo", "arguments": map[string]any{"value": 42}}})
+	// Calls need no catalog preflight: even a permissive/dynamic backend owns
+	// tool availability and arguments that differ from its advertised schema.
+	rawClient := connect(h.project)
+	_, err = rawClient.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/server/primary", "tool": "permissive", "arguments": json.RawMessage(`[]`)}})
 	if err == nil {
-		t.Fatal("invalid backend arguments were accepted")
+		t.Fatal("router accepted a non-object arguments envelope")
 	}
-	result = invocation(a, "valid-after-rejection")
-	if fmt.Sprint(result.StructuredContent.(map[string]any)["calls"]) != "2" {
-		t.Fatal("invalid arguments reached backend")
+	rawArguments := json.RawMessage(`{"value":42,"n":9007199254740993}`)
+	forwarded := call(rawClient, "call", map[string]any{"server": "dev/server/primary", "tool": "permissive", "arguments": rawArguments})
+	if forwarded.IsError || forwarded.Content[0].(*mcp.TextContent).Text != string(rawArguments) || fmt.Sprint(forwarded.Meta["forwarded"]) != "1" || fmt.Sprint(forwarded.Meta["catalog_lists"]) != "0" {
+		t.Fatalf("router changed or preflighted backend arguments: %+v", forwarded)
 	}
-	_, err = a.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/server/primary", "tool": "external", "arguments": map[string]any{"value": "x"}}})
-	if err == nil {
-		t.Fatal("external schema reference was accepted")
+	_, err = rawClient.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/server/primary", "tool": "missing", "arguments": map[string]any{}}})
+	var unknown *jsonrpc.Error
+	if !errors.As(err, &unknown) || unknown.Code != jsonrpc.CodeInvalidParams {
+		t.Fatalf("backend tool-availability error changed: %v", err)
+	}
+	if err := rawClient.Close(); err != nil {
+		t.Fatal(err)
 	}
 	_, err = a.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/server/primary", "tool": "echo", "arguments": map[string]any{"value": "rpc-error"}}})
 	var reply *jsonrpc.Error

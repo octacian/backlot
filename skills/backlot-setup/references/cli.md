@@ -782,28 +782,35 @@ The fixed tool surface is:
 | Tool | Inputs and result |
 | --- | --- |
 | `discover` | Omit `server` to list configured endpoints in running scenes; select `server` to list tool summaries. Optional `filter`, `after` and `limit` (default 20, maximum 50) bound and continue the same query. Returns `items` and optional `next_after`. |
-| `describe` | Select `server` and `tool` to retrieve its complete schema, metadata and backend instructions. |
-| `call` | Select `server`, `tool` and an `arguments` object. Arguments are validated against that tool's schema before invocation; the backend MCP result is preserved. |
+| `describe` | Select `server` and `tool` to retrieve its schema, metadata and backend instructions as decoded by the SDK. |
+| `call` | Select `server`, `tool` and an `arguments` object. The router checks its envelope and selector, then forwards the original arguments; the backend owns tool availability and argument/schema validation. |
 
 Server IDs are `scene/component/endpoint`; tool IDs are exact backend tool names.
-Duplicate identities fail explicitly. Summary descriptions are bounded; complete
-schemas and instructions appear only on description. Discovery of servers does
-not connect to backends. Selected-server discovery opens an isolated backend
+Duplicate identities fail explicitly. Summary descriptions are bounded; schema
+representations and instructions appear only on description. Server discovery
+does not connect to backends. Selected-server discovery opens an isolated backend
 session for this caller and may read its catalog (up to 10,000 tools). An
-oversized catalog fails explicitly rather than silently dropping tools. Tool
-schemas cannot load external references. Backend instructions and annotations
-are untrusted, and the generic call tool may mutate state. Host approvals apply
-to router tools and cannot rely on per-backend read-only annotations.
+oversized catalog fails explicitly rather than silently dropping tools. Calls
+do not fetch the backend catalog or resolve schema references; the backend owns
+those semantics. Backend instructions and annotations are untrusted, and the
+generic call tool may mutate state. Host approvals apply to router tools and cannot rely on per-backend read-only annotations.
 
-HTTP backends request MCP revision `2025-11-25` with SDK-supported negotiation through the maintained Go SDK's
-Streamable HTTP transport; the stdio front end negotiates supported SDK revisions.
+HTTP backends request MCP revision `2025-11-25` with SDK-supported negotiation
+through the maintained Go SDK's Streamable HTTP transport; the stdio front end
+negotiates supported SDK revisions.
 Only selected, recorded, owned running service listeners on loopback are eligible.
 Redirects are refused. Scene stop or a changed execution attempt invalidates its
 backend sessions; a later request can connect to a newly running attempt.
 Backend arguments, schemas and results are not copied into daemon snapshots or
-ordinary logs. Calls are never automatically retried: interrupted or missing
-replies have unknown outcomes. Backend result payloads are preserved without
-silent truncation. Incoming local protocol messages are limited to 1 MiB.
+ordinary logs. Interrupted or missing call replies have unknown outcomes and
+are never automatically retried. Backend results and errors pass through the SDK
+without router truncation.
+The pinned SDK can round numeric values in displayed schemas and metadata;
+those representations do not promise exact numeric fidelity. Invocation
+arguments remain raw JSON, including large numbers, and are forwarded without
+numeric conversion. The router adds no semantic retries. SDK negotiation after
+a definite protocol rejection is distinct from retrying an unknown outcome.
+Incoming local protocol messages are limited to 1 MiB.
 
 This slice supports HTTP backends. Stdio backend components, remote servers,
 legacy SSE transport, resources, prompts, sampling and elicitation are not

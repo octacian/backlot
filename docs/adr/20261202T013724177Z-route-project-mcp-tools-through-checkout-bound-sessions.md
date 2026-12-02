@@ -91,9 +91,13 @@ Expose checkout-scoped discovery and invocation through a small, fixed MCP tool
 surface: discover servers/tools, describe a selected tool, and call it. Discovery
 returns bounded, filterable summaries with continuation rather than every backend
 schema. Description returns the selected tool's schema and relevant instructions
-on demand; calls use its stable server/tool identity and arguments. Invocation
-validates against the backend schema and preserves results. Avoid repeated
-catalogs, schemas and routing metadata in call responses. Backend payloads may
+on demand; calls use its stable server/tool identity and arguments. The router
+validates its own request envelope and bound server/tool selector, then forwards
+the original JSON arguments without catalog preflight or duplicate schema
+validation. The backend owns tool availability, argument semantics and schema
+validation, including any schema references. Return backend results and errors
+through the SDK. Avoid repeated catalogs, schemas and routing metadata in call
+responses. Backend payloads may
 still be large; do not silently truncate or change their meaning to save tokens.
 
 Prefer this progressive interface to eagerly exposing every backend tool through
@@ -110,8 +114,12 @@ Use stable names with explicit collision handling, leaving encoding details to
 implementation. Preserve backend annotations as untrusted metadata. Advertise
 only supported protocol capabilities and reject unsupported backend features
 explicitly. Use a maintained Go MCP SDK after checking compatibility rather than
-building another JSON-RPC implementation. The supported protocol revision remains
-a consumer compatibility choice.
+building another JSON-RPC implementation. SDK decoding can round numeric values
+in displayed schemas and metadata; do not claim exact numeric fidelity for those
+representations. Original invocation arguments are forwarded as raw JSON, without
+numeric conversion by the router. This accepted limitation avoids an SDK fork or
+another protocol parser merely to duplicate backend validation. The supported
+protocol revision remains a consumer compatibility choice.
 
 Routing must stay within the bound checkout and use an owned backend. A stale
 connection must not reach an unrelated or unowned destination. Choose identity

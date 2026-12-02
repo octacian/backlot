@@ -204,6 +204,13 @@ func TestMain(m *testing.M) {
 	if _, ok := os.LookupEnv("GORACE"); !ok {
 		_ = os.Setenv("GORACE", "atexit_sleep_ms=0")
 	}
+	if len(os.Args) > 2 && os.Args[1] == "daemon" && os.Args[2] == "serve" && os.Getenv("BACKLOT_STARTUP_CHILD") == "1" {
+		if err := daemonStartupChild(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if tlsverify.Helper() {
 		os.Exit(0)
 	}

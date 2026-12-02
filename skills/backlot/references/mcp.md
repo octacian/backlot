@@ -4,10 +4,10 @@
 
 Configure one Backlot MCP connection for all your worktrees. The agent host runs
 `backlot mcp` in its active checkout; Backlot routes tools to that checkout's
-running scenes. The agent connects over stdio. Project servers use local Streamable HTTP, including Storybook's `/mcp`
-endpoint, or native stdio commands.
+running scenes. The agent connects over stdio. Project servers use local
+Streamable HTTP, including Storybook's `/mcp` endpoint, or native stdio commands.
 
-## Declare and start a server
+## Declare and start an HTTP server
 
 Add endpoint metadata to an existing service component with an allocated port:
 
@@ -133,19 +133,19 @@ rely on individual backend read-only annotations.
 
 HTTP destinations must be declared, recorded, owned loopback service listeners;
 arbitrary URLs and redirects are refused. Stdio commands come from the ready
-scene’s accepted native declarations. Scene stop or replacement invalidates backend
-sessions; a later request can connect to the new running attempt. Disconnecting
+scene’s accepted native declarations. Scene stop or replacement invalidates
+backend sessions; a later request can connect to the new running attempt. Disconnecting
 the agent releases its sessions and stdio children without stopping shared scenes.
 Scene stop cancels even pending stdio initialization and calls. Failed cleanup
-retains ordinary native ownership and resource fences for explicit recovery. Lost or
-interrupted call replies have unknown outcomes: do not automatically retry them.
+retains ordinary native ownership and resource fences for explicit recovery.
+Lost or interrupted call replies have unknown outcomes: do not automatically retry them.
 Inspect affected application state before deciding what to do next.
 
 Arguments, schemas and results are not copied into daemon snapshots or ordinary
 logs. Stdio protocol stdout and stderr are excluded from ordinary logs; backend
 stderr is discarded. Private guardian identities use the scene attempt’s existing
-ownership journal and recovery rules, including after daemon loss. Arguments remain raw JSON, including large numbers; results and errors
-pass through the SDK without router truncation. The SDK can round numeric values
+ownership journal and recovery rules, including after daemon loss. Arguments remain
+raw JSON, including large numbers; results and errors pass through the SDK without router truncation. The SDK can round numeric values
 in displayed schemas and metadata. Large backend results can still consume
 context; the router does not promise a token budget.
 

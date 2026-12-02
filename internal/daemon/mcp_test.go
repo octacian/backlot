@@ -120,7 +120,11 @@ func TestMCPStreamIsolation(t *testing.T) {
 	// A second recorded checkout uses the same scene/component identity. Its
 	// existence must neither add ambiguity nor let the bound caller select it.
 	other := filepath.Join(filepath.Dir(h.project), "other")
-	if err := os.Mkdir(other, 0700); err != nil {
+	otherDirectory := other + "-directory"
+	if err := os.Mkdir(otherDirectory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(otherDirectory, other); err != nil {
 		t.Fatal(err)
 	}
 	data, err := json.Marshal(h.manifest)
@@ -195,9 +199,28 @@ func TestMCPStreamIsolation(t *testing.T) {
 		t.Fatalf("backend result changed: %+v", result)
 	}
 	peerResult := invocation(peer, "peer-positive")
-	if peerResult.StructuredContent.(map[string]any)["checkout"] != other || result.StructuredContent.(map[string]any)["checkout"] != h.project {
-		t.Fatal("caller crossed checkout boundary")
+	// Checkout aliases, including macOS /tmp, can differ from the backend's
+	// canonical cwd. Compare directory identity while retaining the peer boundary.
+	assertCheckout := func(result *mcp.CallToolResult, expected string) {
+		t.Helper()
+		observed, ok := result.StructuredContent.(map[string]any)["checkout"].(string)
+		if !ok {
+			t.Fatal("backend omitted checkout witness")
+		}
+		observedInfo, err := os.Stat(observed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectedInfo, err := os.Stat(expected)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(observedInfo, expectedInfo) {
+			t.Fatalf("caller crossed checkout boundary: observed %q, expected %q", observed, expected)
+		}
 	}
+	assertCheckout(peerResult, other)
+	assertCheckout(result, h.project)
 	isolated := invocation(b, "error")
 	if !isolated.IsError || fmt.Sprint(isolated.StructuredContent.(map[string]any)["calls"]) != "1" {
 		t.Fatalf("sessions or error results changed: %+v", isolated)

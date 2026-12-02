@@ -46,7 +46,7 @@ func TestBulkHTTPProgressBeforeLaterTargetCompletes(t *testing.T) {
 			s.bulkWriteWait = 500 * time.Millisecond
 			server := httptest.NewServer(handler(s, v1.DaemonStatusResponse{}, func() {}))
 			defer server.Close()
-			data, _ := json.Marshal(bulkRequest())
+			data, _ := json.Marshal(bulkRequest(s))
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			req, err := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v1/runtime/stop-all", bytes.NewReader(data))
@@ -127,7 +127,7 @@ func TestBulkSlowOutputDoesNotOwnCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	taskAdmissionReady(t, s, r.Instance.ID)
-	data, _ := json.Marshal(bulkRequest())
+	data, _ := json.Marshal(bulkRequest(s))
 	req := httptest.NewRequest(http.MethodPost, "/v1/runtime/stop-all", bytes.NewReader(data))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Backlot-API-Version", v1.Version)
@@ -151,7 +151,7 @@ func TestBulkSlowOutputDoesNotOwnCleanup(t *testing.T) {
 
 func TestBulkOldContractRejectedBeforeEffects(t *testing.T) {
 	s, _, _ := sceneFixture(t)
-	q := bulkRequest()
+	q := bulkRequest(s)
 	q.Contract = ""
 	data, _ := json.Marshal(q)
 	req := httptest.NewRequest(http.MethodPost, "/v1/runtime/stop-all", bytes.NewReader(data))

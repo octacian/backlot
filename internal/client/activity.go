@@ -50,6 +50,13 @@ func (c *Client) StopAll(ctx context.Context, q v1.StopAllRequest, emit func(v1.
 	if err := q.Validate(); err != nil {
 		return out, err
 	}
+	if q.OperationID == "" {
+		control, err := c.BulkControl(ctx, v1.BulkControlRequest{APIVersion: v1.Version, Contract: v1.StopAllContract})
+		if err != nil {
+			return out, err
+		}
+		q.OperationID, q.DaemonGeneration = control.OperationID, control.DaemonGeneration
+	}
 	data, err := json.Marshal(q)
 	if err != nil {
 		return out, err
@@ -102,11 +109,11 @@ func (c *Client) StopAll(ctx context.Context, q v1.StopAllRequest, emit func(v1.
 			return out, responseError()
 		}
 		var event v1.StopAllRecord
-		if manifest.DecodeWithLimit(line, ".json", &event, 2048+140*len(seen)) != nil || event.Validate() != nil || event.Type != "summary" && len(line) > 2048 {
+		if manifest.DecodeWithLimit(line, ".json", &event, 2048+140*len(seen)) != nil || event.Validate() != nil || event.Observation != nil || event.Type != "summary" && len(line) > 2048 {
 			return out, responseError()
 		}
 		if out.OperationID == "" {
-			if event.Type != "accepted" {
+			if event.Type != "accepted" || event.OperationID != q.OperationID || event.DaemonGeneration != q.DaemonGeneration {
 				return out, responseError()
 			}
 			out.APIVersion, out.OperationID, out.DaemonGeneration = event.APIVersion, event.OperationID, event.DaemonGeneration
@@ -124,6 +131,7 @@ func (c *Client) StopAll(ctx context.Context, q v1.StopAllRequest, emit func(v1.
 		}
 		if summary := event.Summary; summary != nil {
 			candidate := out
+			candidate.Cancelled = summary.Cancelled
 			candidate.AdmissionsJoined, candidate.SelectionComplete, candidate.SelectionFailure, candidate.Error = summary.AdmissionsJoined, summary.SelectionComplete, summary.SelectionFailure, summary.Error
 			if candidate.Validate() != nil || !reflect.DeepEqual(candidate.Summary(), *summary) {
 				return out, responseError()

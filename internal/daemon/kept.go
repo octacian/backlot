@@ -21,7 +21,7 @@ func healthyService(entry *execution, work workload) bool {
 
 // stopKept joins collectors and verified ownership before releasing output locks.
 // Explicit stop and shutdown retain data; destroy removes it separately.
-func (s *service) stopKept(id string, entry *execution) (v1.Instance, error) {
+func (s *service) stopKept(id string, entry *execution, checkpoints ...func() bool) (v1.Instance, error) {
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	instance, err := s.store.inspect(id)
@@ -36,7 +36,26 @@ func (s *service) stopKept(id string, entry *execution) (v1.Instance, error) {
 		return instance, err
 	}
 	var cleanup error
+	fail := func(cause error) (v1.Instance, error) {
+		instance.Execution.CleanupFailure = "retained runtime cleanup failed"
+		instance.Execution.CleanupDetails = cleanupDetails(cause)
+		_, saveErr := s.store.execution(id, v1.Failed, instance.Execution)
+		return instance, errors.Join(problem("cleanup_failed", instance.Execution.CleanupFailure), saveErr)
+	}
+	interrupted := func() (v1.Instance, error) {
+		// Preserve proof and collection gaps already observed by completed steps. Kept
+		// and the execution owner continue fencing resources until explicit settlement.
+		_, saveErr := s.store.execution(id, instance.Status, instance.Execution)
+		return instance, errors.Join(context.Canceled, saveErr)
+	}
+
 	for _, group := range entry.groups {
+		if !stopCheckpoint(checkpoints) {
+			if cleanup != nil {
+				return fail(cleanup)
+			}
+			return interrupted()
+		}
 		cleanup = errors.Join(cleanup, group.Stop(entry.grace))
 		mergeNativeCleanup(instance.Execution, group.CleanupResult())
 		if exit := group.Result(); exit != nil && exit.CollectionFailure != "" && instance.Execution.CollectionFailure == "" {
@@ -44,15 +63,37 @@ func (s *service) stopKept(id string, entry *execution) (v1.Instance, error) {
 		}
 	}
 	for _, work := range entry.containers {
+		if !stopCheckpoint(checkpoints) {
+			if cleanup != nil {
+				return fail(cleanup)
+			}
+			return interrupted()
+		}
 		cleanup = errors.Join(cleanup, work.Stop(entry.grace))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	ctx = bulkStopContext(ctx, checkpoints)
+	if !stopCheckpoint(checkpoints) {
+		if cleanup != nil {
+			return fail(cleanup)
+		}
+		return interrupted()
+	}
 	cleanup = errors.Join(cleanup, s.store.removeGateway(ctx, id, &journal))
 	cleanup = errors.Join(cleanup, verifyNativeRelease(journal, instance.Execution))
 	if cleanup == nil && entry.resources != nil {
+		if !stopCheckpoint(checkpoints) {
+			if cleanup != nil {
+				return fail(cleanup)
+			}
+			return interrupted()
+		}
 		cleanup = s.store.cleanupContainers(ctx, id, entry.resources, entry.docker)
 		if cleanup == nil {
+			if !stopCheckpoint(checkpoints) {
+				return interrupted()
+			}
 			cleanup = s.store.removeNetworks(ctx, id, entry.resources, entry.docker)
 		}
 	}
@@ -60,10 +101,7 @@ func (s *service) stopKept(id string, entry *execution) (v1.Instance, error) {
 		cleanup = s.store.recordConsumerRelease(ctx, id, journal, v1.SettlementExplicitStop, true)
 	}
 	if cleanup != nil {
-		instance.Execution.CleanupFailure = "retained runtime cleanup failed"
-		instance.Execution.CleanupDetails = cleanupDetails(cleanup)
-		_, saveErr := s.store.execution(id, v1.Failed, instance.Execution)
-		return instance, errors.Join(problem("cleanup_failed", instance.Execution.CleanupFailure), saveErr)
+		return fail(cleanup)
 	}
 	if entry.docker != nil {
 		_ = entry.docker.Close()

@@ -93,3 +93,15 @@ func TestStopAllResultBindings(t *testing.T) {
 		t.Fatal("settled collection failure rejected", err)
 	}
 }
+
+func TestBulkCancellationRetainsKnownFailure(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	out := StopAllResponse{APIVersion: Version, DaemonGeneration: id, OperationID: id, Cancelled: true, SelectionComplete: true, AdmissionsJoined: true, Targets: []StopAllTarget{{ID: id, Outcome: "unattempted", Reason: "cancelled", Settlement: ConsumerUnsettled, CollectionFailed: true}}}
+	if out.Validate() == nil {
+		t.Fatal("cancellation masked known collection failure")
+	}
+	out.Error = &PlanError{Code: "partial_failure", Message: "bulk stop incomplete; inspect activity and selected targets before explicit recovery"}
+	if out.Validate() != nil || !out.Summary().CollectionFailed || out.Summary().Unattempted != 1 {
+		t.Fatal("lost skipped target or known failure", out.Summary())
+	}
+}

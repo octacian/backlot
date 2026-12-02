@@ -13,12 +13,15 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
+type bulkSelectionControlKey struct{}
+
 type bulkSelection struct {
 	target              v1.StopAllTarget
 	parent              string
 	grace               time.Duration
 	dependents          map[string][]string
 	admissionGeneration uint64
+	control             *bulkControl
 }
 
 func (s *service) selectBulk(ctx context.Context) ([]bulkSelection, error) {
@@ -36,6 +39,9 @@ func (s *service) selectBulk(ctx context.Context) ([]bulkSelection, error) {
 		// The index is private to this transaction. Unknown bindings must retain
 		// the ordinary full-scan corruption fences, never imply no dependents.
 		if err := tx.Bucket([]byte("instances")).ForEach(func(key, raw []byte) error {
+			if checkpoint, _ := ctx.Value(bulkSelectionControlKey{}).(func() bool); checkpoint != nil && !checkpoint() {
+				return context.Canceled
+			}
 			if err := chargeScan([]*scanBudget{budget}, len(raw)); err != nil {
 				return err
 			}
@@ -56,6 +62,9 @@ func (s *service) selectBulk(ctx context.Context) ([]bulkSelection, error) {
 			budget.dependents = nil
 		}
 		return tx.Bucket([]byte("instances")).ForEach(func(key, raw []byte) error {
+			if checkpoint, _ := ctx.Value(bulkSelectionControlKey{}).(func() bool); checkpoint != nil && !checkpoint() {
+				return context.Canceled
+			}
 			if err := chargeScan([]*scanBudget{budget}, len(raw)); err != nil {
 				return err
 			}
@@ -106,7 +115,10 @@ func (s *service) selectBulk(ctx context.Context) ([]bulkSelection, error) {
 			return nil
 		})
 	})
-	return selected, errors.Join(failure, err)
+	if failure != nil {
+		return selected, failure
+	}
+	return selected, err
 }
 
 // bulkOperation retains compact observations independently of the HTTP observer.
@@ -156,11 +168,18 @@ func (s *service) startBulk(q v1.StopAllRequest) (*bulkOperation, error) {
 		return nil, err
 	}
 	s.mu.Lock()
+	control := s.bulkControls[q.OperationID]
+	if q.DaemonGeneration != s.generation || control == nil || control.accepted || !time.Now().Before(control.expires) || control.cancelled.Load() {
+		s.mu.Unlock()
+		finish()
+		return nil, problem("cancelled", "bulk reservation unavailable, expired, used or cancelled; no stop accepted")
+	}
 	if s.closing || s.bulkStopping || len(s.cleanupFences) > 0 {
 		s.mu.Unlock()
 		finish()
 		return nil, problem("admission_closed", "bulk stop or daemon shutdown is already in progress; inspect activity")
 	}
+	control.accepted, control.observing = true, true
 	s.bulkStopping = true
 	s.admissionGeneration++
 	// Retention must win before any cancellation can trigger disposable teardown.
@@ -176,7 +195,7 @@ func (s *service) startBulk(q v1.StopAllRequest) (*bulkOperation, error) {
 	}
 	s.mu.Unlock()
 	o := &bulkOperation{changed: make(chan struct{})}
-	accepted := v1.StopAllRecord{APIVersion: v1.Version, Type: "accepted", DaemonGeneration: s.generation, OperationID: newID()}
+	accepted := v1.StopAllRecord{APIVersion: v1.Version, Type: "accepted", DaemonGeneration: s.generation, OperationID: q.OperationID}
 	o.emit(accepted)
 	go func() {
 		out := v1.StopAllResponse{APIVersion: v1.Version, DaemonGeneration: accepted.DaemonGeneration, OperationID: accepted.OperationID, Targets: []v1.StopAllTarget{}, AdmissionsJoined: true}
@@ -189,11 +208,22 @@ func (s *service) startBulk(q v1.StopAllRequest) (*bulkOperation, error) {
 			}
 		}
 		joinCancel()
-		selected, selectionErr := s.selectBulk(owned)
+		selectionCtx, selectionCancel := context.WithCancel(owned)
+		// Selection checks cancellation without service.mu inside a database snapshot;
+		// unrelated lifecycle writers may hold that mutex while committing state.
+		selectionCtx = context.WithValue(selectionCtx, bulkSelectionControlKey{}, func() bool { return !control.cancelled.Load() })
+		var selected []bulkSelection
+		var selectionErr error
+		if control.cancelled.Load() {
+			selectionErr = context.Canceled
+		} else {
+			selected, selectionErr = s.selectBulk(selectionCtx)
+		}
+		selectionCancel()
 		out.SelectionComplete = selectionErr == nil
 		if selectionErr != nil {
 			out.SelectionFailure = "state_unreadable"
-			if owned.Err() != nil {
+			if errors.Is(selectionErr, context.Canceled) {
 				out.SelectionFailure = "cancelled"
 			}
 		}
@@ -205,8 +235,14 @@ func (s *service) startBulk(q v1.StopAllRequest) (*bulkOperation, error) {
 				if (chosen.parent != "") != children {
 					continue
 				}
+				if s.beforeBulkTarget != nil {
+					s.beforeBulkTarget()
+				}
+				chosen.control = control
 				result := chosen.target
 				switch {
+				case !s.bulkCheckpoint(control):
+					result.Outcome, result.Reason = "unattempted", "cancelled"
 				case owned.Err() != nil:
 					result.Reason = "shutting_down"
 				case result.Reason == "state_unreadable":
@@ -224,12 +260,16 @@ func (s *service) startBulk(q v1.StopAllRequest) (*bulkOperation, error) {
 				event := accepted
 				event.Type, event.Target = "target", &result
 				o.emit(event)
-				if result.Outcome != "stopped" {
+				if result.CollectionFailed || result.Outcome != "stopped" && result.Outcome != "unattempted" {
 					out.Error = bulkFailure()
 				}
 			}
 		}
-		if !out.AdmissionsJoined || !out.SelectionComplete {
+		s.mu.Lock()
+		out.Cancelled = control.cancelled.Load()
+		control.finished = true
+		s.mu.Unlock()
+		if !out.AdmissionsJoined || !out.SelectionComplete && (out.SelectionFailure != "cancelled" || !out.Cancelled) {
 			out.Error = bulkFailure()
 		}
 		summary := out.Summary()
@@ -242,6 +282,7 @@ func (s *service) startBulk(q v1.StopAllRequest) (*bulkOperation, error) {
 		event := accepted
 		event.Type, event.Summary = "summary", &summary
 		o.emit(event)
+		s.releaseBulk(q.OperationID, false)
 	}()
 	return o, nil
 }
@@ -251,6 +292,7 @@ func (s *service) stopAll(ctx context.Context, q v1.StopAllRequest) (v1.StopAllR
 	if err != nil {
 		return v1.StopAllResponse{}, err
 	}
+	defer s.releaseBulk(q.OperationID, true)
 	out := v1.StopAllResponse{Targets: []v1.StopAllTarget{}}
 	for index := 0; ; index++ {
 		r, err := o.next(ctx, index)
@@ -262,6 +304,7 @@ func (s *service) stopAll(ctx context.Context, q v1.StopAllRequest) (v1.StopAllR
 			out.Targets = append(out.Targets, *r.Target)
 		}
 		if r.Summary != nil {
+			out.Cancelled = r.Summary.Cancelled
 			out.AdmissionsJoined, out.SelectionComplete, out.SelectionFailure, out.Error = r.Summary.AdmissionsJoined, r.Summary.SelectionComplete, r.Summary.SelectionFailure, r.Summary.Error
 			return out, nil
 		}
@@ -269,11 +312,11 @@ func (s *service) stopAll(ctx context.Context, q v1.StopAllRequest) (v1.StopAllR
 }
 
 // waitBulkLock never leaves a lock waiter behind after its individual deadline.
-func waitBulkLock(ctx context.Context, lock *sync.Mutex) bool {
+func waitBulkLock(ctx context.Context, lock *sync.Mutex, checkpoints ...func() bool) bool {
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || !stopCheckpoint(checkpoints) {
 			return false
 		}
 		if lock.TryLock() {
@@ -292,7 +335,11 @@ func waitBulkLock(ctx context.Context, lock *sync.Mutex) bool {
 func (s *service) stopBulkTarget(ctx context.Context, chosen bulkSelection) (v1.StopAllTarget, bool) {
 	selected := chosen.target
 	lock := s.mutationLock(selected.ID)
-	if !waitBulkLock(ctx, lock) {
+	if !waitBulkLock(ctx, lock, func() bool { return s.bulkCheckpoint(chosen.control) }) {
+		if !s.bulkCheckpoint(chosen.control) {
+			selected.Outcome, selected.Reason = "unattempted", "cancelled"
+			return selected, false
+		}
 		selected.Reason = "busy"
 		return selected, true
 	}
@@ -330,16 +377,24 @@ func (s *service) stopBulkTarget(ctx context.Context, chosen bulkSelection) (v1.
 	}
 	s.mu.Unlock()
 	if entry != nil {
-		if !waitBulkLock(ctx, &entry.mu) {
+		if !waitBulkLock(ctx, &entry.mu, func() bool { return s.bulkCheckpoint(chosen.control) }) {
+			if !s.bulkCheckpoint(chosen.control) {
+				result.Outcome, result.Reason = "unattempted", "cancelled"
+				return result, false
+			}
 			result.Reason = "busy"
 			return result, true
 		}
 		entry.mu.Unlock()
 	}
+	if !s.bulkCheckpoint(chosen.control) {
+		result.Outcome, result.Reason = "unattempted", "cancelled"
+		return result, false
+	}
 	if selected.Attempt == "" {
 		_, err = s.store.cancel(selected.ID)
 	} else {
-		_, err = s.stopExecution(selected.ID)
+		_, err = s.stopExecution(selected.ID, func() bool { return s.bulkCheckpoint(chosen.control) })
 	}
 	if entry != nil {
 		select {
@@ -347,8 +402,8 @@ func (s *service) stopBulkTarget(ctx context.Context, chosen bulkSelection) (v1.
 			entry.mu.Lock()
 			kept := entry.kept
 			entry.mu.Unlock()
-			if kept {
-				_, err = s.stopKept(selected.ID, entry)
+			if kept && s.bulkCheckpoint(chosen.control) {
+				_, err = s.stopKept(selected.ID, entry, func() bool { return s.bulkCheckpoint(chosen.control) })
 			}
 		default:
 		}
@@ -404,6 +459,8 @@ func (s *service) stopBulkTarget(ctx context.Context, chosen bulkSelection) (v1.
 		result.Reason = "state_unreadable"
 	case result.CollectionFailed:
 		result.Outcome, result.Reason = "failed", "collection_failed"
+	case errors.Is(err, context.Canceled):
+		result.Reason = "cancelled"
 	case result.Settlement == v1.ConsumerSettled && err == nil:
 		result.Outcome, result.Reason = "stopped", ""
 	case result.Settlement != v1.ConsumerUnknown && err != nil:
@@ -416,6 +473,12 @@ func (s *service) stopBulkTarget(ctx context.Context, chosen bulkSelection) (v1.
 
 // writeBulk observes compact outcomes without lending HTTP backpressure to cleanup.
 func (s *service) writeBulk(w http.ResponseWriter, r *http.Request, operation *bulkOperation) {
+	defer func() {
+		operation.mu.Lock()
+		id := operation.records[0].OperationID
+		operation.mu.Unlock()
+		s.releaseBulk(id, true)
+	}()
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	controller := http.NewResponseController(w)
 	for index := 0; ; index++ {

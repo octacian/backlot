@@ -51,3 +51,26 @@ func TestGatewayTrustRetirementDiagnosticFraming(t *testing.T) {
 		t.Fatal("macOS warning on another platform", diagnostic.String())
 	}
 }
+
+func TestGatewayBrowserTrustArgumentValidation(t *testing.T) {
+	for _, args := range [][]string{
+		{"--browser", "firefox"}, {"--store", "/absolute/profile"},
+		{"--browser", "firefox", "--store", "relative"},
+		{"--browser", "unknown", "--store", "/absolute/profile"},
+		{"--browser", "chromium", "--store", "/absolute/profile", "--certutil", "relative"},
+	} {
+		var out, diagnostic bytes.Buffer
+		err := NewCommand(v1.VersionResponse{}, &out, &diagnostic).Run(context.Background(), append([]string{"backlot", "--json", "gateway", "trust", "status"}, args...))
+		var result v1.ErrorResponse
+		if err == nil || json.Unmarshal(out.Bytes(), &result) != nil {
+			t.Fatal("invalid browser target reached daemon", args, err, out.String())
+		}
+		expected := "invalid_arguments"
+		if runtime.GOOS != "linux" {
+			expected = "gateway_trust"
+		}
+		if result.Error.Code != expected {
+			t.Fatal(result)
+		}
+	}
+}

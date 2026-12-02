@@ -797,7 +797,7 @@ reveal and declared successful persistent `startup_details` can disclose them.
 Applications can print secrets into logs/artifacts; no arbitrary content filter
 is promised. Share reviewed exports, never raw daemon state or private generations.
 
-## Gateway host trust
+## Gateway trust
 
 `gateway trust status [--fingerprint ROOT_SHA256]`,
 `gateway trust install --fingerprint ROOT_SHA256 [--new-tracking]` and
@@ -809,13 +809,26 @@ and standalone retirement use retained public receipts without a live daemon.
 its verified OS trust before old retirement. No arbitrary certificate path/name
 can authorize effects. Status does not start providers or acquire mutation locks.
 
+Linux browser trust uses the same commands with paired
+`--browser chromium|firefox --store /absolute/NSS-directory`; optional
+`--certutil /absolute/tool` overrides the stock NSS tool found on PATH. The default
+without these flags remains OS trust. Browser commands run unprivileged, change
+only the selected NSS store, and report configured trust in optional `browser`
+with context `browser`; `host` and `effective` remain unknown. The target path does
+not select the browser's launch environment. Firefox requires
+`launchPersistentContext` with that same profile, while Chromium requires its
+effective launch account's NSS location. Missing/wrong trust still fails TLS.
+Browser replacement checks the same NSS store, rather than OS trust. See
+[browser targeting, ownership and recovery](https.md#explicit-linux-browser-trust)
+for pinned versions, maintenance requirements and limitations.
+
 Gateway start/restart add `root_fingerprint`, `host_trust` and an exact scoped
 `trust_command`; untrusted/unknown host trust remains informational. The daemon
 read-only `/v1/gateway/ca` POST accepts the API version and returns validated public
 certificate/pin/source provenance and a fresh daemon-effective observation.
 
 Trust JSON is one `GatewayTrustResult` with `action`, public `ca`, `host`,
-`effective`, `outcome`, optional `receipt`, `entry`, `retained`, `warnings` and
+`effective`, `outcome`, optional `browser`, `receipt`, `entry`, `retained`, `warnings` and
 `error`. Host/effective observations give trusted/untrusted/unknown, store,
 context, time and proof limits (also printed in human output). Failed observations
 stay unknown. OS proof excludes file overrides; effective proof uses the daemon's

@@ -50,7 +50,9 @@ Keep each argv entry intact and credentials in sensitive environment assignments
    absolute tool overrides stay outside the manifest. Missing prerequisites need an
    actionable next step; Backlot never installs dependencies or pulls images. Host trust requires an
    explicit fingerprint-scoped foreground `gateway trust install` authorization;
-   browser/application trust stays separate.
+   Linux browser NSS trust requires explicit `--browser` and `--store` targeting,
+   with Firefox using the same persistent profile in Playwright. Read the
+   [browser limitations](references/https.md#explicit-linux-browser-trust) before setup.
 4. Run `plan NAME --json -- ACTUAL_TEST_ARGS` (omit the tail when unneeded).
    Plan checks caller tools/inputs, not daemon/provider readiness. Before daemon
    operations follow the daemon compatibility check. Explicitly start a missing

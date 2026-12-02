@@ -92,7 +92,11 @@ func readReceipt(path string) (receipt, error) {
 
 func writeReceipt(path string, r receipt) (result error) {
 	r.ObservedAt = time.Now().UTC().Format(time.RFC3339Nano)
-	data, err := json.MarshalIndent(r, "", "  ")
+	return writeTracking(path, r)
+}
+
+func writeTracking(path string, value any) (result error) {
+	data, err := json.MarshalIndent(value, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -347,6 +351,15 @@ func Retained(dir string) ([]v1.TrustReceiptSummary, []string) {
 		if len(summaries)+len(warnings) >= 128 {
 			warnings = append(warnings, "receipt observation limited to 128 entries; inspect tracking directory manually")
 			break
+		}
+		if strings.HasPrefix(file.Name(), "browser-") {
+			roots, err := retainedBrowser(filepath.Join(dir, file.Name()))
+			if err != nil {
+				warnings = append(warnings, "damaged/unsupported browser receipt preserved: "+file.Name())
+			} else {
+				summaries = append(summaries, roots...)
+			}
+			continue
 		}
 		r, err := readReceipt(filepath.Join(dir, file.Name()))
 		if err != nil {

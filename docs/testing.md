@@ -660,6 +660,36 @@ replace applicable required CI at the exact published revision.
 <a id="early-shared-mariadb-checkpoint-43-gate-1"></a>
 <a id="shared-mariadb-lifecycle-and-recovery-43-gate-2"></a>
 
+## Linux Playwright browser trust
+
+The serial native recipe workflow installs stock NSS certutil, stock Caddy and
+Playwright 1.64.1 Chromium/Headless Shell and Firefox. It runs
+`go test -race ./internal/trust -run '^TestBrowserTrust' -count=1 -v` for receipt
+continuity, external identical-root preservation, interruption and drift fencing.
+`TestBrowserTrustPlaywright` drives the actual CLI, daemon, managed gateway and
+native application, independently rejecting missing/wrong roots and accepting
+correct public-root trust in both browsers. It strips daemon file-root overrides
+from browser environments and uses ordinary hostname resolution and TLS.
+
+```sh
+BACKLOT_RECIPE_PLAYWRIGHT_PROJECT=/absolute/installed/native-playwright \
+PLAYWRIGHT_BROWSERS_PATH=/absolute/owned/browser-cache \
+BACKLOT_CADDY_TEST_BINARY=/absolute/stock/caddy \
+  go test -race ./internal/daemon -run '^TestBrowserTrustPlaywright$' -count=1 -v -timeout=6m
+```
+
+Install pinned application dependencies and both browsers separately. Configured
+missing prerequisites fail; an absent opt-in skips and establishes no browser
+acceptance. The test adds roughly 45 seconds locally including its CLI build;
+Firefox and Chromium are both necessary because they select different NSS stores.
+The existing recipe job reuses its Node/browser paths and built CLI/test executable.
+This durable trust contract needs real browsers; mocked NSS success cannot prove
+browser selection or TLS rejection. Browser maintenance can modify a store and
+require manual retirement; ownership tests independently assert that such drift
+cannot authorize removal. All fixture HOME, profiles, stores and gateway state
+are private and removed only after browser and daemon owners join. macOS browser
+behavior is documented from upstream and operator experience without a new gate.
+
 ## Shared MariaDB integration
 
 The smaller [native Go/MariaDB](../examples/native-go-mariadb/README.md) and

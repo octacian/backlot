@@ -1,5 +1,5 @@
-// Package trust owns explicit foreground host trust effects and public receipts.
-// It never opens daemon state, installs keys or mutates application trust.
+// Package trust owns explicit foreground host and selected browser trust effects
+// and public receipts. It never opens daemon state or installs signing keys.
 package trust
 
 import (

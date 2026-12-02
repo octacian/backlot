@@ -50,11 +50,22 @@ jobs:
           go build -race -o "$BACKLOT_INSTALLED_TEST_BINARY" ./cmd/backlot
           go build -o "$BACKLOT_RECIPE_READY_BINARY" ./examples/native-go-mariadb/cmd/ready
           go test -c -race -o "$RUNNER_TEMP/recipes.test" ./internal/daemon
-      - name: Install pinned application and one Chromium
+      - name: Install pinned application and browser trust prerequisites
         working-directory: examples/native-playwright
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
-          npx --no-install playwright install --with-deps chromium
+          npx --no-install playwright install --with-deps chromium firefox
+          sudo apt-get install -y libnss3-tools
+      - name: Install stock Caddy for owned browser trust acceptance
+        run: |
+          mkdir -p "$RUNNER_TEMP/backlot-tools"
+          GOBIN="$RUNNER_TEMP/backlot-tools" go install -ldflags '-X github.com/caddyserver/caddy/v2.CustomVersion=v2.11.7' github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.7
+          echo "BACKLOT_CADDY_TEST_BINARY=$RUNNER_TEMP/backlot-tools/caddy" >> "$GITHUB_ENV"
+      - name: Browser trust ownership and real pinned-browser navigation
+        run: |
+          go test -race ./internal/trust -run '^TestBrowserTrust' -count=1 -v
+          cd internal/daemon
+          /usr/bin/time -p "$RUNNER_TEMP/recipes.test" -test.run '^TestBrowserTrustPlaywright$' -test.v -test.timeout=6m
       - name: Pull explicit database images and record image costs
         shell: bash
         run: |

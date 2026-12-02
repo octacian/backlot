@@ -56,9 +56,9 @@ func (s GatewayCA) Validate() error {
 type TrustObservation struct {
 	// Status is trusted, untrusted or unknown; failures never imply untrusted.
 	Status string `json:"status"`
-	// Store identifies the selected OS store and trust domain.
+	// Store identifies the selected OS trust domain or explicit browser NSS store.
 	Store string `json:"store"`
-	// Context distinguishes OS trust from daemon-effective trust with overrides.
+	// Context distinguishes OS, daemon-effective and configured browser trust.
 	Context string `json:"context"`
 	// ObservedAt timestamps this observation; empty means unavailable.
 	ObservedAt string `json:"observed_at,omitempty"`
@@ -76,6 +76,9 @@ type GatewayTrustResult struct {
 	CA GatewayCA `json:"ca"`
 	// Host reports root-specific selected OS trust, without certificate-file overrides.
 	Host TrustObservation `json:"host"`
+	// Browser reports configured trust in an explicitly selected NSS store.
+	// It does not establish browser selection of that store or actual navigation.
+	Browser *TrustObservation `json:"browser,omitempty"`
 	// Effective reports the source daemon's fresh retained-environment observation.
 	Effective TrustObservation `json:"effective"`
 	// Outcome is observed, installed, preserved, retired, partial or unknown.
@@ -110,7 +113,7 @@ type TrustReceiptSummary struct {
 
 // Validate rejects invented trust states and ambiguous observation contexts.
 func (o TrustObservation) Validate() error {
-	if (o.Status != "trusted" && o.Status != "untrusted" && o.Status != "unknown") || o.Store == "" || o.Message == "" || (o.Context != "os" && o.Context != "effective-environment" && o.Context != "daemon-effective") {
+	if (o.Status != "trusted" && o.Status != "untrusted" && o.Status != "unknown") || o.Store == "" || o.Message == "" || (o.Context != "os" && o.Context != "effective-environment" && o.Context != "daemon-effective" && o.Context != "browser") {
 		return &PlanError{Code: "gateway_trust", Message: "invalid trust observation"}
 	}
 	return nil

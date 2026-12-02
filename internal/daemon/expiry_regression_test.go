@@ -429,7 +429,9 @@ func TestCancellationRechecksRegisteredOwner(t *testing.T) {
 
 func TestLeaseCollectionFailureIsInstanceLocal(t *testing.T) {
 	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
-	h := newNativeHarness(t, binary, "500ms")
+	// Startup is not the expiry under test. Leave room for loaded CI before
+	// renewal begins; waitComponentLog stops renewing only after the job witness.
+	h := newNativeHarness(t, binary, "15s")
 	// Separate witnesses/control paths keep cleanup attribution exact for both owners.
 	other := h.manifest.Components["server"]
 	other.Environment.Assign = map[string]v1.Value{}

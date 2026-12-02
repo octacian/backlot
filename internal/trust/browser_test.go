@@ -78,6 +78,9 @@ func TestBrowserTrustContinuityAndRetainedStatus(t *testing.T) {
 		if err != nil || r.Outcome != "retired" || r.Browser.Status != "untrusted" {
 			t.Fatal("retire", r, err)
 		}
+		if len(r.Warnings) == 0 {
+			t.Fatal("successful retirement omitted consumer-impact warning")
+		}
 	}
 	if _, err := os.Stat(filepath.Join(b.Store, "key4.db")); err != nil {
 		t.Fatal("retirement removed unrelated NSS database", err)

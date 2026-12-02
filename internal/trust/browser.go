@@ -536,7 +536,9 @@ func BrowserRetire(ctx context.Context, dir string, b BrowserTarget, fingerprint
 	if err := b.complete(ctx, path, &r); err != nil {
 		return fail(result, err)
 	}
+	warnings := result.Warnings
 	result = b.result(ctx, root.CA, "retire")
+	result.Warnings = warnings
 	result.Receipt = path
 	result.Outcome = "retired"
 	result.Entry = "owned-effects-removed"

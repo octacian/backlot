@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,8 +24,7 @@ import (
 
 // A private forwarding socket faults only the client exchange; the real daemon
 // retains native ownership and supplies normal authenticated fixture cleanup.
-func TestCLIAcceptedNativeFailure(t *testing.T) {
-	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+func testCLIAcceptedNativeFailure(t *testing.T, binary string) {
 	for _, fault := range []string{"observation", "cleanup"} {
 		t.Run(fault, func(t *testing.T) {
 			h := newNativeHarness(t, binary)
@@ -56,26 +57,64 @@ func TestCLIAcceptedNativeFailure(t *testing.T) {
 			command := exec.Command(binary, "--json", "run", "dev", "--project", h.project, "--state-dir", proxyRoot, "--stop-grace", "50ms", "--startup-timeout", "0s")
 			command.Stdout, command.Stderr = &out, &diag
 			started := make(chan struct{})
+			var signalOnce sync.Once
+			controlRejected := make(chan struct{})
 			server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/v1/inspect" {
 					<-started
-					deadline := time.Now().Add(5 * time.Second)
-					for time.Now().Before(deadline) {
+					deadline := time.NewTimer(15 * time.Second)
+					defer deadline.Stop()
+					poll := time.NewTicker(10 * time.Millisecond)
+					defer poll.Stop()
+					for {
 						if _, err := os.Stat(marker); err == nil {
 							break
 						}
-						time.Sleep(10 * time.Millisecond)
+						select {
+						case <-poll.C:
+						case <-deadline.C:
+							t.Error("native application/probe did not start")
+							w.WriteHeader(http.StatusGatewayTimeout)
+							return
+						case <-r.Context().Done():
+							return
+						}
 					}
 					if _, err := os.Stat(marker); err != nil {
 						t.Error("native application/probe did not start", err)
 					}
 					if fault == "cleanup" {
-						if err := command.Process.Signal(os.Interrupt); err != nil {
-							t.Error(err)
-						}
+						signalOnce.Do(func() {
+							if err := command.Process.Signal(os.Interrupt); err != nil {
+								t.Error(err)
+							}
+						})
 					}
 				}
-				if fault == "observation" && r.URL.Path == "/v1/inspect" || fault == "cleanup" && r.URL.Path == "/v1/runtime/stop" {
+				controlFailure := false
+				if fault == "cleanup" && r.URL.Path == "/v1/lifecycle/control" {
+					data, err := io.ReadAll(r.Body)
+					if err != nil {
+						t.Error(err)
+					}
+					r.Body = io.NopCloser(bytes.NewReader(data))
+					var q v1.LifecycleControlRequest
+					if json.Unmarshal(data, &q) != nil || q.Validate() != nil {
+						t.Error("invalid controlled cancellation")
+					}
+					controlFailure = q.Identity != nil
+					if controlFailure {
+						close(controlRejected)
+					}
+				}
+				if fault == "cleanup" && r.URL.Path == "/v1/inspect" {
+					select {
+					case <-controlRejected:
+					case <-r.Context().Done():
+						return
+					}
+				}
+				if r.URL.Path == "/v1/inspect" || controlFailure {
 					w.Header().Set("Content-Type", "application/json")
 					w.Header().Set("X-Backlot-API-Version", v1.Version)
 					w.WriteHeader(503)
@@ -97,8 +136,9 @@ func TestCLIAcceptedNativeFailure(t *testing.T) {
 			joined := false
 			t.Cleanup(func() {
 				if !joined {
-					_ = command.Process.Kill()
-					<-done
+					if !cleanupFixtureChild(t, command, done) {
+						h.cleanupUnverified = true
+					}
 				}
 			})
 			select {

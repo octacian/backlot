@@ -49,17 +49,21 @@ func (t SceneTarget) Validate() error {
 
 // SceneRequest selects recorded state without reading current manifest inputs.
 type SceneRequest struct {
-	APIVersion string      `json:"api_version"`
-	Target     SceneTarget `json:"target"`
+	// Control binds explicit command intent independently of its HTTP observer.
+	Control    *LifecycleIdentity `json:"control,omitempty"`
+	APIVersion string             `json:"api_version"`
+	Target     SceneTarget        `json:"target"`
 }
 
 // SceneStartRequest selects current inputs for the existing persistent run coordinator.
 type SceneStartRequest struct {
-	Attached   bool             `json:"attached,omitempty"`
-	APIVersion string           `json:"api_version"`
-	CWD        string           `json:"cwd"`
-	Plan       PlanRequest      `json:"plan"`
-	Options    ExecutionOptions `json:"options"`
+	// Control binds explicit command intent independently of its HTTP observer.
+	Control    *LifecycleIdentity `json:"control,omitempty"`
+	Attached   bool               `json:"attached,omitempty"`
+	APIVersion string             `json:"api_version"`
+	CWD        string             `json:"cwd"`
+	Plan       PlanRequest        `json:"plan"`
+	Options    ExecutionOptions   `json:"options"`
 }
 
 // SceneResponse is a coherent recorded snapshot or a successful missing selection.

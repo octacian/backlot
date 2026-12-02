@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/signal"
 	"path/filepath"
 	"strconv"
-	"syscall"
 	"time"
 
 	v1 "github.com/octacian/backlot/api/v1"
@@ -15,7 +13,7 @@ import (
 )
 
 func exportCommand() *urfave.Command {
-	return &urfave.Command{Name: "export", ArgsUsage: "<instance-id>", Description: "Export observes the latest attempt without owning runtime; interruption stops waiting, not execution. Without --wait the attempt must already be settled.\nExample: backlot export --output ./report INSTANCE_ID", Usage: "Publish a portable report for the latest settled execution attempt", Flags: append(daemonFlags(false),
+	return &urfave.Command{Name: "export", ArgsUsage: "<instance-id>", Description: "Export observes the latest attempt without owning runtime; interruption cancels its own wait/publication, never source execution. Completed publication cannot be retracted. Clean confirmed SIGINT/SIGTERM uses 130/143; unknown outcomes and failures use 1. Second Ctrl-C leaves observation. Without --wait the attempt must already be settled.\nExample: backlot export --output ./report INSTANCE_ID", Usage: "Publish a portable report for the latest settled execution attempt", Flags: append(daemonFlags(false),
 		&urfave.StringFlag{Name: "attempt", Usage: "Export one exact retained attempt"},
 		&urfave.StringFlag{Name: "output", Required: true, Usage: "New caller-owned directory (existing destinations are rejected)"},
 		&urfave.BoolFlag{Name: "allow-partial", Usage: "Publish explicitly incomplete evidence; safety checks still apply"},
@@ -44,35 +42,37 @@ func exportCommand() *urfave.Command {
 				return output(c, nil, err)
 			}
 			defer cli.Close()
-			ctx, cancel := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
-			defer cancel()
-			response, err := cli.Export(ctx, request)
-			if c.Bool("json") && response.Result.InstanceID != "" {
-				if writeErr := json.NewEncoder(c.Writer).Encode(response); writeErr != nil {
-					return writeErr
-				}
-				return err
-			}
-			if response.Result.InstanceID == "" {
-				return output(c, nil, err)
-			}
-			operationErr := err
-			if _, err := fmt.Fprintf(c.Writer, "Export instance %s, attempt %s: %s\n", response.Result.InstanceID, response.Result.Attempt, response.Result.Status); err != nil {
-				return err
-			}
-			if err := outcomeOutput(c.Writer, response.Result.TerminalExitCode, response.Result.Components, response.Result.Failure, response.Result.CollectionFailure, response.Result.CleanupFailure); err != nil {
-				return err
-			}
-			if operationErr != nil {
-				return operationErr
-			}
-			for _, warning := range response.Result.NativeOwnershipWarnings {
-				if _, err := fmt.Fprintln(c.ErrWriter, "Warning:", warning.Message); err != nil {
+			return observeLifecycle(ctx, c, cli, "export", func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+				request.Control = id
+				response, err := cli.Export(ctx, request)
+				recordLifecycleOutcome(ctx, response, err)
+				if c.Bool("json") && response.Result.InstanceID != "" {
+					if writeErr := json.NewEncoder(c.Writer).Encode(response); writeErr != nil {
+						return writeErr
+					}
 					return err
 				}
-			}
-			_, err = fmt.Fprintf(c.Writer, "Exported %s\nOpen %s\nEvidence complete: %t\n", response.Output, filepath.Join(response.Output, response.HTML), response.Complete)
-			return err
+				if response.Result.InstanceID == "" {
+					return output(c, nil, err)
+				}
+				operationErr := err
+				if _, err := fmt.Fprintf(c.Writer, "Export instance %s, attempt %s: %s\n", response.Result.InstanceID, response.Result.Attempt, response.Result.Status); err != nil {
+					return err
+				}
+				if err := outcomeOutput(c.Writer, response.Result.TerminalExitCode, response.Result.Components, response.Result.Failure, response.Result.CollectionFailure, response.Result.CleanupFailure); err != nil {
+					return err
+				}
+				if operationErr != nil {
+					return operationErr
+				}
+				for _, warning := range response.Result.NativeOwnershipWarnings {
+					if _, err := fmt.Fprintln(c.ErrWriter, "Warning:", warning.Message); err != nil {
+						return err
+					}
+				}
+				_, err = fmt.Fprintf(c.Writer, "Exported %s\nOpen %s\nEvidence complete: %t\n", response.Output, filepath.Join(response.Output, response.HTML), response.Complete)
+				return err
+			})
 		}}
 }
 

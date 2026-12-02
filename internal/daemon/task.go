@@ -151,6 +151,11 @@ func (s *service) runTask(ctx context.Context, q v1.TaskRunRequest) (v1.Instance
 			return out, problem("dependency_unavailable", "task dependency is not satisfied by the accepted parent")
 		}
 	}
+	releaseControl, controlErr := s.lifecycleAcceptance(ctx)
+	if controlErr != nil {
+		return out, controlErr
+	}
+	defer releaseControl()
 	id, attempt := newID(), newID()
 	component := capture.Component
 	command := *component.Command
@@ -211,6 +216,7 @@ func (s *service) runTask(ctx context.Context, q v1.TaskRunRequest) (v1.Instance
 		delete(s.executions, id)
 		return out, err
 	}
+	bindLifecycleExecution(ctx, entry, false)
 	go s.execute(runCtx, id, snapshot, runtime, entry, result, identity)
 	return out, nil
 }

@@ -134,7 +134,7 @@ func (s *service) doctorContainer(parent context.Context, r *v1.DoctorResponse, 
 	defer func() { _ = d.Close() }()
 	image, err := d.ImageInspect(ctx, request.ContainerProbeImage)
 	if err != nil {
-		diagnosticAdd(r, "container_probe_image", "container", v1.DoctorFailed, "probe image is not accessible locally; choose an already-present image with the documented shell/getent/timeout/OpenSSL contract; doctor never pulls")
+		diagnosticProbeFailure(r, "container_probe_image", "container", err, "probe image is not accessible locally; choose an already-present image with the documented shell/getent/timeout/OpenSSL contract; doctor never pulls")
 		return
 	}
 	if image.Config != nil && len(image.Config.Volumes) > 0 {
@@ -206,7 +206,7 @@ func (s *service) doctorContainer(parent context.Context, r *v1.DoctorResponse, 
 	}
 	networkID, err := createDockerResource(ctx, d, journal.Network)
 	if err != nil {
-		diagnosticAdd(r, "container_probe_network", execution, v1.DoctorFailed, "owned probe bridge creation failed; cleanup reconciles uncertain effects")
+		diagnosticProbeFailure(r, "container_probe_network", execution, err, "owned probe bridge creation failed; cleanup reconciles uncertain effects")
 		return
 	}
 	journal.Network.ID = networkID
@@ -238,7 +238,7 @@ case "$code" in 0) exit 0;; 124|137) exit 14;; *) exit 12;; esac`
 	}
 	created, err := d.ContainerCreate(ctx, moby.ContainerCreateOptions{Name: resource.Name, Config: config, HostConfig: host})
 	if err != nil {
-		diagnosticAdd(r, "container_probe", execution, v1.DoctorFailed, "owned probe creation failed; inspect image contract and selected endpoint, cleanup reconciles uncertain effect")
+		diagnosticProbeFailure(r, "container_probe", execution, err, "owned probe creation failed; inspect image contract and selected endpoint, cleanup reconciles uncertain effect")
 		return
 	}
 	resource.ID = created.ID
@@ -249,12 +249,12 @@ case "$code" in 0) exit 0;; 124|137) exit 14;; *) exit 12;; esac`
 	}
 	if s.checkpoint != nil {
 		if err := s.checkpoint("doctor-effect"); err != nil {
-			diagnosticAdd(r, "container_probe", execution, v1.DoctorFailed, "probe interrupted after journaled creation; verified cleanup follows")
+			diagnosticProbeFailure(r, "container_probe", execution, err, "probe interrupted after journaled creation; verified cleanup follows")
 			return
 		}
 	}
 	if err := verifyDockerResource(ctx, d, resource); err != nil {
-		diagnosticAdd(r, "container_probe", execution, v1.DoctorFailed, "probe ownership could not be verified; resource preserved if uncertain")
+		diagnosticProbeFailure(r, "container_probe", execution, err, "probe ownership could not be verified; resource preserved if uncertain")
 		return
 	}
 	if err := s.store.verifyDiagnosticCACopy(key, journal.CA); err != nil {
@@ -262,12 +262,12 @@ case "$code" in 0) exit 0;; 124|137) exit 14;; *) exit 12;; esac`
 		return
 	}
 	if _, err = d.ContainerStart(ctx, resource.ID, moby.ContainerStartOptions{}); err != nil {
-		diagnosticAdd(r, "container_probe", execution, v1.DoctorFailed, "probe start failed; verify image diagnostic contract")
+		diagnosticProbeFailure(r, "container_probe", execution, err, "probe start failed; verify image diagnostic contract")
 		return
 	}
 	if s.checkpoint != nil {
 		if err := s.checkpoint("doctor-started"); err != nil {
-			diagnosticAdd(r, "container_probe", execution, v1.DoctorFailed, "running probe cancelled; verified cleanup follows")
+			diagnosticProbeFailure(r, "container_probe", execution, err, "running probe cancelled; verified cleanup follows")
 			return
 		}
 	}
@@ -276,7 +276,7 @@ case "$code" in 0) exit 0;; 124|137) exit 14;; *) exit 12;; esac`
 	for {
 		observed, err := d.ContainerInspect(ctx, resource.ID, moby.ContainerInspectOptions{})
 		if err != nil || observed.Container.State == nil {
-			diagnosticAdd(r, "container_probe", execution, v1.DoctorFailed, "probe state unavailable; verified cleanup follows")
+			diagnosticProbeFailure(r, "container_probe", execution, err, "probe state unavailable; verified cleanup follows")
 			return
 		}
 		if !observed.Container.State.Running {
@@ -326,7 +326,7 @@ case "$code" in 0) exit 0;; 124|137) exit 14;; *) exit 12;; esac`
 		}
 		select {
 		case <-ctx.Done():
-			diagnosticAdd(r, "container_probe", execution, v1.DoctorFailed, "bounded probe cancelled or timed out; independent verified cleanup follows")
+			diagnosticProbeFailure(r, "container_probe", execution, ctx.Err(), "bounded probe cancelled or timed out; independent verified cleanup follows")
 			return
 		case <-ticker.C:
 		}
@@ -414,4 +414,15 @@ func (s *store) diagnosticPending(active map[string]bool) (bool, error) {
 		})
 	})
 	return pending, err
+}
+
+// diagnosticProbeFailure distinguishes requested cancellation from a failed probe;
+// independent cleanup still records its own failure after this observation.
+func diagnosticProbeFailure(r *v1.DoctorResponse, name, execution string, err error, message string) {
+	if errors.Is(err, context.Canceled) {
+		r.Interrupted = true
+		diagnosticAdd(r, name, execution, v1.DoctorDeferred, "probe cancelled; owned cleanup must settle before this response")
+		return
+	}
+	diagnosticAdd(r, name, execution, v1.DoctorFailed, message)
 }

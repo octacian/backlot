@@ -23,7 +23,7 @@ func infraCommand() *urfave.Command {
 		if name == "start" {
 			flags = append(flags, &urfave.StringFlag{Name: "config", Usage: "Machine configuration; omitted uses retained gateway settings or the default file"})
 		}
-		children = append(children, &urfave.Command{Name: name, ArgsUsage: " ", Usage: map[string]string{"start": "Start the selected daemon and configured managed gateway; report partial startup", "status": "Probe infrastructure readiness and show bounded recorded blockers", "stop": "Clean up workloads and infrastructure, then verify ownership release"}[name], Description: "One selected state directory. Stop retains data, credentials, CA and history, with live progress and no aggregate deadline. Cancelling observation does not cancel accepted cleanup.\nExample: backlot infra " + name + " --json", Flags: flags, Action: infraAction})
+		children = append(children, &urfave.Command{Name: name, ArgsUsage: " ", Usage: map[string]string{"start": "Start the selected daemon and configured managed gateway; report partial startup", "status": "Probe infrastructure readiness and show bounded recorded blockers", "stop": "Clean up workloads and infrastructure, then verify ownership release"}[name], Description: "One selected state directory. Stop retains data, credentials, CA and history, with live progress and no aggregate deadline. SIGINT/SIGTERM requests safe cancellation before administrative teardown commitment; after commitment it is too late. Second Ctrl-C exits observation while cleanup may continue. Clean interruption uses 130/143; failures or unknown completion use 1.\nExample: backlot infra " + name + " --json", Flags: flags, Action: infraAction})
 	}
 	return &urfave.Command{Name: "infra", Usage: "Start, inspect or cleanly stop infrastructure in one state directory", Commands: children}
 }
@@ -35,15 +35,14 @@ func infraAction(ctx context.Context, c *urfave.Command) error {
 	if err != nil {
 		return output(c, nil, err)
 	}
-	ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer cancel()
 	if c.Name == "stop" {
-		if !c.Bool("json") {
-			if _, err := fmt.Fprintf(c.Writer, "Infrastructure cleanup scope: %q\n", directory); err != nil {
-				return err
-			}
-		}
-		return daemon.InfraStop(ctx, directory, func(r v1.InfraStopRecord) error { return infraStopOutput(c, r) })
+		return shutdownAction(ctx, c, directory, true)
+	}
+	var signals chan os.Signal
+	if c.Name == "start" {
+		signals = make(chan os.Signal, 2)
+		signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
+		defer signal.Stop(signals)
 	}
 	q := v1.InfraRequest{APIVersion: v1.Version}
 	if c.Name == "start" {
@@ -58,7 +57,10 @@ func infraAction(ctx context.Context, c *urfave.Command) error {
 	}
 	out := v1.InfraResponse{APIVersion: v1.Version, Directory: directory, Daemon: "unknown", Guidance: fmt.Sprintf("Inspect: backlot doctor --state-dir %q; no provider cleanup outside the daemon", directory)}
 	if c.Name == "start" {
-		_, err = daemon.Start(ctx, daemon.Options{Directory: directory, StartupProgress: daemonStartupProgress(c)})
+		err = finiteSignals(ctx, signals, true, func(start context.Context) error {
+			_, err := daemon.Start(start, daemon.Options{Directory: directory, StartupProgress: daemonStartupProgress(c)})
+			return err
+		})
 		if err == nil {
 			out.Daemon = "running"
 		}
@@ -75,6 +77,23 @@ func infraAction(ctx context.Context, c *urfave.Command) error {
 	if err == nil && out.Daemon != "absent" {
 		cli := client.New(daemon.SocketPath(directory))
 		defer cli.Close()
+		if c.Name == "start" {
+			return observeLifecycle(ctx, c, cli, "infra/start", func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+				q.Control = id
+				observed, readErr := cli.Infra(ctx, "start", q)
+				if observed.Daemon != "" {
+					out = observed
+				}
+				if readErr != nil && out.Error == nil {
+					out.Error = observationError(readErr)
+				}
+				recordLifecycleOutcome(ctx, out, readErr)
+				if writeErr := infraOutput(c, out); writeErr != nil {
+					return writeErr
+				}
+				return readErr
+			}, signals)
+		}
 		observed, readErr := cli.Infra(ctx, c.Name, q)
 		if observed.Daemon != "" {
 			out = observed
@@ -124,6 +143,9 @@ func infraStopOutput(c *urfave.Command, r v1.InfraStopRecord) error {
 		return json.NewEncoder(c.Writer).Encode(r)
 	}
 	switch r.Type {
+	case "control", "observation":
+		_, err := fmt.Fprintf(c.Writer, "Cancellation %s; completion %s\n", r.Observation.Cancellation, r.Observation.Completion)
+		return err
 	case "accepted":
 		_, err := fmt.Fprintf(c.Writer, "Infrastructure shutdown accepted (%s); cleanup continues if observation ends\n", r.OperationID)
 		return err
@@ -135,7 +157,9 @@ func infraStopOutput(c *urfave.Command, r v1.InfraStopRecord) error {
 		return err
 	case "cleanup":
 		state := "succeeded; waiting for ownership release"
-		if r.Error != nil {
+		if r.Cancelled {
+			state = "cancelled; administration retained"
+		} else if r.Error != nil {
 			state = "failed; ownership completion not claimed"
 		}
 		_, err := fmt.Fprintln(c.Writer, "Cleanup:", state)

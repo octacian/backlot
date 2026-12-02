@@ -222,7 +222,7 @@ func (s *service) gatewayControl(ctx context.Context, action string, request v1.
 }
 
 func (s *service) gatewayControlSelected(ctx context.Context, action string, request v1.GatewayRequest, infra bool) (v1.GatewayResponse, error) {
-	if action != "start" && action != "restart" {
+	if action == "status" {
 		return s.gatewayControlLocked(ctx, action, request, infra)
 	}
 	ctx, finish, err := s.beginMutation(ctx)
@@ -231,7 +231,7 @@ func (s *service) gatewayControlSelected(ctx context.Context, action string, req
 	}
 	defer finish()
 	response, err := s.gatewayControlLocked(ctx, action, request, infra)
-	if err != nil || response.Status != "running" {
+	if err != nil || response.Status != "running" || (action != "start" && action != "restart") {
 		return response, err
 	}
 	return response, s.recoverManagedRoutes(ctx, response.ClaimRevision)
@@ -246,6 +246,9 @@ func (s *service) gatewayControlLocked(ctx context.Context, action string, reque
 	}
 	if request.Force && action != "stop" {
 		return v1.GatewayResponse{}, problem("invalid_request", "force is supported only by gateway stop")
+	}
+	if action != "status" && ctx.Err() != nil {
+		return v1.GatewayResponse{}, problem("cancelled", "gateway command cancelled before acceptance")
 	}
 	s.mu.Lock() // Serializes gateway lifecycle with scene launch acceptance.
 	defer s.mu.Unlock()
@@ -352,6 +355,11 @@ func (s *service) gatewayControlLocked(ctx context.Context, action string, reque
 			}
 		}
 		s.gatewayGroup = nil
+		if action == "restart" {
+			if err := s.store.sharedPoint("gateway-stopped"); err != nil {
+				return v1.GatewayResponse{}, err
+			}
+		}
 		if action == "stop" {
 			return operationStatus(), nil
 		}
@@ -364,6 +372,9 @@ func (s *service) gatewayControlLocked(ctx context.Context, action string, reque
 			return operationStatus(), nil
 		}
 		return v1.GatewayResponse{}, problem("gateway_unavailable", "managed gateway lost readiness; use explicit gateway restart after stopping published scenes")
+	}
+	if ctx.Err() != nil {
+		return v1.GatewayResponse{}, problem("cancelled", "gateway command cancelled before startup")
 	}
 	if err := s.startManaged(ctx, &r); err != nil {
 		return v1.GatewayResponse{}, err

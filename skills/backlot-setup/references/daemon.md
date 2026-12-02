@@ -52,8 +52,8 @@ Their temporary admission fence leaves administration running and retains bulk-c
 For explicit infrastructure startup, readiness and cleanup with foreground
 ownership verification, use [`infra start|status|stop`](cli.md#infrastructure-lifecycle).
 It composes the existing lifecycles without another cleanup engine. Shutdown has
-one server-owned coordinator outside its joined mutation owners. Legacy stop and
-infra observation consume the same terminal cleanup result. Cleanup failures reach
+one server-owned coordinator outside its joined mutation owners. Cancellable shutdown callers observe the same terminal cleanup result; only the
+initiating reservation controls cancellation. Legacy stop commits cleanup. Cleanup failures reach
 observers under the existing individual limits; the serving process retains
 storage and its lock until remaining owners join. Infra progress is transient and
 is not a durable receipt or replay mechanism.

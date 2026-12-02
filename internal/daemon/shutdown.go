@@ -14,12 +14,17 @@ import (
 // shutdownOperation belongs to the server, outside the mutation set it joins.
 // Like bulk stop, compact buffering separates cleanup from observer backpressure.
 type shutdownOperation struct {
-	mu       sync.Mutex
-	records  []v1.InfraStopRecord
-	changed  chan struct{}
-	done     chan struct{}
-	err      error
-	accepted v1.InfraStopRecord
+	beforePhase         func(string) error
+	mu                  sync.Mutex
+	records             []v1.InfraStopRecord
+	changed             chan struct{}
+	done                chan struct{}
+	err                 error
+	accepted            v1.InfraStopRecord
+	control             *shutdownControl
+	committed, finished bool
+	observers           int // guarded by service.shutdownMu
+	stop                func()
 }
 
 func (o *shutdownOperation) emit(r v1.InfraStopRecord) {
@@ -61,7 +66,13 @@ func shutdownError(err error) *v1.PlanError {
 }
 func (o *shutdownOperation) phase(name string, run func() error) error {
 	o.emit(v1.InfraStopRecord{Type: "phase", Phase: name, State: "running"})
-	err := run()
+	var err error
+	if o.beforePhase != nil {
+		err = o.beforePhase(name)
+	}
+	if err == nil {
+		err = run()
+	}
 	state := "succeeded"
 	if err != nil {
 		state = "failed"
@@ -69,25 +80,99 @@ func (o *shutdownOperation) phase(name string, run func() error) error {
 	o.emit(v1.InfraStopRecord{Type: "phase", Phase: name, State: state, Error: shutdownError(err)})
 	return err
 }
+
+// startShutdown retains the historical committed entry point for foreground
+// termination, faults and legacy callers. A cancelled operation keeps its identity.
 func (s *service) startShutdown() *shutdownOperation {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.shutdown != nil {
-		return s.shutdown
+	for {
+		s.mu.Lock()
+		s.shutdownMu.Lock()
+		o := s.shutdown
+		if o != nil && o.control != nil && o.control.cancelled && !o.committed {
+			s.shutdownMu.Unlock()
+			s.mu.Unlock()
+			<-o.done
+			s.mu.Lock()
+			if s.shutdown == o {
+				s.shutdown = nil
+			}
+			s.mu.Unlock()
+			continue
+		}
+		if o == nil {
+			o = s.newShutdownLocked(nil, nil)
+		}
+		o.committed = true
+		if o.stop != nil {
+			o.stop()
+		}
+		s.shutdownMu.Unlock()
+		s.mu.Unlock()
+		return o
 	}
+}
+func (s *service) newShutdownLocked(c *shutdownControl, stop func()) *shutdownOperation {
 	s.closing = true
-	o := &shutdownOperation{changed: make(chan struct{}), done: make(chan struct{}), accepted: v1.InfraStopRecord{APIVersion: v1.Version, Type: "accepted", DaemonGeneration: s.generation, OperationID: newID()}}
+	s.admissionGeneration++ // revoked tickets stay revoked when admission reopens
+	o := &shutdownOperation{beforePhase: s.beforeShutdownPhase, control: c, stop: stop, changed: make(chan struct{}), done: make(chan struct{}), accepted: v1.InfraStopRecord{APIVersion: v1.Version, Type: "accepted", DaemonGeneration: s.generation, OperationID: newID()}}
+	if c != nil {
+		o.accepted.OperationID = s.shutdownControlID(c)
+		c.operation = o
+	}
 	s.shutdown = o
 	o.emit(o.accepted)
 	go func() {
-		o.err = s.shutdownCleanup(o)
-		if !s.ownersJoined() {
-			o.err = errors.Join(o.err, problem("cleanup_failed", "owner remains unjoined; serving process retains storage and state ownership"))
+		err := s.shutdownCleanup(o)
+		s.mu.Lock()
+		s.shutdownMu.Lock()
+		cancelled := !o.committed && c != nil && c.cancelled
+		// Individually unjoined owners keep their existing instance fences. Revoked
+		// tickets cannot revive when administration accepts new work again.
+		if cancelled {
+			s.closing = false
 		}
-		o.emit(v1.InfraStopRecord{Type: "cleanup", Error: shutdownError(o.err)})
+		o.finished = true
+		o.err = err
+		s.shutdownMu.Unlock()
+		s.mu.Unlock()
+		o.emit(v1.InfraStopRecord{Type: "cleanup", Cancelled: cancelled, Error: shutdownError(err)})
 		close(o.done)
 	}()
 	return o
+}
+
+// shutdownControlID is called only while service.shutdownMu protects the registry.
+func (s *service) shutdownControlID(c *shutdownControl) string {
+	for id, entry := range s.shutdownControls {
+		if entry == c {
+			return id
+		}
+	}
+	return ""
+}
+func (s *service) beginShutdown(q v1.InfraRequest, stop func()) (*shutdownOperation, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.shutdownMu.Lock()
+	defer s.shutdownMu.Unlock()
+	c := s.shutdownControls[q.OperationID]
+	if q.DaemonGeneration != s.generation || c == nil || c.operation != nil || !time.Now().Before(c.expires) {
+		return nil, problem("not_found", "shutdown reservation unavailable or already used")
+	}
+	o := s.shutdown
+	if o != nil && o.finished && !o.committed {
+		o = nil
+	}
+	if o == nil {
+		o = s.newShutdownLocked(c, stop)
+	} else {
+		if c.cancelled {
+			return nil, problem("cancelled", "shutdown observation cancelled before joining")
+		}
+		c.operation = o
+	}
+	o.observers++
+	return o, nil
 }
 func (s *service) stop() error {
 	o := s.startShutdown()
@@ -95,6 +180,7 @@ func (s *service) stop() error {
 	return o.err
 }
 func (s *service) writeShutdown(w http.ResponseWriter, r *http.Request, o *shutdownOperation) {
+	defer func() { s.shutdownMu.Lock(); o.observers--; s.shutdownMu.Unlock() }()
 	w.Header().Set("Content-Type", "application/x-ndjson")
 	controller := http.NewResponseController(w)
 	for index := 0; ; index++ {
@@ -125,7 +211,10 @@ func (s *service) shutdownTarget(id string, err error) {
 		return
 	}
 	outcome := "stopped"
-	if err != nil {
+	if err == context.Canceled {
+		outcome = "unattempted"
+		err = nil
+	} else if err != nil {
 		outcome = "failed"
 	}
 	o.emit(v1.InfraStopRecord{Type: "target", Target: &v1.InfraTarget{ID: id, Outcome: outcome, Error: shutdownError(err)}})

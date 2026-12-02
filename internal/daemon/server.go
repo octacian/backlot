@@ -259,13 +259,27 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 					writeError(w, problem("replacement_daemon", "observed daemon changed; replacement was not stopped"))
 					return
 				}
-				o := s.startShutdown()
-				stop()
+				o, err := s.beginShutdown(q, stop)
+				if err != nil {
+					writeError(w, err)
+					return
+				}
 				s.writeShutdown(w, r, o)
 				return
 			}
-			response := s.infra(r.Context(), action, q)
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), q.Control, "infra/"+action)
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
+			response := s.infra(ctx, action, q)
+			finish()
 			writeJSON(w, response)
+		case "/v1/lifecycle/control":
+			s.handleLifecycleControl(w, r)
+		case "/v1/infra/stop/control":
+			s.handleShutdownControl(w, r)
 		case "/v1/activity":
 			var q v1.ActivityRequest
 			if !decode(w, r, &q) || !compatible(w, q.APIVersion) {
@@ -282,7 +296,13 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 			if !decode(w, r, &q) || !compatible(w, q.APIVersion) {
 				return
 			}
-			s.writeCleanup(w, r, q)
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), q.Control, "cleanup")
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
+			s.writeCleanup(w, r, q, ctx)
 		case "/v1/cleanup/cancel":
 			var q v1.CleanupCancelRequest
 			if !decode(w, r, &q) || !compatible(w, q.APIVersion) {
@@ -313,7 +333,14 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 			if !decode(w, r, &request) || !compatible(w, request.APIVersion) {
 				return
 			}
-			response, err := s.startScene(r.Context(), request)
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), request.Control, "scene/start")
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
+			response, err := s.startScene(ctx, request)
+			finish()
 			if err != nil {
 				writeError(w, err)
 				return
@@ -324,7 +351,14 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 			if !decode(w, r, &request) || !compatible(w, request.APIVersion) {
 				return
 			}
-			response, err := s.scene(request.Target, r.URL.Path == "/v1/scenes/stop")
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), request.Control, "scene/stop")
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
+			response, err := s.sceneContext(ctx, request.Target, r.URL.Path == "/v1/scenes/stop")
+			finish()
 			if err != nil {
 				writeError(w, err)
 				return
@@ -336,9 +370,14 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 			if !decode(w, r, &request) || !compatible(w, request.APIVersion) {
 				return
 			}
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-			defer cancel()
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), request.Control, "shared/destroy")
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
 			response, err := s.sharedDestroy(ctx, request)
+			finish()
 			if err != nil {
 				writeError(w, err)
 				return
@@ -349,9 +388,14 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 			if !decode(w, r, &request) || !compatible(w, request.APIVersion) {
 				return
 			}
-			ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
-			defer cancel()
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), request.Control, "shared/"+strings.TrimPrefix(r.URL.Path, "/v1/shared/"))
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
 			response, err := s.sharedControl(ctx, strings.TrimPrefix(r.URL.Path, "/v1/shared/"), request)
+			finish()
 			if err != nil {
 				writeError(w, err)
 				return
@@ -378,7 +422,14 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 				writeError(w, problem("invalid_request", "stop/status do not accept configuration"))
 				return
 			}
-			response, err := s.gatewayControl(r.Context(), action, request)
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), request.Control, "gateway/"+action)
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
+			response, err := s.gatewayControl(ctx, action, request)
+			finish()
 			if err != nil {
 				writeError(w, err)
 				return
@@ -422,7 +473,14 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 			if !decode(w, r, &request) || !compatible(w, request.APIVersion) {
 				return
 			}
-			response, err := s.export(r.Context(), request)
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), request.Control, "export")
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
+			response, err := s.export(ctx, request)
+			finish()
 			if err != nil {
 				if response.Result.InstanceID == "" {
 					writeError(w, err)
@@ -452,7 +510,14 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 			if !decode(w, r, &request) {
 				return
 			}
-			response, err := s.doctor(r.Context(), request)
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), request.Control, "doctor")
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
+			response, err := s.doctor(ctx, request)
+			finish()
 			if err != nil {
 				writeError(w, err)
 				return
@@ -507,7 +572,14 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 			if !decode(w, r, &request) || !compatible(w, request.APIVersion) {
 				return
 			}
-			response, err := s.runTask(r.Context(), request)
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), request.Control, "task/run")
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
+			response, err := s.runTask(ctx, request)
+			finish()
 			if err != nil {
 				writeError(w, err)
 				return
@@ -530,7 +602,14 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 				writeError(w, problem("invalid_request", "allow_image_change is only supported by restart"))
 				return
 			}
-			response, err := s.runMode(r.Context(), request, r.URL.Path == "/v1/reset")
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), request.Control, strings.TrimPrefix(r.URL.Path, "/v1/"))
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
+			response, err := s.runMode(ctx, request, r.URL.Path == "/v1/reset")
+			finish()
 			if err != nil {
 				writeError(w, err)
 				return
@@ -556,7 +635,14 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 				writeError(w, problem("invalid_request", "recorded instance_id required"))
 				return
 			}
-			instance, err := s.stopRuntimeRequest(r.Context(), request)
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), request.Control, "stop")
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
+			instance, err := s.stopRuntimeRequest(ctx, request)
+			finish()
 			if err != nil {
 				writeError(w, err)
 				return
@@ -575,7 +661,14 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 				writeError(w, problem("api_version", "destroy requires erase-attempt-history/v1; upgrade the client"))
 				return
 			}
-			instance, err := s.destroyAcknowledged(r.Context(), request.InstanceID, request.Force, request.Target, request.AcknowledgeUnknownContainerCreates)
+			ctx, finish, controlErr := s.lifecycleContext(r.Context(), request.Control, "destroy")
+			if controlErr != nil {
+				writeError(w, controlErr)
+				return
+			}
+			defer finish(true)
+			instance, err := s.destroyAcknowledged(ctx, request.InstanceID, request.Force, request.Target, request.AcknowledgeUnknownContainerCreates)
+			finish()
 			if err != nil {
 				writeError(w, err)
 				return

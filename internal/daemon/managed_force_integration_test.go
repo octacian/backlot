@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net"
@@ -157,4 +158,23 @@ func TestManagedForceRestart(t *testing.T) {
 	if err != nil || len(status.NativeOwnershipWarnings) != 1 {
 		t.Fatal("history lost after daemon restart", err)
 	}
+	cancelLiveLifecycle(t, h, "gateway-stopped", "gateway/restart", func() error {
+		_, err := h.cli.Gateway(ctx, "start", v1.GatewayRequest{APIVersion: v1.Version})
+		return err
+	}, func(id *v1.LifecycleIdentity) error {
+		_, err := h.cli.Gateway(ctx, "restart", v1.GatewayRequest{Control: id, APIVersion: v1.Version})
+		return err
+	})
+	cancelled, err := h.cli.Gateway(ctx, "status", v1.GatewayRequest{APIVersion: v1.Version})
+	if err != nil || cancelled.Status != "stopped" {
+		t.Fatal("gateway restarted after cancellation", cancelled.Status, err)
+	}
+	if _, err := h.cli.Gateway(ctx, "start", v1.GatewayRequest{APIVersion: v1.Version}); err != nil {
+		t.Fatal(err)
+	}
+	retainedCA, err := os.ReadFile(caPath)
+	if err != nil || !bytes.Equal(retainedCA, ca) {
+		t.Fatal("cancel/retry changed CA", err)
+	}
+
 }

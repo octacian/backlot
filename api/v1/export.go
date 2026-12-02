@@ -3,13 +3,15 @@ package v1
 // ExportRequest selects the current or exact retained settled attempt and a new directory.
 // Wait enables observation without cancellation; WaitTimeout is empty for indefinite waiting.
 type ExportRequest struct {
-	Attempt      string `json:"attempt,omitempty"`
-	APIVersion   string `json:"api_version"`
-	InstanceID   string `json:"instance_id"`
-	Output       string `json:"output"`
-	AllowPartial bool   `json:"allow_partial,omitempty"`
-	Wait         bool   `json:"wait,omitempty"`
-	WaitTimeout  string `json:"wait_timeout,omitempty"`
+	// Control addresses only this publication or diagnostic probe, never source runtime.
+	Control      *LifecycleIdentity `json:"control,omitempty"`
+	Attempt      string             `json:"attempt,omitempty"`
+	APIVersion   string             `json:"api_version"`
+	InstanceID   string             `json:"instance_id"`
+	Output       string             `json:"output"`
+	AllowPartial bool               `json:"allow_partial,omitempty"`
+	Wait         bool               `json:"wait,omitempty"`
+	WaitTimeout  string             `json:"wait_timeout,omitempty"`
 }
 
 // ExportResponse identifies a published bundle independently of its run outcome.

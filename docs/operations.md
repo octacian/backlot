@@ -304,7 +304,8 @@ by resource name, hostname or observed PID. Preserve state on uncertain cleanup
 and retry through the same daemon scope. See the
 [lifecycle decision table](daemon.md#identity-and-lifecycle).
 Use `infra stop` for deliberate scope-wide infrastructure cleanup with verified
-ownership release. `daemon stop` retains its stopping acknowledgment. Neither is
+ownership release. `daemon stop` shares the cancellable precommit boundary while
+retaining its compatible stopping result. Neither is
 routine scene cleanup; both reach peer projects/worktrees in the selected scope.
 
 For activity across projects/worktrees in the selected daemon, run

@@ -88,7 +88,11 @@ func (s *service) stopRuntimeRequest(ctx context.Context, request v1.StopRequest
 	if before.Task != nil && request.Force {
 		return before, problem("invalid_arguments", "task cleanup cannot be waived; retain parent and output fences until authenticated cleanup succeeds")
 	}
-	instance, err := s.stopExecution(request.InstanceID)
+	if ctx.Err() != nil {
+		return before, problem("cancelled", "stop cancelled before action")
+	}
+	instance, err := s.stopExecution(request.InstanceID, lifecycleStopCheckpoints(ctx)...)
+	err = lifecycleCheckpointError(ctx, err)
 	var detail *v1.PlanError
 	if !request.Force || !errors.As(err, &detail) || detail.Code != "cleanup_failed" {
 		return instance, err

@@ -8,7 +8,10 @@ use `--` to protect flag-like application arguments. See [CLI invocation and
 framing](cli.md#cli-invocation-and-results).
 
 On an otherwise clean run, the executable returns the terminal job's exact exit
-code. SIGINT and SIGTERM request bounded cancellation and return 130 and 143.
+code. SIGINT and SIGTERM request cooperative cancellation and return 130 and 143
+when interruption and required settlement are confirmed and otherwise clean.
+See [command interruption](cli.md#command-interruption) for unknown results,
+second-Ctrl-C observer escape and foreground helper boundaries.
 An orchestration, collection or cleanup failure returns a generic nonzero code;
 the original terminal status remains in `execution.terminal_exit_code` and the
 component result. Unknown job exit status remains absent; observation or collector
@@ -19,7 +22,9 @@ preserves the observed code alongside the separate failure. `failure`, `collecti
 `authority_lost` confidence and stable reason/detail. Observed empty deliberately
 permits lifecycle/data fence release despite possible unseen descendants; it is
 not universal absence. Known incomplete/lost authority remains a cleanup failure.
-Strict system helpers keep stronger group proof and omit session results. Finite JSON commands emit one typed result;
+Strict system helpers keep stronger group proof and omit session results. Finite
+JSON commands normally emit one typed result; an explicit observer escape may add
+a typed observation when output is available;
 application output is available through `logs`. Backlot captures application
 stdout/stderr as emitted, including any secrets the application prints. Backlot's
 own diagnostic messages redact resolved sensitive values.
@@ -319,8 +324,11 @@ exports remove their staging directory and never replace the destination.
 
 Without `--wait`, active execution is rejected. Bare `--wait` observes indefinitely;
 `--wait=45`, `--wait=45s` and `--wait=2m` set positive bounds. Interrupting export
-does not cancel the run. SIGINT/SIGTERM, caller cancellation and wait deadlines
-report `export_interrupted`, independently of daemon availability. All evidence
+never cancels the source run. SIGINT/SIGTERM explicitly cancels the export
+reservation and observes its own staging cleanup; clean settlement uses 130/143.
+Committed publication is too late to retract. Wait deadlines report
+`export_interrupted`; a lost reply or caller timeout/disconnect leaves publication
+unknown and returns nonzero, never proof that the destination was not published. All evidence
 producers must settle, including services kept for investigation: explicitly stop
 them, export the settled evidence, then destroy only if authorized. Unknown IDs
 and instances with no execution are errors. Omitted `--attempt` selects the current

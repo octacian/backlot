@@ -128,6 +128,9 @@ func (c *Client) Export(ctx context.Context, request v1.ExportRequest) (v1.Expor
 	err := c.call(ctx, http.MethodPost, "/v1/export", request, &response)
 	if err != nil {
 		if ctx.Err() != nil {
+			if request.Control != nil {
+				return v1.ExportResponse{}, mutationError("/v1/export", request, err)
+			}
 			return v1.ExportResponse{}, exportContextError(ctx.Err())
 		}
 		return v1.ExportResponse{}, err

@@ -31,6 +31,13 @@ func TestSharedCheckpointDaemon(t *testing.T) {
 	var reached atomic.Bool
 	var notified atomic.Bool
 	err := Serve(context.Background(), Options{Directory: os.Getenv("BACKLOT_SHARED_TEST_STATE"), sharedCheckpoint: func(at string) error {
+		if arm := os.Getenv("BACKLOT_SHARED_TEST_ARM"); arm != "" {
+			if _, err := os.Stat(arm); os.IsNotExist(err) {
+				return nil
+			} else if err != nil {
+				return err
+			}
+		}
 		notify := at == os.Getenv("BACKLOT_SHARED_TEST_NOTIFY") && notified.CompareAndSwap(false, true)
 		if !notify && (at != point || !reached.CompareAndSwap(false, true)) {
 			return nil

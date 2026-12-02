@@ -84,7 +84,7 @@ func TestInfraShutdownWire(t *testing.T) {
 					return errors.New("closed output")
 				}
 				return nil
-			})
+			}, v1.ShutdownControlResponse{APIVersion: v1.Version, DaemonGeneration: id, OperationID: id, State: "pending"})
 			if calls != 1 {
 				t.Fatal("automatic mutation retry", calls)
 			}

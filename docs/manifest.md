@@ -737,23 +737,9 @@ and retention defaults; machine storage declarations do not reconfigure a daemon
 
 ## Project MCP endpoints
 
-A reusable service component may declare named local Streamable HTTP endpoints:
+Service components may declare `mcp: {NAME: {port: PORT, path: /mcp}}`.
+`PORT` must name one of the component's allocated ports; `path` is a literal
+absolute path without query, fragment or traversal. Persistent scenes select
+these reusable components normally. Multiple endpoints and services are allowed.
 
-```yaml
-components:
-  storybook:
-    # Existing service command, readiness and allocation declarations go here.
-    ports: {http: {resource: storybook_port}}
-    mcp:
-      tools: {port: http, path: /mcp}
-```
-
-`mcp` belongs to the central component; persistent scenes select that component
-normally. Each endpoint names one of the service's allocated ports and a literal
-absolute path without query, fragment or traversal. Multiple named endpoints and
-services are supported. Endpoints are resolved from recorded running instances,
-so manifest edits take effect through ordinary scene restart. This metadata does
-not start a service or publish a public route. Only owned loopback listeners are
-eligible; remote Docker endpoints and arbitrary URLs are unsupported.
-
-See [project MCP routing](cli.md#project-mcp-routing) for agent configuration.
+See [MCP setup and routing](mcp.md) for an example, lifecycle and transport limits.

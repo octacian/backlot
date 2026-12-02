@@ -891,11 +891,8 @@ for prospective caller settings. New read contracts on an older daemon fail with
 
 ## Project MCP streams
 
-The private MCP connection is owned by one duplex request, with no durable
-session registry. The first NDJSON line contains `MCPBinding` (`api_version`,
-absolute `cwd`); subsequent request and response lines use SDK protocol framing.
-Binding errors use the ordinary finite JSON error envelope before streaming
-begins. Both directions then use `application/x-ndjson`. The launch directory
-selects an immutable project/checkout identity. The stream owns its upstream
-sessions and joins them on disconnect or daemon shutdown; persistent scenes
-retain their ordinary lifecycle ownership. See the [client contract](cli.md#project-mcp-routing).
+`POST /v1/mcp/connect` owns one duplex request. Its first NDJSON line is an
+`MCPBinding` (`api_version`, absolute `cwd`); after binding, both directions use
+SDK MCP framing over `application/x-ndjson`. Binding failures use a finite typed
+error envelope before streaming. The request owns cancellation and session joins;
+there is no durable router registry. See the [MCP guide](mcp.md) for client use.

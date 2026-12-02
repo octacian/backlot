@@ -647,3 +647,12 @@ running commands or looking up images. Valid unselected build-image declarations
 do not contact Docker. Existing literal/input images keep their existing behavior.
 See [retained ID and restart rules](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/containers.md#execution-scoped-image-retention)
 and the [decision](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261025T202510851Z-pin-execution-scoped-build-images-from-native-jobs.md).
+
+## Project MCP endpoints
+
+Service components may declare `mcp: {NAME: {port: PORT, path: /mcp}}`.
+`PORT` must name one of the component's allocated ports; `path` is a literal
+absolute path without query, fragment or traversal. Persistent scenes select
+these reusable components normally. Multiple endpoints and services are allowed.
+
+See [MCP setup and routing](mcp.md) for an example, lifecycle and transport limits.

@@ -33,6 +33,7 @@ Before planning or editing, read:
 | Agent skill installation | [Setup and daily-use skills](agent-skills.md) |
 | Current CLI contract | [CLI reference](cli.md), [identity and lifecycle](daemon.md#identity-and-lifecycle), [machine-result interpretation](cli.md#interpreting-machine-results) |
 | Installation and HTTPS | [Installation and operations](operations.md), [runnable macOS HTTPS example](../examples/macos-quickstart/README.md) |
+| Agent MCP connections and project tools | [MCP setup and routing](mcp.md) |
 | Manifest and offline planning | [Manifest](manifest.md) |
 | Daemon, native execution and scene targeting | [Local daemon](daemon.md) |
 | Containers and private state | [Containers](containers.md) |

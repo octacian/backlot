@@ -142,7 +142,7 @@ func testLifecycleSharedCLIProtocol(t *testing.T, binary string) {
 	if err := command.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
 	}
-	awaitControlled(t, intent.Done(), "explicit intent not delivered while stop held provider")
+	awaitLifecycleCancellation(t, s, intent, "explicit intent not delivered while stop held provider")
 	releaseOnce.Do(func() { close(release) })
 	select {
 	case err := <-done:
@@ -191,7 +191,7 @@ func testLifecycleSharedCLIProtocol(t *testing.T, binary string) {
 	if err := removal.Process.Signal(os.Interrupt); err != nil {
 		t.Fatal(err)
 	}
-	awaitControlled(t, intent.Done(), "removal cancellation not acknowledged")
+	awaitLifecycleCancellation(t, s, intent, "removal cancellation not acknowledged")
 	removalRelease.Do(func() { close(removeRelease) })
 	select {
 	case err := <-removalDone:
@@ -208,6 +208,19 @@ func testLifecycleSharedCLIProtocol(t *testing.T, binary string) {
 		t.Fatal("failed shared removal lost obligations", retained, err)
 	}
 	t.Log("actual CLI cancelled between completed shared stop and replacement start; original provider failure remains nonzero")
+}
+
+// Parent Done closes before cancellation propagates to every child context.
+// The control mutex is released only after that propagation has completed.
+func awaitLifecycleCancellation(t *testing.T, s *service, intent context.Context, message string) {
+	t.Helper()
+	awaitControlled(t, intent.Done(), message)
+	s.lifecycleMu.Lock()
+	cancelled := intent.Err() == context.Canceled
+	s.lifecycleMu.Unlock()
+	if !cancelled {
+		t.Fatal("lifecycle intent ended without explicit cancellation", intent.Err())
+	}
 }
 
 func testLifecycleStopCheckpointCLI(t *testing.T, binary string) {
@@ -316,7 +329,7 @@ func testLifecycleStopCheckpointCLI(t *testing.T, binary string) {
 			if err := command.Process.Signal(signal); err != nil {
 				t.Fatal(err)
 			}
-			awaitControlled(t, intent.Done(), "explicit stop cancellation not acknowledged")
+			awaitLifecycleCancellation(t, s, intent, "explicit stop cancellation not acknowledged")
 			unlock.Do(releaseStop)
 			errorCode := "cancelled"
 			if independent {

@@ -511,8 +511,13 @@ func testInstallHandoff(t *testing.T, fixture func(*testing.T) *installFixture) 
 				defer close(ownerJoined)
 				select {
 				case <-stop:
-					time.Sleep(20 * time.Millisecond)
-					_ = server.Close()
+					// Finish accepted responses before releasing simulated daemon ownership.
+					shutdown, cancelShutdown := context.WithTimeout(context.Background(), 15*time.Second)
+					if err := server.Shutdown(shutdown); err != nil {
+						t.Error("fixture shutdown", err)
+						_ = server.Close()
+					}
+					cancelShutdown()
 					if mode == "root-changed" {
 						if err := os.Rename(state, state+"-old"); err != nil {
 							t.Error(err)

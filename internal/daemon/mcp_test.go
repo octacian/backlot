@@ -13,9 +13,11 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -56,8 +58,32 @@ func runMCPFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := http.Serve(listener, handler); err != nil {
-		t.Fatal(err)
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", handler)
+	mux.HandleFunc("/release-listener", func(w http.ResponseWriter, _ *http.Request) {
+		if err := listener.Close(); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	stopped := make(chan error, 1)
+	go func() { <-ctx.Done(); stopped <- server.Close() }()
+	serveErr := server.Serve(listener)
+	if serveErr != nil && !errors.Is(serveErr, net.ErrClosed) && !errors.Is(serveErr, http.ErrServerClosed) {
+		stop()
+	}
+	// Releasing the listener deliberately leaves its service process alive. This
+	// lets the router distinguish a foreign listener from a stopped scene.
+	if err := <-stopped; err != nil {
+		t.Error(err)
+	}
+	if serveErr != nil && !errors.Is(serveErr, net.ErrClosed) && !errors.Is(serveErr, http.ErrServerClosed) {
+		t.Fatal(serveErr)
 	}
 }
 
@@ -193,7 +219,48 @@ func TestMCPStreamIsolation(t *testing.T) {
 		case <-tick.C:
 		}
 	}
-	h.state(first.Instance.ID, v1.RuntimeReady) // caller disconnect never stops shared scene
+	// The service remains alive and eligible, but its allocated port now belongs
+	// to the test process rather than the selected native service session.
+	current := h.state(first.Instance.ID, v1.RuntimeReady)
+	address := net.JoinHostPort("127.0.0.1", fmt.Sprint(current.Instance.Execution.Ports["port"]))
+	release, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+address+"/release-listener", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released, err := http.DefaultClient.Do(release)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, readErr := io.Copy(io.Discard, released.Body)
+	closeErr := released.Body.Close()
+	if released.StatusCode != http.StatusOK || readErr != nil || closeErr != nil {
+		t.Fatal("release fixture listener", released.StatusCode, readErr, closeErr)
+	}
+	foreign, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var receipts atomic.Int64
+	foreignServer := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { receipts.Add(1); w.WriteHeader(http.StatusForbidden) }), ReadHeaderTimeout: 5 * time.Second}
+	served := make(chan error, 1)
+	go func() { served <- foreignServer.Serve(foreign) }()
+	t.Cleanup(func() {
+		_ = foreignServer.Close()
+		if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+			t.Error(err)
+		}
+	})
+	_, err = b.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/server/primary", "tool": "echo", "arguments": map[string]any{"value": "must-not-reach-foreign-listener"}}})
+	if err == nil {
+		t.Error("foreign listener was not rejected")
+	}
+	if got := receipts.Load(); got != 0 {
+		t.Errorf("foreign backend received %d requests", got)
+	}
+	h.state(first.Instance.ID, v1.RuntimeReady)
+	if err := foreignServer.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.cli.StopScene(ctx, v1.SceneRequest{APIVersion: v1.Version, Target: v1.SceneTarget{InstanceID: first.Instance.ID}}); err != nil {
 		t.Fatal(err)
 	}

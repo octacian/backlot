@@ -1006,7 +1006,7 @@ func mappedAddress(config *v1.DockerConfig) netip.Addr {
 // Recovery stops only containers bearing the recorded capability; output gaps
 // remain explicit. It never resumes jobs or silently recreates retained state.
 // recoverContainers keeps historical collection gaps independent of verified cleanup.
-func (s *store) recoverContainers(id string, g *resourceGeneration) (collection, cleanup error) {
+func (s *store) recoverContainers(id string, g *resourceGeneration, checkpoints ...func() bool) (collection, cleanup error) {
 	if g.ID == "" || len(g.Containers) == 0 {
 		return nil, nil
 	}
@@ -1018,6 +1018,12 @@ func (s *store) recoverContainers(id string, g *resourceGeneration) (collection,
 	for i, r := range g.Containers {
 		if r.Removed {
 			continue
+		}
+		if !stopCheckpoint(checkpoints) {
+			if cleanup != nil {
+				return collection, cleanup
+			}
+			return collection, context.Canceled
 		}
 		// Each capability gets its own budget; one survivor cannot hide other releases.
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)

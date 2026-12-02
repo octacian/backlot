@@ -474,6 +474,9 @@ func (s *store) removeNetworks(ctx context.Context, id string, g *resourceGenera
 		if r.Removed {
 			continue
 		}
+		if err := cleanupBefore(ctx); err != nil {
+			return err
+		}
 		if err := removeDockerResource(ctx, d, r); err != nil {
 			return err
 		}

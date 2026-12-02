@@ -239,14 +239,14 @@ func (s *store) dependentTasks(id string) ([]string, error) {
 
 // stopDependents runs after durable parent admission fencing, before any parent effect.
 // Collection gaps do not imply that a consumer remains alive.
-func (s *service) stopDependents(id string) error {
+func (s *service) stopDependents(id string, checkpoints ...func() bool) error {
 	ids, err := s.store.dependentTasks(id)
 	if err != nil {
 		return err
 	}
 	var failure error
 	for _, child := range ids {
-		_, err := s.stopExecution(child)
+		_, err := s.stopExecution(child, checkpoints...)
 		var detail *v1.PlanError
 		if errors.As(err, &detail) && detail.Code == "collection_failed" {
 			err = nil

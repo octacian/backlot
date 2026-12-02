@@ -149,22 +149,26 @@ func (s InstanceStatus) validActivityStatus() bool {
 }
 
 // StopAllContract requires streaming peers to agree before any mutation effects.
-const StopAllContract = "stop-all-stream/v1"
+const StopAllContract = "stop-all-control/v2"
 
 // StopAllRequest requires explicit scope-wide intent and a supported result contract.
 type StopAllRequest struct {
+	// DaemonGeneration binds the pre-effect reservation.
+	DaemonGeneration string `json:"daemon_generation,omitempty"`
+	// OperationID selects the single-use pre-effect reservation.
+	OperationID string `json:"operation_id,omitempty"`
 	// APIVersion selects the shared contract.
 	APIVersion string `json:"api_version"`
 	// All authorizes the finite scope-wide selection.
 	All bool `json:"all"`
-	// Contract requires live compact outcomes instead of the older finite response.
+	// Contract requires pre-effect control and live compact outcomes.
 	Contract string `json:"contract"`
 }
 
 // Validate rejects unsupported peers before accepting a stop.
 func (q StopAllRequest) Validate() error {
-	if q.APIVersion != Version || !q.All || q.Contract != StopAllContract {
-		return &PlanError{Code: "invalid_request", Message: "bulk stop requires explicit all intent and the stop-all-stream/v1 contract; use matching client and daemon binaries"}
+	if q.APIVersion != Version || !q.All || q.Contract != StopAllContract || (q.OperationID == "") != (q.DaemonGeneration == "") || q.OperationID != "" && (!buildImageHex(q.OperationID) || !buildImageHex(q.DaemonGeneration)) {
+		return &PlanError{Code: "invalid_request", Message: "bulk stop requires explicit all intent and the stop-all-control/v2 contract; use matching client and daemon binaries"}
 	}
 	return nil
 }
@@ -177,7 +181,7 @@ type StopAllTarget struct {
 	Attempt string `json:"attempt,omitempty"`
 	// Generation binds the selected resources, absent with Attempt.
 	Generation string `json:"generation,omitempty"`
-	// Outcome is stopped, failed or unresolved; timeout never proves release.
+	// Outcome is stopped, failed, unresolved or unattempted; timeout never proves release.
 	Outcome string `json:"outcome"`
 	// Reason is a controlled diagnosis; details remain available through inspect.
 	Reason string `json:"reason,omitempty"`
@@ -201,9 +205,13 @@ func (t StopAllTarget) Validate() error {
 		if t.Reason != "" || t.Settlement != ConsumerSettled || t.CollectionFailed {
 			return bad()
 		}
+	case "unattempted":
+		if t.Reason != "cancelled" {
+			return bad()
+		}
 	case "failed", "unresolved":
 		switch t.Reason {
-		case "state_unreadable", "stop_timeout", "busy", "target_changed", "dependent_unsettled", "cleanup_failed", "collection_failed", "ownership_unproven", "shutting_down":
+		case "cancelled", "state_unreadable", "stop_timeout", "busy", "target_changed", "dependent_unsettled", "cleanup_failed", "collection_failed", "ownership_unproven", "shutting_down":
 		default:
 			return bad()
 		}
@@ -215,9 +223,17 @@ func (t StopAllTarget) Validate() error {
 
 // StopAllSummary closes a finite operation; identity lists grow with its targets.
 type StopAllSummary struct {
+	// CollectionFailed preserves known collection gaps, including skipped targets.
+	CollectionFailed bool `json:"collection_failed,omitempty"`
+	// Cancelled reports accepted cancellation intent independently of failures.
+	Cancelled bool `json:"cancelled,omitempty"`
+	// Unattempted counts selected targets skipped after cancellation.
+	Unattempted int `json:"unattempted"`
+	// UnattemptedIDs identifies selected targets skipped after cancellation.
+	UnattemptedIDs []string `json:"unattempted_ids"`
 	// Stopped counts targets with verified successful completion.
 	Stopped int `json:"stopped"`
-	// Failed counts known failures, including collection failures.
+	// Failed counts failed target outcomes; CollectionFailed also preserves skipped gaps.
 	Failed int `json:"failed"`
 	// Unresolved counts unfinished or unprovable target outcomes.
 	Unresolved int `json:"unresolved"`
@@ -238,11 +254,11 @@ type StopAllSummary struct {
 // Validate checks counts, identity lists and aggregate success truthfulness.
 func (s StopAllSummary) Validate() error {
 	bad := func() error { return &PlanError{Code: "invalid_response", Message: "invalid bulk stop summary"} }
-	if s.Stopped < 0 || s.Failed < 0 || s.Unresolved < 0 || s.FailedIDs == nil || s.UnresolvedIDs == nil || s.Failed != len(s.FailedIDs) || s.Unresolved != len(s.UnresolvedIDs) {
+	if s.Unattempted < 0 || s.Unattempted != len(s.UnattemptedIDs) || s.Unattempted > 0 && !s.Cancelled || s.Stopped < 0 || s.Failed < 0 || s.Unresolved < 0 || s.FailedIDs == nil || s.UnresolvedIDs == nil || s.Failed != len(s.FailedIDs) || s.Unresolved != len(s.UnresolvedIDs) {
 		return bad()
 	}
 	seen := map[string]bool{}
-	for _, ids := range [][]string{s.FailedIDs, s.UnresolvedIDs} {
+	for _, ids := range [][]string{s.FailedIDs, s.UnresolvedIDs, s.UnattemptedIDs} {
 		for _, id := range ids {
 			if !buildImageHex(id) || seen[id] {
 				return bad()
@@ -253,18 +269,30 @@ func (s StopAllSummary) Validate() error {
 	if s.SelectionComplete && s.SelectionFailure != "" || !s.SelectionComplete && s.SelectionFailure != "state_unreadable" && s.SelectionFailure != "cancelled" {
 		return bad()
 	}
-	failed := !s.SelectionComplete || !s.AdmissionsJoined || s.Failed > 0 || s.Unresolved > 0
+	failed := !s.SelectionComplete && (s.SelectionFailure != "cancelled" || !s.Cancelled) || !s.AdmissionsJoined || s.Failed > 0 || s.Unresolved > 0 || s.CollectionFailed
 	if failed != (s.Error != nil) || s.Error != nil && (s.Error.Code != "partial_failure" || s.Error.Message != "bulk stop incomplete; inspect activity and selected targets before explicit recovery") {
 		return bad()
 	}
 	return nil
 }
 
-// StopAllRecord is one typed NDJSON event, ordered acceptance, targets, summary.
+// BulkObservation reports local cancellation delivery independently of daemon completion.
+type BulkObservation struct {
+	// Cancellation is acknowledged, too_late, rejected, or unknown.
+	Cancellation string `json:"cancellation"`
+	// Completion is known only after an observed daemon summary.
+	Completion string `json:"completion"`
+	// Escaped reports intentional second-Ctrl-C observer escape; cleanup may continue.
+	Escaped bool `json:"escaped,omitempty"`
+}
+
+// StopAllRecord is one typed event.
 type StopAllRecord struct {
+	// Observation is a local CLI control or final observation, never a daemon target result.
+	Observation *BulkObservation `json:"observation,omitempty"`
 	// APIVersion identifies the shared API.
 	APIVersion string `json:"api_version"`
-	// Type is accepted, target or summary.
+	// Type is accepted, target, summary, or a local control/observation event.
 	Type string `json:"type"`
 	// DaemonGeneration binds every event to the accepting daemon.
 	DaemonGeneration string `json:"daemon_generation"`
@@ -280,6 +308,16 @@ type StopAllRecord struct {
 func (r StopAllRecord) Validate() error {
 	bad := func() error { return &PlanError{Code: "invalid_response", Message: "invalid bulk stop event"} }
 	if r.APIVersion != Version || !buildImageHex(r.DaemonGeneration) || !buildImageHex(r.OperationID) {
+		return bad()
+	}
+	if r.Type == "control" || r.Type == "observation" {
+		o := r.Observation
+		if o == nil || r.Target != nil || r.Summary != nil || o.Cancellation != "acknowledged" && o.Cancellation != "too_late" && o.Cancellation != "rejected" && o.Cancellation != "unknown" || o.Completion != "known" && o.Completion != "unknown" {
+			return bad()
+		}
+		return nil
+	}
+	if r.Observation != nil {
 		return bad()
 	}
 	switch r.Type {
@@ -304,6 +342,8 @@ func (r StopAllRecord) Validate() error {
 // StopAllResponse collects compact stream observations for programmatic callers.
 // It is not the HTTP response framing; StopAllRecord defines that stream.
 type StopAllResponse struct {
+	// Cancelled reports accepted cancellation intent.
+	Cancelled bool
 	// APIVersion identifies the shared API.
 	APIVersion string
 	// DaemonGeneration binds the operation to a daemon lifetime.
@@ -324,14 +364,18 @@ type StopAllResponse struct {
 
 // Summary derives totals without retaining detailed diagnostics.
 func (r StopAllResponse) Summary() StopAllSummary {
-	s := StopAllSummary{FailedIDs: []string{}, UnresolvedIDs: []string{}, SelectionComplete: r.SelectionComplete, SelectionFailure: r.SelectionFailure, AdmissionsJoined: r.AdmissionsJoined, Error: r.Error}
+	s := StopAllSummary{Cancelled: r.Cancelled, UnattemptedIDs: []string{}, FailedIDs: []string{}, UnresolvedIDs: []string{}, SelectionComplete: r.SelectionComplete, SelectionFailure: r.SelectionFailure, AdmissionsJoined: r.AdmissionsJoined, Error: r.Error}
 	for _, t := range r.Targets {
+		s.CollectionFailed = s.CollectionFailed || t.CollectionFailed
 		switch t.Outcome {
 		case "stopped":
 			s.Stopped++
 		case "failed":
 			s.Failed++
 			s.FailedIDs = append(s.FailedIDs, t.ID)
+		case "unattempted":
+			s.Unattempted++
+			s.UnattemptedIDs = append(s.UnattemptedIDs, t.ID)
 		case "unresolved":
 			s.Unresolved++
 			s.UnresolvedIDs = append(s.UnresolvedIDs, t.ID)

@@ -62,7 +62,7 @@ func TestActivityAndBulkWireValidation(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				out, err := c.StopAll(context.Background(), v1.StopAllRequest{APIVersion: v1.Version, All: true, Contract: v1.StopAllContract}, nil)
+				out, err := c.StopAll(context.Background(), v1.StopAllRequest{APIVersion: v1.Version, All: true, Contract: v1.StopAllContract, DaemonGeneration: id, OperationID: id}, nil)
 				if mode == "partial-bulk" {
 					if err == nil || out.OperationID != id || out.Error == nil {
 						t.Fatal("partial result discarded", err)
@@ -180,7 +180,7 @@ func TestBulkStreamLargeResultsAndPartialObservations(t *testing.T) {
 			c := &Client{http: server.Client()}
 			c.http.Transport = activityTransport{base: server.Client().Transport, url: server.URL}
 			emitted := 0
-			out, err := c.StopAll(context.Background(), v1.StopAllRequest{APIVersion: v1.Version, All: true, Contract: v1.StopAllContract}, func(v1.StopAllRecord) error { emitted++; return nil })
+			out, err := c.StopAll(context.Background(), v1.StopAllRequest{APIVersion: v1.Version, All: true, Contract: v1.StopAllContract, DaemonGeneration: id, OperationID: id}, func(v1.StopAllRecord) error { emitted++; return nil })
 			if err == nil || calls != 1 {
 				t.Fatal("false success or retry", err, calls)
 			}
@@ -233,7 +233,7 @@ func TestBulkClientEmitsBeforeFinalSummary(t *testing.T) {
 	defer server.Close()
 	c := &Client{http: server.Client()}
 	c.http.Transport = activityTransport{base: server.Client().Transport, url: server.URL}
-	out, err := c.StopAll(context.Background(), v1.StopAllRequest{APIVersion: v1.Version, All: true, Contract: v1.StopAllContract}, func(event v1.StopAllRecord) error {
+	out, err := c.StopAll(context.Background(), v1.StopAllRequest{APIVersion: v1.Version, All: true, Contract: v1.StopAllContract, DaemonGeneration: id, OperationID: id}, func(event v1.StopAllRecord) error {
 		if event.Type == "accepted" {
 			once.Do(func() { close(observed) })
 		}

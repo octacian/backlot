@@ -271,13 +271,16 @@ func (s *store) recoverExecution(id string) error {
 	return s.recoverExecutionCause(id, v1.SettlementDaemonRecovery, false)
 }
 
-func (s *store) recoverExecutionCause(id string, cause v1.ConsumerSettlementCause, emptyVerified bool) error {
+func (s *store) recoverExecutionCause(id string, cause v1.ConsumerSettlementCause, emptyVerified bool, checkpoints ...func() bool) error {
+	if !stopCheckpoint(checkpoints) {
+		return context.Canceled
+	}
 	ids, err := s.dependentTasks(id)
 	if err != nil {
 		return err
 	}
 	for _, child := range ids {
-		if err := s.recoverExecutionCause(child, cause, false); err != nil {
+		if err := s.recoverExecutionCause(child, cause, false, checkpoints...); err != nil {
 			return err
 		}
 	}
@@ -356,6 +359,9 @@ func (s *store) recoverExecutionCause(id string, cause v1.ConsumerSettlementCaus
 	result := *instance.Execution
 	result.NativeCleanup = append([]v1.NativeCleanupResult(nil), result.NativeCleanup...)
 	var cleanup error
+	if !stopCheckpoint(checkpoints) {
+		return context.Canceled
+	}
 	cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
 	gatewayCleanup := s.removeGateway(cleanupCtx, id, &r)
 	cleanupCancel()
@@ -401,6 +407,13 @@ func (s *store) recoverExecutionCause(id string, cause v1.ConsumerSettlementCaus
 		if proofMissing || released {
 			continue
 		}
+		if !stopCheckpoint(checkpoints) {
+			mu.Lock()
+			cleanup = errors.Join(cleanup, context.Canceled)
+			nativeReleased = false
+			mu.Unlock()
+			break
+		}
 		joined.Go(func() {
 			observed, err := native.StopResult(group, 0)
 			mu.Lock()
@@ -413,7 +426,7 @@ func (s *store) recoverExecutionCause(id string, cause v1.ConsumerSettlementCaus
 		})
 	}
 	joined.Wait()
-	collection, containerCleanup := s.recoverContainers(id, &g)
+	collection, containerCleanup := s.recoverContainers(id, &g, checkpoints...)
 	if collection != nil && result.CollectionFailure == "" {
 		result.CollectionFailure = collection.Error()
 	}
@@ -439,7 +452,7 @@ func (s *store) recoverExecutionCause(id string, cause v1.ConsumerSettlementCaus
 	consumersStopped := cleanup == nil
 	if consumersStopped {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		cleanup = s.removeNetworks(ctx, id, &g, nil)
+		cleanup = s.removeNetworks(bulkStopContext(ctx, checkpoints), id, &g, nil)
 		cancel()
 	} else {
 		// Native uncertainty prevented retrying a separately recorded network failure.

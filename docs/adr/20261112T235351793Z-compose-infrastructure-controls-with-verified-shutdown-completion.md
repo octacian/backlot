@@ -1,12 +1,12 @@
 ---
 title: "Compose infrastructure controls with verified shutdown completion"
 date: 2026-11-12
-status: accepted
+status: superseded
 implementation: in-progress
 summary: "Compose explicit infrastructure controls from existing daemon and gateway lifecycles, and distinguish successful cleanup plus ownership release from shutdown acknowledgment."
 tags: [cli, api, lifecycle, gateway]
 supersedes: []
-superseded_by: []
+superseded_by: [/docs/adr/20261202T013316012Z-separate-command-interruption-from-observation-and-shutdown-commitment.md]
 related: [/docs/adr/20261028T235219299Z-install-verified-releases-with-bounded-daemon-maintenance.md, /docs/adr/20261111T214921188Z-stream-workload-wide-stop-outcomes-without-a-fixed-scope-ceiling.md, /docs/adr/20261027T183153280Z-use-framework-parsing-and-preserve-truthful-cli-results.md]
 tracking: [https://github.com/octacian/backlot/issues/97]
 implemented_by: [https://github.com/octacian/backlot/pull/146]

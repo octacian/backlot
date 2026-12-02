@@ -79,7 +79,7 @@ func (c *Client) DestroyWithRequest(ctx context.Context, request v1.DestroyReque
 	if request.Target != nil {
 		invalidTarget = v1.ValidateMutationTarget(request.InstanceID, request.Target) != nil
 	}
-	if request.APIVersion != v1.Version || invalidTarget || request.Contract != "" && request.Contract != v1.DestroyContract {
+	if request.AcknowledgeUnknownContainerCreates && request.Target != nil || request.APIVersion != v1.Version || invalidTarget || request.Contract != "" && request.Contract != v1.DestroyContract {
 		return response, &v1.PlanError{Code: "invalid_request", Message: "recorded instance_id and compatible API version required"}
 	}
 	request.Contract = v1.DestroyContract

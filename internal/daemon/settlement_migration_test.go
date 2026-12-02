@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -27,8 +28,15 @@ func TestSettlementMigrationFifteenPreservesUnknownProof(t *testing.T) {
 	reached := false
 	injected := errors.New("after version 16 source validation")
 	steps := append([]stateMigration{}, stateMigrations...)
-	last := steps[len(steps)-1].apply
-	steps[len(steps)-1].apply = func(tx *bolt.Tx) error {
+	index := 0
+	for i, step := range steps {
+		if step.from == 15 {
+			index = i
+			break
+		}
+	}
+	last := steps[index].apply
+	steps[index].apply = func(tx *bolt.Tx) error {
 		if err := last(tx); err != nil {
 			return err
 		}
@@ -49,7 +57,7 @@ func TestSettlementMigrationFifteenPreservesUnknownProof(t *testing.T) {
 	if err := db.Update(openStateTransaction); err != nil {
 		t.Fatal(err)
 	}
-	before["meta"]["version"] = "16"
+	before["meta"]["version"] = strconv.Itoa(v1.StateVersion)
 	if !reflect.DeepEqual(before, stateContents(t, &store{db: db})) {
 		t.Fatal("semantic fence backfilled proof or rewrote history")
 	}

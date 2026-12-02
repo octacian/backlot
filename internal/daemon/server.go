@@ -573,7 +573,7 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 				writeError(w, problem("api_version", "destroy requires erase-attempt-history/v1; upgrade the client"))
 				return
 			}
-			instance, err := s.destroySelected(r.Context(), request.InstanceID, request.Force, request.Target)
+			instance, err := s.destroyAcknowledged(r.Context(), request.InstanceID, request.Force, request.Target, request.AcknowledgeUnknownContainerCreates)
 			if err != nil {
 				writeError(w, err)
 				return

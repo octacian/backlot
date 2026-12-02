@@ -141,3 +141,27 @@ func TestForceRequestsRetainAcknowledgedPreconditions(t *testing.T) {
 		})
 	}
 }
+
+func TestDestroyUnknownCreateAcknowledgement(t *testing.T) {
+	c := New("unused")
+	defer c.Close()
+	calls := 0
+	id := strings.Repeat("a", 64)
+	c.http.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		var got v1.DestroyRequest
+		if json.NewDecoder(r.Body).Decode(&got) != nil || got.InstanceID != id || !got.AcknowledgeUnknownContainerCreates || got.Force {
+			t.Fatal("lost explicit create settlement authority")
+		}
+		return &http.Response{StatusCode: 400, Header: http.Header{"Content-Type": []string{"application/json"}, "X-Backlot-Api-Version": []string{v1.Version}}, Body: io.NopCloser(strings.NewReader(`{"api_version":"v1","error":{"code":"invalid_request","message":"unsupported acknowledgement"}}`))}, nil
+	})
+	q := v1.DestroyRequest{APIVersion: v1.Version, InstanceID: id, AcknowledgeUnknownContainerCreates: true}
+	if _, err := c.DestroyWithRequest(context.Background(), q); err == nil || calls != 1 {
+		t.Fatal("unsupported authority retried or silently downgraded", err, calls)
+	}
+	q.InstanceID = ""
+	q.Target = &v1.SceneTarget{CWD: "/tmp", Scene: "dev"}
+	if _, err := c.DestroyWithRequest(context.Background(), q); err == nil || calls != 1 {
+		t.Fatal("named acknowledgement reached daemon", err, calls)
+	}
+}

@@ -53,3 +53,15 @@ func TestImageChangeOnlyOnRestart(t *testing.T) {
 		t.Fatal("restart parser rejected flag or lost JSON", err, stdout.String())
 	}
 }
+
+func TestUnknownCreateAcknowledgementOnlyExactDestroy(t *testing.T) {
+	for _, action := range []string{"stop", "scene destroy", "checkout destroy", "orphan cleanup"} {
+		var stdout, stderr bytes.Buffer
+		command := NewCommand(v1.VersionResponse{APIVersion: v1.Version}, &stdout, &stderr)
+		args := append([]string{"backlot"}, strings.Fields(action)...)
+		args = append(args, "--acknowledge-unknown-container-creates")
+		if err := command.Run(context.Background(), args); err == nil || !strings.Contains(err.Error(), "unknown option") {
+			t.Fatal("unsupported acknowledgement accepted", action, err)
+		}
+	}
+}

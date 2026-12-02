@@ -27,7 +27,7 @@ func sceneCommand() *urfave.Command {
 		if name == "status" {
 			flags = append(flags, statusFollowFlags()...)
 		}
-		children = append(children, &urfave.Command{Name: name, Description: "Example: backlot scene " + name + " dev\nNamed scenes resolve within the selected checkout; use status/inspect with an instance ID for exact recorded state.", ArgsUsage: "<scene>", Usage: map[string]string{"start": "Ensure a persistent scene is running; --attached owns a new attempt", "status": "Read a named persistent scene; --follow observes without lifecycle ownership", "stop": "Stop a recorded persistent scene, releasing unused instance networks and retaining data; cleanup failures can be retried; current manifest is not required"}[name], Flags: flags, Action: sceneAction})
+		children = append(children, &urfave.Command{Name: name, Description: "Example: backlot scene " + name + " dev\nNamed scenes resolve within the selected checkout; use status/inspect with an instance ID for exact recorded state. Interruption cancels initiated work at safe checkpoints; joining an existing start only observes it. Second Ctrl-C leaves initiated-work observation while cleanup may continue.", ArgsUsage: "<scene>", Usage: map[string]string{"start": "Ensure a persistent scene is running; --attached owns a new attempt", "status": "Read a named persistent scene; --follow observes without lifecycle ownership", "stop": "Stop a recorded persistent scene, releasing unused instance networks and retaining data; cleanup failures can be retried; current manifest is not required"}[name], Flags: flags, Action: sceneAction})
 	}
 	for _, command := range runtimeCommands() {
 		if command.Name != "restart" && command.Name != "reset" && command.Name != "destroy" {
@@ -88,7 +88,14 @@ func sceneAction(ctx context.Context, c *urfave.Command) error {
 	if c.Name != "start" && !c.Bool("follow") {
 		var response v1.SceneResponse
 		if c.Name == "stop" {
-			response, err = cli.StopScene(ctx, request)
+			return observeLifecycle(ctx, c, cli, "scene/stop", func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+				request.Control = id
+				response, err := cli.StopScene(ctx, request)
+				if err != nil {
+					return lifecycleOutput(ctx, c, nil, err)
+				}
+				return lifecycleSceneOutput(ctx, c, response)
+			})
 		} else {
 			response, err = cli.SceneStatus(ctx, request)
 		}
@@ -97,13 +104,9 @@ func sceneAction(ctx context.Context, c *urfave.Command) error {
 		}
 		return sceneOutput(c, response, nil)
 	}
-	if c.Bool("attached") {
-		return startScene(ctx, c, cli, target, nil)
-	}
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(signals)
-	return startScene(ctx, c, cli, target, signals)
+	return observeLifecycle(ctx, c, cli, "scene/start", func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+		return startScene(ctx, c, cli, target, nil, id)
+	})
 }
 
 func statusFollowFlags() []urfave.Flag {
@@ -227,7 +230,7 @@ func sceneOutput(c *urfave.Command, response v1.SceneResponse, err error) error 
 	return nil
 }
 
-func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, target v1.SceneTarget, signals <-chan os.Signal) error {
+func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, target v1.SceneTarget, signals <-chan os.Signal, controls ...*v1.LifecycleIdentity) error {
 	request := v1.SceneStartRequest{Attached: c.Bool("attached"), APIVersion: v1.Version, CWD: target.CWD, Plan: v1.PlanRequest{Scene: target.Scene, ProjectPath: target.ProjectPath}, Options: v1.ExecutionOptions{StartupTimeout: c.String("startup-timeout"), JobTimeout: c.String("job-timeout"), StopGrace: c.String("stop-grace")}}
 	if c.String("config") != "" {
 		var err error
@@ -235,6 +238,9 @@ func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, targ
 		if err != nil {
 			return output(c, nil, err)
 		}
+	}
+	if len(controls) > 0 {
+		request.Control = controls[0]
 	}
 	if request.Attached {
 		return runAttached(ctx, c, cli, request.Options.StopGrace, func(start context.Context) (v1.InstanceResponse, error) {
@@ -245,7 +251,11 @@ func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, targ
 			return *response.Result, nil
 		})
 	}
-	response, err := cli.StartScene(context.WithoutCancel(ctx), request)
+	startCtx := context.WithoutCancel(ctx)
+	if request.Control != nil {
+		startCtx = ctx
+	}
+	response, err := cli.StartScene(startCtx, request)
 	if err != nil {
 		return output(c, nil, err)
 	}
@@ -267,12 +277,13 @@ func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, targ
 		}
 		result.ManifestDrift, result.ConfigDrift = driftManifest, driftConfig
 		response.Result = &result
-		if err := sceneOutput(c, response, nil); err != nil {
+		if err := lifecycleSceneOutput(ctx, c, response); err != nil {
 			return err
 		}
 		return cancelledExit(result.Instance, code)
 	}
 	for {
+		recordLifecycleOutcome(ctx, response, nil)
 		instance := response.Result.Instance
 		select {
 		case received := <-signals:
@@ -303,12 +314,12 @@ func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, targ
 				cancel()
 				<-joined
 			}
-			if err := sceneOutput(c, response, nil); err != nil {
+			if err := lifecycleSceneOutput(ctx, c, response); err != nil {
 				return err
 			}
 			return startupDetailsOutput(c, response.Result.StartupDetails)
 		case v1.Failed, v1.Interrupted, v1.Cancelled, v1.Stopped, v1.Destroyed:
-			if err := sceneOutput(c, response, nil); err != nil {
+			if err := lifecycleSceneOutput(ctx, c, response); err != nil {
 				return err
 			}
 			return executionExit(instance)
@@ -317,6 +328,9 @@ func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, targ
 		select {
 		case <-ctx.Done():
 			timer.Stop()
+			if request.Control != nil {
+				return sceneOutput(c, response, ctx.Err())
+			}
 			return cancelStart(130)
 		case received := <-signals:
 			timer.Stop()
@@ -330,7 +344,7 @@ func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, targ
 		next, inspectErr := cli.SceneStatus(ctx, v1.SceneRequest{APIVersion: v1.Version, Target: v1.SceneTarget{InstanceID: instance.ID}})
 		err = inspectErr
 		if err != nil {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil && request.Control == nil {
 				return cancelStart(130)
 			}
 			return sceneOutput(c, response, err)

@@ -19,10 +19,12 @@ const (
 
 // StopRequest targets one execution; Force acknowledges potentially live native survivors.
 type StopRequest struct {
-	ExpectedAttempt string `json:"expected_attempt,omitempty"`
-	APIVersion      string `json:"api_version"`
-	InstanceID      string `json:"instance_id"`
-	Force           bool   `json:"force,omitempty"`
+	// Control binds explicit command intent independently of its HTTP observer.
+	Control         *LifecycleIdentity `json:"control,omitempty"`
+	ExpectedAttempt string             `json:"expected_attempt,omitempty"`
+	APIVersion      string             `json:"api_version"`
+	InstanceID      string             `json:"instance_id"`
+	Force           bool               `json:"force,omitempty"`
 }
 
 // NativeOwnershipWarning reports an explicit waiver without exposing private authority.
@@ -44,6 +46,8 @@ type ExecutionOptions struct {
 
 // RunRequest starts or explicitly restarts a validated scene.
 type RunRequest struct {
+	// Control binds explicit command intent independently of its HTTP observer.
+	Control *LifecycleIdentity `json:"control,omitempty"`
 	// Target selects a recorded named scene for restart/reset only.
 	Target           *SceneTarget     `json:"target,omitempty"`
 	AllowImageChange bool             `json:"allow_image_change,omitempty"`

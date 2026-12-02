@@ -109,6 +109,7 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 	summaryEmitted := false
 	pendingCode := 0
 	for {
+		recordLifecycleOutcome(ctx, response, nil)
 		code := pendingCode
 		pendingCode = 0
 		select {
@@ -133,6 +134,7 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 			response = *stopped.Result
 			response.ManifestDrift, response.ConfigDrift = manifestDrift, configDrift
 		}
+		recordLifecycleOutcome(ctx, response, nil)
 		instance := response.Instance
 		result := instance.Execution
 		terminal := instance.Status != v1.Starting && instance.Status != v1.RuntimeReady && instance.Status != v1.Stopping

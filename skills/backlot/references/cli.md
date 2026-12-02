@@ -60,7 +60,7 @@ accept `--state-dir PATH` and operate only in that daemon's scope.
 | `infra stop` | Clean up workloads and owned infrastructure by default, stream progress, then verify held state ownership; retain data/CA/history |
 | `daemon start [--startup-timeout 5m]` / `daemon serve` | Background recovery/handshake with a positive wait / foreground service; capture startup environment and policy |
 | `daemon status` / `daemon config` | Connectivity/compatibility / active policy; neither reloads configuration |
-| `daemon stop` | Shutdown and owned cleanup; stopping acknowledgment does not prove exit/lock release |
+| `daemon stop` | Cancellable shutdown; preserve the compatible stopping result after cleanup and ownership release |
 | `gateway start [--config PATH]` / `gateway restart [--config PATH]` | Managed Caddy only; first selection loads explicit/default file, later omission uses retained settings |
 | `gateway status` / `gateway stop` | Observe owned process/listeners / stop without removing CA or retained configuration |
 | `shared list` / `shared inspect SERVICE_ID` | Recorded shared server identities, allocations and state |
@@ -74,6 +74,43 @@ accept `--state-dir PATH` and operate only in that daemon's scope.
 Stop retries network cleanup even for stopped records; named stop may report
 `already_stopped` after releasing networks. Consumer, provider or ownership failures
 require correction and retry; see [network cleanup](containers.md#ownership-and-recovery).
+
+### Command interruption
+
+SIGINT/SIGTERM requests cooperative cancellation of work initiated by `run`,
+scene/task startup, lifecycle mutations, gateway/shared controls, infrastructure
+controls and cleanup application. The daemon reserves control before effects, so
+an interrupt can address the command even before its acceptance reply arrives.
+Use matching binaries; an unsupported reservation fails before submitting work.
+Cancellation acknowledgement describes intent, not completed cleanup. Current
+owned cleanup settles; later independent actions, including replacement startup,
+stop at safe checkpoints. Completed effects are not rolled back or restarted.
+
+Clean confirmed interruption exits 130 for SIGINT or 143 for SIGTERM. Independent
+application, collection and cleanup failures retain their outcome; unknown delivery
+or completion returns 1. Cancellation after completed work or shutdown commitment
+is too late and keeps the original result. No aggregate operation deadline is added.
+Individual provider, lock, stop-grace and owner-join limits still apply.
+
+A second Ctrl-C exits observation promptly without waiting for cancellation delivery,
+output or settlement. Best-effort human/typed output distinguishes acknowledged
+intent from unknown delivery and warns that cleanup may continue. Known failures
+remain failures; otherwise this observer escape exits 130. It never force-kills a
+workload. Keep the state root and known IDs for inspection and explicit recovery.
+
+A persistent start that joins an existing attempt only observes it: interrupt ends
+that observation without stopping the original initiator's attempt. Passive
+status/log following also ends observation on the first signal, using 130/143,
+without stopping or renewing runtime. Caller timeout, disconnect and broken output
+are not explicit cancellation. Existing disposable leases and attached ownership
+still govern client loss. Attached starts cannot adopt an existing attempt.
+
+Export cancels only its own wait/publication. An optional diagnostic container
+probe cancels and joins its own cleanup, never the diagnosed workload. Finite
+metadata/retention writes keep their transaction and unknown-reply semantics;
+local setup stops before the next save after interrupted input. Foreground trust
+and installer helpers retain their OS authorization, receipt and child-join
+boundaries. Signals to foreground `daemon serve` require committed safe shutdown.
 
 ### Infrastructure lifecycle
 
@@ -97,34 +134,48 @@ resources and external gateway readiness unknown. Reads do not open the database
 start administration or recover resources. Infrastructure readiness does not
 establish DNS, application readiness or certificate trust.
 
-`infra stop` needs no cleanup flag, prompt, force or timeout. It permanently fences
-admissions, joins active/kept work, removes owned routes and stops owned dependencies
-and managed gateway through the existing shutdown lifecycle. Data, credentials,
-CA identity and history remain. Human output is live; `--json` emits typed
-`InfraStopRecord` NDJSON: `accepted`, `phase` (running/succeeded/failed), `target`
-(stopped/failed), terminal `cleanup`, then foreground `completion`.
-Phase/target failures stay visible even when independent cleanup continues.
-Detailed workload diagnostics remain in `inspect ID` and `activity` in the same
-scope. Neither a successful cleanup record alone nor a lost connection proves
-completion. Successful `completion.state=complete` follows successful cleanup,
-acquisition of the existing state lock, socket removal and stable private path
-identities; the foreground holds the lock while emitting completion.
+`infra stop` needs no cleanup flag, prompt, force or timeout. It fences admission
+and revokes preceding tickets, joins workload/diagnostic owners and performs
+recoverable workload cleanup. Before commitment, cancellation stops further
+scheduling and leaves administration available after current actions settle;
+revoked tickets and individual unfinished-owner fences remain. The listener,
+database, state lock and expiry management stay available in this phase. Stopped
+workloads are not restarted and issued cancellations cannot be retracted.
 
-There is no fixed or workload-derived total deadline. Existing individual provider,
-stop-grace and owner-join limits remain. Slow or disconnected observers cannot
-block cleanup; SIGINT/SIGTERM ends observation with unknown completion while
-accepted daemon-owned cleanup continues. A missing terminal or completion record
-means unknown, never automatic retry/restart. Known cleanup failure returns
-nonzero without waiting for success-only ownership proof. An unjoined owner keeps
-the serving process, storage and state lock alive until it joins. Already absent
-administration reports `completion.state=absent`, nonzero `cleanup_unknown`;
-it cannot prove retained resources cleaned and performs no provider cleanup.
-Only an actually observed replacement generation is reported, and it is never
-stopped implicitly. Transient observations cannot detect every intervening daemon.
+Commitment occurs before administrative gateway/shared teardown. After commitment,
+cancellation is too late and required shutdown finishes. Only the initiating
+command controls cancellation; additional shutdown callers join observation and
+their first signal only ends their own observation.
+Legacy stop, foreground termination and server faults serialize commitment against
+cancellation. Cancellation winning first keeps that operation's cancelled result;
+later required shutdown uses a fresh identity after settlement.
 
-`daemon stop` keeps its finite cleanup acknowledgment/error semantics; `stopping`
-does not prove lock release. `gateway stop` remains gateway-only: when workloads
-block it, inspect `activity` or use explicitly authorized `infra stop` in that scope.
+Data, credentials, CA identity and history remain. Human output is live; `--json`
+emits `InfraStopRecord` NDJSON: `accepted`, `phase` (running/succeeded/failed),
+`target` (stopped/failed/unattempted), terminal `cleanup`, and foreground `completion`.
+Local `control` and escaped `observation` records distinguish cancellation delivery
+from completion. A cancelled cleanup sets `cancelled: true` and foreground
+`completion.state=cancelled`, with retained administration rather than shutdown
+success. Independent phase/target failures still return nonzero.
+
+Successful `completion.state=complete` requires successful cleanup, acquisition
+of the existing state lock, socket removal and stable private path identities;
+the foreground holds the lock while emitting completion. A cleanup record or lost
+connection alone does not prove ownership release. Missing terminal/completion
+records mean unknown; inspect the same scope rather than automatically retrying.
+An unjoined owner retains process/storage/lock ownership until it joins.
+Already absent administration reports `completion.state=absent` with nonzero
+`cleanup_unknown`; it cannot prove retained resource cleanup and performs no
+provider cleanup. An observed replacement generation is diagnostic and is never
+stopped implicitly.
+
+`daemon stop` uses the same cancellation/commitment boundary and waits for ownership
+release, while keeping its successful single `DaemonStatusResponse` with `stopping`
+for installer compatibility. The historical `/v1/stop` endpoint remains committed
+and its stopping response proves successful cleanup, not final lock release.
+The installer still invokes the matching old CLI and holds its own state ownership
+through replacement. `gateway stop` remains gateway-only: inspect `activity` or
+use explicitly authorized `infra stop` when published workloads block it.
 
 ### Installer replacement
 
@@ -336,7 +387,10 @@ checkpoints; already-started indivisible effects may finish. The CLI reports whe
 cancellation was acknowledged and keeps observing settlement. A slow/disconnected
 observer cannot block daemon cleanup. A lost stream or cancellation acknowledgement
 leaves completion unknown; inspect known targets in the same state root rather than
-automatically retrying. Partial or unresolved cleanup returns nonzero.
+automatically retrying. The pre-effect reservation covers cancellation before the
+acceptance event, without changing the reviewed preview digest or consent. Partial
+or unresolved cleanup returns nonzero; clean signal settlement and observer escape
+follow [command interruption](cli.md#command-interruption).
 
 Completed deletions cannot be rolled back. Existing per-instance journals retain
 unfinished cleanup through interruption. Explicitly preview/retry residual work;
@@ -589,7 +643,7 @@ See [results and evidence](evidence.md) for exit and cancellation rules.
 
 | Machine stdout mode | Framing |
 | --- | --- |
-| Finite operations | One named JSON result, or `ErrorResponse` without a usable result |
+| Finite operations | One named JSON result, or `ErrorResponse` without a usable result; explicit observer escape may append/replace it with a typed `observation` |
 | `logs` without `--page`, including finite reads | `LogRecord` NDJSON; zero records is valid; failure adds one `ErrorResponse` line before or after records |
 | `logs --page` | One `LogPageResponse`, including continuation and evidence gaps |
 | ID or named status with `--follow` | `SceneFollowRecord` NDJSON |

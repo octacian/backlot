@@ -52,6 +52,7 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 		}),
 	}
 	configureCommand(command)
+	configureFiniteSignals(command, "")
 	return command
 }
 

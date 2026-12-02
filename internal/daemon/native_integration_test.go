@@ -1457,6 +1457,9 @@ func TestNativeRuntime(t *testing.T) {
 			t.Run(sig.String(), func(t *testing.T) {
 				h := newNativeHarness(t, binary)
 				job := h.manifest.Components["job"]
+				started := filepath.Join(h.project, "terminal-started")
+				job.Environment = cloneFixtureEnvironment(job.Environment)
+				job.Environment.Assign["JOBPIDFILE"] = v1.Value{Literal: ptr(started)}
 				job.Command.Args[len(job.Command.Args)-1] = v1.StringArguments("never")[0]
 				h.manifest.Components["job"] = job
 				h.write()
@@ -1467,12 +1470,48 @@ func TestNativeRuntime(t *testing.T) {
 				if err := command.Start(); err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(400 * time.Millisecond)
+				done := waitFixtureChild(command)
+				joined := false
+				t.Cleanup(func() {
+					if !joined {
+						if !cleanupFixtureChild(t, command, done) {
+							h.cleanupUnverified = true
+						}
+					}
+				})
+				deadline := time.NewTimer(15 * time.Second)
+				defer deadline.Stop()
+				poll := time.NewTicker(10 * time.Millisecond)
+				defer poll.Stop()
+				for {
+					if _, err := os.Stat(started); err == nil {
+						break
+					} else if !os.IsNotExist(err) {
+						t.Fatal(err)
+					}
+					select {
+					case err := <-done:
+						joined = true
+						t.Fatal("CLI exited before terminal job started", err, stdout.String())
+					case <-deadline.C:
+						t.Fatal("terminal job did not start")
+					case <-poll.C:
+					}
+				}
+				deadline.Reset(15 * time.Second)
 				if err := command.Process.Signal(sig); err != nil {
 					t.Fatal(err)
 				}
-				if err := command.Wait(); err == nil {
-					t.Fatal("cancelled CLI returned success")
+				select {
+				case err := <-done:
+					joined = true
+					var exit *exec.ExitError
+					want := 128 + int(sig)
+					if !errors.As(err, &exit) || exit.ExitCode() != want {
+						t.Fatalf("cancelled CLI exit %v, want %d: %s", err, want, stdout.String())
+					}
+				case <-deadline.C:
+					t.Fatal("cancelled CLI did not settle")
 				}
 				var final v1.InstanceResponse
 				if err := json.Unmarshal([]byte(stdout.String()), &final); err != nil {

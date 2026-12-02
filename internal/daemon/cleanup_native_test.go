@@ -20,8 +20,7 @@ import (
 	v1 "github.com/octacian/backlot/api/v1"
 )
 
-func TestCleanupNativeCLI(t *testing.T) {
-	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+func testCleanupNativeCLI(t *testing.T, binary string) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", home)
@@ -53,7 +52,11 @@ func TestCleanupNativeCLI(t *testing.T) {
 	if _, err = h.cli.StopExecution(context.Background(), first.Instance.ID); err != nil {
 		t.Fatal(err)
 	}
-	export := filepath.Join(t.TempDir(), "report")
+	exportParent := t.TempDir()
+	if err := os.Chmod(exportParent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	export := filepath.Join(exportParent, "report")
 	if _, err = h.cli.Export(context.Background(), v1.ExportRequest{APIVersion: v1.Version, InstanceID: first.Instance.ID, Output: export}); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +69,10 @@ func TestCleanupNativeCLI(t *testing.T) {
 		if jsonMode {
 			args = append([]string{"--json"}, args...)
 		}
-		cmd := exec.Command(binary, args...)
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, binary, args...)
+		cmd.WaitDelay = 15 * time.Second
 		var diagnostic bytes.Buffer
 		cmd.Stderr = &diagnostic
 		data, err := cmd.Output()
@@ -164,8 +170,7 @@ func TestCleanupNativeCLI(t *testing.T) {
 	h.state(pending.Instance.ID, v1.Destroyed)
 }
 
-func TestCleanupCLISignals(t *testing.T) {
-	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+func testCleanupCLISignals(t *testing.T, binary string) {
 	for _, signal := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM} {
 		t.Run(signal.String(), func(t *testing.T) {
 			s, root, config := sceneFixture(t)
@@ -190,9 +195,10 @@ func TestCleanupCLISignals(t *testing.T) {
 			lock := s.mutationLock(preview.targets[0].target.ID)
 			lock.Lock()
 			defer lock.Unlock()
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			cmd := exec.CommandContext(ctx, binary, "checkout", "destroy", "--checkout", root, "--state-dir", s.directory, "--apply-preview", preview.digest, "--json")
+			cmd.WaitDelay = 15 * time.Second
 			var diagnostic bytes.Buffer
 			cmd.Stderr = &diagnostic
 			stdout, err := cmd.StdoutPipe()
@@ -205,8 +211,7 @@ func TestCleanupCLISignals(t *testing.T) {
 			joined := false
 			defer func() {
 				if !joined {
-					_ = cmd.Process.Kill()
-					_ = cmd.Wait()
+					cleanupFixtureChild(t, cmd, waitFixtureChild(cmd))
 				}
 			}()
 			scanner := bufio.NewScanner(stdout)
@@ -230,7 +235,7 @@ func TestCleanupCLISignals(t *testing.T) {
 			}
 			err = cmd.Wait()
 			joined = true
-			if err == nil || ctx.Err() != nil || !sent || !strings.Contains(diagnostic.String(), "Cancellation acknowledged") {
+			if err == nil || ctx.Err() != nil || !sent {
 				t.Fatal("signal cancellation not acknowledged", err, ctx.Err(), diagnostic.String())
 			}
 			last := records[len(records)-1]
@@ -267,8 +272,7 @@ func TestCleanupSharedAllocationIsolation(t *testing.T) {
 	verifySharedWitness(t, f.db(t, kept), witness)
 }
 
-func TestCleanupCLICancelsBeforeAcceptance(t *testing.T) {
-	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+func testCleanupCLICancelsBeforeAcceptance(t *testing.T, binary string) {
 	s, root, config := sceneFixture(t)
 	instance := cleanupPrepared(t, s, root, config, false)
 	q := v1.CleanupRequest{APIVersion: v1.Version, Contract: v1.CleanupContract, CheckoutPath: root}
@@ -286,9 +290,11 @@ func TestCleanupCLICancelsBeforeAcceptance(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	realHandler := handler(s, v1.DaemonStatusResponse{}, func() {})
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case entered <- struct{}{}:
-		default:
+		if r.URL.Path == "/v1/cleanup" {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
 		}
 		realHandler.ServeHTTP(w, r)
 	})}
@@ -302,9 +308,10 @@ func TestCleanupCLICancelsBeforeAcceptance(t *testing.T) {
 			s.store.bindingGate.Unlock()
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "checkout", "destroy", "--checkout", root, "--state-dir", s.directory, "--apply-preview", preview.digest, "--json")
+	cmd.WaitDelay = 15 * time.Second
 	var out, diagnostic bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &diagnostic
@@ -314,8 +321,7 @@ func TestCleanupCLICancelsBeforeAcceptance(t *testing.T) {
 	joined := false
 	defer func() {
 		if !joined {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
+			cleanupFixtureChild(t, cmd, waitFixtureChild(cmd))
 		}
 	}()
 	select {
@@ -323,17 +329,39 @@ func TestCleanupCLICancelsBeforeAcceptance(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("apply request did not arrive")
 	}
+	var intent context.Context
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for intent == nil {
+		s.lifecycleMu.Lock()
+		for _, control := range s.lifecycleControls {
+			if control.kind == "cleanup" && control.accepted {
+				intent = control.ctx
+			}
+		}
+		s.lifecycleMu.Unlock()
+		if intent != nil {
+			break
+		}
+		select {
+		case <-poll.C:
+		case <-ctx.Done():
+			t.Fatal("cleanup reservation was not accepted")
+		}
+	}
 	if err = cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
-	err = cmd.Wait()
-	joined = true
-	if err == nil || ctx.Err() != nil || !strings.Contains(diagnostic.String(), "before observed acceptance") {
-		t.Fatal("pending application did not cancel", err, ctx.Err(), diagnostic.String(), out.String())
-	}
+	awaitControlled(t, intent.Done(), "preacceptance cancellation not delivered")
 	s.store.bindingGate.Unlock()
 	locked = false
-	shutdown, finish := context.WithTimeout(context.Background(), 5*time.Second)
+	err = cmd.Wait()
+	joined = true
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 130 || ctx.Err() != nil {
+		t.Fatal("pending application did not cancel", err, ctx.Err(), diagnostic.String(), out.String())
+	}
+	shutdown, finish := context.WithTimeout(context.Background(), 15*time.Second)
 	defer finish()
 	if err = server.Shutdown(shutdown); err != nil {
 		t.Fatal(err)

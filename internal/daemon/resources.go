@@ -622,7 +622,11 @@ func (s *service) destroyAcknowledged(ctx context.Context, id string, force bool
 			return v1.Instance{}, err
 		}
 	}
-	return s.destroyLockedAcknowledged(ctx, id, force, false, acknowledge)
+	if ctx.Err() != nil {
+		return v1.Instance{}, problem("cancelled", "destroy cancelled before action")
+	}
+	instance, err := s.destroyLockedAcknowledged(lifecycleCleanupContext(ctx), id, force, false, acknowledge)
+	return instance, lifecycleCheckpointError(ctx, err)
 }
 
 // destroyLocked requires evidence deletion, evidence mutation and instance locks.
@@ -663,7 +667,7 @@ func (s *service) destroyLockedAcknowledged(ctx context.Context, id string, forc
 		}
 		return instance, err
 	}
-	instance, err = s.stopExecution(id)
+	instance, err = s.stopExecution(id, stopContextCheckpoints(ctx)...)
 	var keptStopErr error
 	// Cancellation may create a kept owner while the finite executor joins.
 	// Destroy must join that retained owner before removing its consumers' data.
@@ -673,7 +677,7 @@ func (s *service) destroyLockedAcknowledged(ctx context.Context, id string, forc
 		s.mu.Unlock()
 		if entry != nil {
 			var stopErr error
-			instance, stopErr = s.stopKept(id, entry)
+			instance, stopErr = s.stopKept(id, entry, stopContextCheckpoints(ctx)...)
 			keptStopErr = stopErr
 		}
 	}
@@ -719,9 +723,9 @@ func (s *service) destroyLockedAcknowledged(ctx context.Context, id string, forc
 			entry.resources = &generation
 			entry.mu.Unlock()
 		}
-		instance, err = s.stopExecution(id)
+		instance, err = s.stopExecution(id, stopContextCheckpoints(ctx)...)
 		if instance.Execution != nil && instance.Execution.Kept && entry != nil {
-			instance, err = s.stopKept(id, entry)
+			instance, err = s.stopKept(id, entry, stopContextCheckpoints(ctx)...)
 		}
 	}
 	if err != nil {
@@ -740,6 +744,10 @@ func (s *service) destroyLockedAcknowledged(ctx context.Context, id string, forc
 		defer cancel()
 	}
 	if err = s.store.removeResourcesWithForce(cleanup, id, force); err != nil {
+		// Protected cleanup keeps its context alive; explicit intent lives on its control.
+		if control, _ := ctx.Value(lifecycleKey{}).(*lifecycleControl); err == context.Canceled && control != nil && control.kind == "destroy" && control.ctx.Err() == context.Canceled {
+			return instance, err
+		}
 		err = s.store.recordCleanupFailure(id, err)
 		if cancellable {
 			return instance, err

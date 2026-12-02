@@ -105,7 +105,7 @@ func (c *Client) call(ctx context.Context, method, path string, request, respons
 	httpClient := *c.http
 	// Cleanup/restart can use a configured grace exceeding the transport default.
 	// The daemon bounds cleanup; callers retain context cancellation authority.
-	if path == "/v1/infra/start" || path == "/v1/runtime/stop-all" || path == "/v1/tasks/run" || path == "/v1/run" || path == "/v1/scenes/start" || path == "/v1/shared/start" || path == "/v1/shared/stop" || path == "/v1/shared/restart" || path == "/v1/shared/destroy" || path == "/v1/attached/cancel" || path == "/v1/scenes/stop" || path == "/v1/export" || path == "/v1/doctor" || path == "/v1/runtime/stop" || path == "/v1/reset" || path == "/v1/destroy" || path == "/v1/restart" || path == "/v1/stop" || path == "/v1/cancel" {
+	if strings.HasPrefix(path, "/v1/gateway/") || path == "/v1/infra/start" || path == "/v1/runtime/stop-all" || path == "/v1/tasks/run" || path == "/v1/run" || path == "/v1/scenes/start" || path == "/v1/shared/start" || path == "/v1/shared/stop" || path == "/v1/shared/restart" || path == "/v1/shared/destroy" || path == "/v1/attached/cancel" || path == "/v1/scenes/stop" || path == "/v1/export" || path == "/v1/doctor" || path == "/v1/runtime/stop" || path == "/v1/reset" || path == "/v1/destroy" || path == "/v1/restart" || path == "/v1/stop" || path == "/v1/cancel" {
 		httpClient.Timeout = 0
 	}
 	rejected := false
@@ -117,7 +117,7 @@ func (c *Client) call(ctx context.Context, method, path string, request, respons
 	}()
 	res, err := httpClient.Do(req)
 	if err != nil {
-		if strings.HasPrefix(path, "/v1/scenes/") && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		if (strings.HasPrefix(path, "/v1/scenes/") || !mutationPath(path)) && ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 			return context.Cause(ctx)
 		}
 		var detail *v1.PlanError
@@ -303,6 +303,9 @@ func (c *Client) Doctor(ctx context.Context, request v1.DoctorRequest) (v1.Docto
 		return response, err
 	}
 	err := c.call(ctx, http.MethodPost, "/v1/doctor", request, &response)
+	if err == nil && response.Interrupted && request.ContainerProbeImage == "" {
+		return v1.DoctorResponse{}, responseError()
+	}
 	return response, err
 }
 

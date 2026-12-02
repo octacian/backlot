@@ -11,9 +11,7 @@ import (
 	"github.com/octacian/backlot/internal/plan"
 	urfave "github.com/urfave/cli/v3"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 	"time"
 )
 
@@ -32,7 +30,7 @@ func runtimeCommands() []*urfave.Command {
 				usage = "Stop and replace a recorded persistent instance's data, then start fresh"
 			}
 		}
-		commands = append(commands, &urfave.Command{Name: name, Usage: usage, ArgsUsage: args, Description: map[string]string{"run": "Persistent runs return at readiness and remain running; disposable runs wait, collect evidence and clean up. --attached owns a persistent attempt and stops it on client loss.\nExample: backlot run test -- -run TestExample", "restart": "Example: backlot restart INSTANCE_ID", "reset": "Example: backlot reset INSTANCE_ID"}[name], Flags: flags, Action: runNative})
+		commands = append(commands, &urfave.Command{Name: name, Usage: usage, ArgsUsage: args, Description: map[string]string{"run": "Persistent runs return at readiness and remain running; disposable runs wait, collect evidence and clean up. SIGINT/SIGTERM cancels initiated work before acceptance or at safe checkpoints; a joined persistent start only stops observing. Clean interruption uses 130/143; failures or unknown outcomes use 1. Second Ctrl-C leaves observation while cleanup may continue. --attached owns a persistent attempt and stops it on client loss.\nExample: backlot run test -- -run TestExample", "restart": "Example: backlot restart INSTANCE_ID\nInterruption stops later independent steps, including replacement startup; current cleanup settles. Second Ctrl-C leaves observation.", "reset": "Example: backlot reset INSTANCE_ID\nInterruption stops later independent steps, including replacement startup; completed data deletion is not undone. Second Ctrl-C leaves observation."}[name], Flags: flags, Action: runNative})
 	}
 	commands = append(commands, &urfave.Command{Name: "stop", ArgsUsage: "<instance-id> | --all", Description: "With --all: no ID or force; attempt all safely identifiable workloads, stream compact outcomes, retain disposable and persistent data, leave infrastructure running. SIGINT/SIGTERM requests cooperative cancellation and safe settlement (130/143 when clean); second Ctrl-C exits observation while cleanup may continue. Unknown acknowledgement/completion and failures return 1. Disconnect alone does not cancel. JSON emits typed NDJSON acceptance, target outcomes, summary and cancellation observations. Individual failures return nonzero without skipping independent workloads; inspect activity before explicit recovery.\nRetain persistent data; release verified-unused instance networks, including already-stopped records. Cleanup failure retains unresolved networks; restore provider/ownership or remove foreign consumers and retry stop.\nExample: backlot stop INSTANCE_ID", Usage: "Stop runtime; --force acknowledges potentially live native survivors", Flags: append(daemonFlags(false), &urfave.BoolFlag{Name: "all", Usage: "Stop all eligible workloads with live progress, retaining data and infrastructure"}, &urfave.BoolFlag{Name: "force", Usage: "Relinquish unresolved native claims; survivors may still run/write"}), Action: func(ctx context.Context, c *urfave.Command) error {
 		if c.Bool("all") {
@@ -56,8 +54,11 @@ func runtimeCommands() []*urfave.Command {
 				request.ExpectedAttempt = selected.Instance.Execution.Attempt
 			}
 		}
-		response, err := cli.StopExecutionWithRequest(ctx, request)
-		return output(c, response, err)
+		return observeLifecycle(ctx, c, cli, "stop", func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+			request.Control = id
+			response, err := cli.StopExecutionWithRequest(ctx, request)
+			return lifecycleOutput(ctx, c, response, err)
+		})
 	}})
 	commands = append(commands, &urfave.Command{Name: "destroy", ArgsUsage: "<instance-id>", Description: "Successful destroy irreversibly erases attempt results, logs and artifacts; export first.\nExample: backlot destroy INSTANCE_ID", Usage: "Remove runtime/data; --force waives shared ownership proof only, retaining consumer/native/private-resource fences", Flags: append(daemonFlags(false), &urfave.BoolFlag{Name: "acknowledge-unknown-container-creates", Usage: "Assert original Engine requests were externally quiesced; incorrect acknowledgement risks late survivors and data loss"}, &urfave.BoolFlag{Name: "force", Usage: "Waive shared ownership proof only; consumer, native and private-resource fences still apply"}), Action: func(ctx context.Context, c *urfave.Command) error {
 		if c.Args().Len() != 1 {
@@ -76,10 +77,13 @@ func runtimeCommands() []*urfave.Command {
 		if target != nil {
 			request.InstanceID = ""
 		}
-		response, err := cli.DestroyWithRequest(ctx, request)
-		return output(c, response, err)
+		return observeLifecycle(ctx, c, cli, "destroy", func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+			request.Control = id
+			response, err := cli.DestroyWithRequest(ctx, request)
+			return lifecycleOutput(ctx, c, response, err)
+		})
 	}})
-	commands = append(commands, &urfave.Command{Name: "logs", ArgsUsage: "<instance-id>", Description: "Reads retained logs after teardown too; follow interruption stops observation without stopping runtime. JSON emits log NDJSON.\nExample: backlot logs --follow --component app INSTANCE_ID", Usage: "Read retained component logs", Flags: append(daemonFlags(false), &urfave.BoolFlag{Name: "page", Usage: "Emit one finite bounded log page"}, &urfave.StringFlag{Name: "attempt", Usage: "Page attempt ID"}, &urfave.StringFlag{Name: "stream", Usage: "Page stream stdout or stderr"}, &urfave.StringFlag{Name: "after", Usage: "Transient page continuation"}, &urfave.IntFlag{Name: "limit", Value: 100, Usage: "Page records, 1 through 1000"}, &urfave.BoolFlag{Name: "follow", Usage: "Stream new logs until runtime settles or observation is interrupted"}, &urfave.StringFlag{Name: "component", Usage: "Filter logs by component name (default: all components)"}), Action: func(ctx context.Context, c *urfave.Command) error {
+	commands = append(commands, &urfave.Command{Name: "logs", ArgsUsage: "<instance-id>", Description: "Reads retained logs after teardown too; SIGINT/SIGTERM exits observation with 130/143 without stopping runtime. JSON emits log NDJSON.\nExample: backlot logs --follow --component app INSTANCE_ID", Usage: "Read retained component logs", Flags: append(daemonFlags(false), &urfave.BoolFlag{Name: "page", Usage: "Emit one finite bounded log page"}, &urfave.StringFlag{Name: "attempt", Usage: "Page attempt ID"}, &urfave.StringFlag{Name: "stream", Usage: "Page stream stdout or stderr"}, &urfave.StringFlag{Name: "after", Usage: "Transient page continuation"}, &urfave.IntFlag{Name: "limit", Value: 100, Usage: "Page records, 1 through 1000"}, &urfave.BoolFlag{Name: "follow", Usage: "Stream new logs until runtime settles or observation is interrupted"}, &urfave.StringFlag{Name: "component", Usage: "Filter logs by component name (default: all components)"}), Action: func(ctx context.Context, c *urfave.Command) error {
 		if c.Args().Len() != 1 {
 			return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "logs requires one recorded instance ID"})
 		}
@@ -94,8 +98,6 @@ func runtimeCommands() []*urfave.Command {
 			return output(c, nil, err)
 		}
 		defer cli.Close()
-		ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-		defer cancel()
 		request := v1.LogsRequest{APIVersion: v1.Version, InstanceID: c.Args().First(), Component: c.String("component")}
 		for {
 			response, err := cli.Logs(ctx, request)
@@ -199,48 +201,27 @@ func runNative(ctx context.Context, c *urfave.Command) error {
 		}
 	}
 	if request.Attached {
-		return runAttached(ctx, c, cli, request.Options.StopGrace, func(start context.Context) (v1.InstanceResponse, error) { return cli.Run(start, request) })
+		return observeLifecycle(ctx, c, cli, "run", func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+			request.Control = id
+			return runAttached(ctx, c, cli, request.Options.StopGrace, func(start context.Context) (v1.InstanceResponse, error) { return cli.Run(start, request) })
+		})
 	}
-	signalCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(signals)
-	signalCode := make(chan int, 1)
-	go func() {
-		select {
-		case received := <-signals:
-			code := 130
-			if received == syscall.SIGTERM {
-				code = 143
-			}
-			signalCode <- code
-			cancel()
-		case <-signalCtx.Done():
-		}
-	}()
-	cancellationCode := func() int {
-		select {
-		case code := <-signalCode:
-			return code
+	return observeLifecycle(ctx, c, cli, c.Name, func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+		request.Control = id
+		var response v1.InstanceResponse
+		switch c.Name {
+		case "reset":
+			response, err = cli.Reset(ctx, request)
+		case "restart":
+			response, err = cli.Restart(ctx, request)
 		default:
-			return 130
+			response, err = cli.Run(ctx, request)
 		}
-	}
-	var response v1.InstanceResponse
-	if c.Name == "restart" || c.Name == "reset" {
-		if c.Name == "reset" {
-			response, err = cli.Reset(context.WithoutCancel(signalCtx), request)
-		} else {
-			response, err = cli.Restart(context.WithoutCancel(signalCtx), request)
+		if err != nil {
+			return lifecycleOutput(ctx, c, nil, err)
 		}
-	} else {
-		response, err = cli.Run(context.WithoutCancel(signalCtx), request)
-	}
-	if err != nil {
-		return output(c, nil, err)
-	}
-	return waitExecution(signalCtx, c, cli, request.Options, response, cancellationCode)
+		return waitExecution(ctx, c, cli, request.Options, response, func() int { return 130 })
+	})
 }
 
 func waitExecution(signalCtx context.Context, c *urfave.Command, cli *client.Client, options v1.ExecutionOptions, response v1.InstanceResponse, cancellationCode func() int) error {
@@ -249,7 +230,12 @@ func waitExecution(signalCtx context.Context, c *urfave.Command, cli *client.Cli
 	manifestDrift, configDrift := response.ManifestDrift, response.ConfigDrift
 	token := response.LeaseToken
 	for {
+		// Retain validated failure evidence even while its owner is still settling.
+		recordLifecycleOutcome(signalCtx, response, nil)
 		if signalCtx.Err() != nil {
+			if signalCtx.Value(lifecycleObservationKey{}) != nil {
+				return observedFailure(c, response, signalCtx.Err())
+			}
 			grace := 10 * time.Second
 			if options.StopGrace != "" {
 				grace, _ = time.ParseDuration(options.StopGrace)
@@ -265,7 +251,7 @@ func waitExecution(signalCtx context.Context, c *urfave.Command, cli *client.Cli
 			}
 			stopped.ManifestDrift, stopped.ConfigDrift = manifestDrift, configDrift
 			response = stopped
-			if err := output(c, response, nil); err != nil {
+			if err := lifecycleOutput(signalCtx, c, response, nil); err != nil {
 				return err
 			}
 			return cancelledExit(response.Instance, cancellationCode())
@@ -278,12 +264,12 @@ func waitExecution(signalCtx context.Context, c *urfave.Command, cli *client.Cli
 		}
 		switch response.Instance.Status {
 		case v1.Succeeded:
-			if err := output(c, response, nil); err != nil {
+			if err := lifecycleOutput(signalCtx, c, response, nil); err != nil {
 				return err
 			}
 			return executionExit(response.Instance)
 		case v1.Failed, v1.Interrupted, v1.Cancelled, v1.Stopped, v1.Destroyed:
-			if err := output(c, response, nil); err != nil {
+			if err := lifecycleOutput(signalCtx, c, response, nil); err != nil {
 				return err
 			}
 			return executionExit(response.Instance)
@@ -320,6 +306,9 @@ func waitExecution(signalCtx context.Context, c *urfave.Command, cli *client.Cli
 		}
 		select {
 		case <-signalCtx.Done():
+			if signalCtx.Value(lifecycleObservationKey{}) != nil {
+				return observedFailure(c, response, signalCtx.Err())
+			}
 			grace := 10 * time.Second
 			if options.StopGrace != "" {
 				grace, _ = time.ParseDuration(options.StopGrace)
@@ -335,7 +324,7 @@ func waitExecution(signalCtx context.Context, c *urfave.Command, cli *client.Cli
 			}
 			stopped.ManifestDrift, stopped.ConfigDrift = manifestDrift, configDrift
 			response = stopped
-			if err := output(c, response, nil); err != nil {
+			if err := lifecycleOutput(signalCtx, c, response, nil); err != nil {
 				return err
 			}
 			return cancelledExit(response.Instance, cancellationCode())

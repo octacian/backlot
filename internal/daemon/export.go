@@ -24,6 +24,11 @@ import (
 // fence the selected attempt until copied bytes and the report are published.
 func (s *service) export(ctx context.Context, request v1.ExportRequest) (v1.ExportResponse, error) {
 	var response v1.ExportResponse
+	ctx, finish, ownerErr := s.beginMutation(ctx)
+	if ownerErr != nil {
+		return response, ownerErr
+	}
+	defer finish()
 	if request.Attempt != "" && !validID(request.Attempt) || !validID(request.InstanceID) || !filepath.IsAbs(request.Output) || filepath.Clean(request.Output) != request.Output {
 		return response, problem("invalid_request", "export requires a recorded instance ID and clean absolute output path")
 	}

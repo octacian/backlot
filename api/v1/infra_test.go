@@ -8,7 +8,7 @@ import (
 
 func TestInfraContracts(t *testing.T) {
 	id := strings.Repeat("a", 64)
-	good := InfraRequest{APIVersion: Version, Contract: InfraStopContract, DaemonGeneration: id}
+	good := InfraRequest{APIVersion: Version, Contract: InfraStopContract, DaemonGeneration: id, OperationID: id}
 	if err := good.Validate("stop"); err != nil {
 		t.Fatal(err)
 	}

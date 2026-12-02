@@ -3,10 +3,12 @@ package v1
 import "path/filepath"
 
 // InfraStopContract requires streamed cleanup before foreground ownership proof.
-const InfraStopContract = "infra-shutdown/v1"
+const InfraStopContract = "infra-shutdown/v2"
 
 // InfraRequest selects configured infrastructure in this daemon's scope.
 type InfraRequest struct {
+	// Control binds explicit command intent independently of its HTTP observer.
+	Control *LifecycleIdentity `json:"control,omitempty"`
 	// APIVersion selects the shared API.
 	APIVersion string `json:"api_version"`
 	// ConfigPath explicitly selects machine configuration for start.
@@ -15,14 +17,16 @@ type InfraRequest struct {
 	DefaultConfigPath string `json:"default_config_path,omitempty"`
 	// DaemonGeneration fences shutdown to the observed daemon.
 	DaemonGeneration string `json:"daemon_generation,omitempty"`
+	// OperationID selects the reserved shutdown initiator or observer.
+	OperationID string `json:"operation_id,omitempty"`
 	// Contract negotiates the streaming stop contract before effects.
 	Contract string `json:"contract,omitempty"`
 }
 
 // Validate rejects unsupported operations and configuration before effects.
 func (q InfraRequest) Validate(action string) error {
-	if q.APIVersion != Version || action != "start" && action != "status" && action != "stop" || q.ConfigPath != "" && (!filepath.IsAbs(q.ConfigPath) || q.DefaultConfigPath != "") || q.DefaultConfigPath != "" && !filepath.IsAbs(q.DefaultConfigPath) || action != "start" && (q.ConfigPath != "" || q.DefaultConfigPath != "") || action == "stop" && (q.Contract != InfraStopContract || !buildImageHex(q.DaemonGeneration)) || action != "stop" && (q.Contract != "" || q.DaemonGeneration != "") {
-		return &PlanError{Code: "invalid_request", Message: "infra requires a compatible operation, start-only absolute configuration and infra-shutdown/v1 for stop"}
+	if q.APIVersion != Version || action != "start" && action != "status" && action != "stop" || q.ConfigPath != "" && (!filepath.IsAbs(q.ConfigPath) || q.DefaultConfigPath != "") || q.DefaultConfigPath != "" && !filepath.IsAbs(q.DefaultConfigPath) || action != "start" && (q.ConfigPath != "" || q.DefaultConfigPath != "") || action == "stop" && (q.Contract != InfraStopContract || !buildImageHex(q.DaemonGeneration) || !buildImageHex(q.OperationID)) || action != "stop" && (q.Contract != "" || q.DaemonGeneration != "" || q.OperationID != "") {
+		return &PlanError{Code: "invalid_request", Message: "infra requires a compatible operation, start-only absolute configuration and infra-shutdown/v2 for stop"}
 	}
 	return nil
 }
@@ -53,7 +57,7 @@ type InfraResponse struct {
 type InfraTarget struct {
 	// ID identifies the recorded workload, without conveying cleanup authority.
 	ID string `json:"id"`
-	// Outcome is stopped or failed; failed may retain running owners or resources.
+	// Outcome is stopped, unattempted after cancellation, or failed; failed may retain running owners or resources.
 	Outcome string `json:"outcome"`
 	// Error explains incomplete cleanup.
 	Error *PlanError `json:"error,omitempty"`
@@ -63,7 +67,7 @@ type InfraTarget struct {
 type InfraStopRecord struct {
 	// APIVersion identifies this contract.
 	APIVersion string `json:"api_version"`
-	// Type is accepted, phase, target, cleanup, or completion.
+	// Type is accepted, phase, target, cleanup, completion, or foreground control/observation.
 	Type string `json:"type"`
 	// DaemonGeneration identifies the original cleanup coordinator.
 	DaemonGeneration string `json:"daemon_generation,omitempty"`
@@ -71,10 +75,14 @@ type InfraStopRecord struct {
 	OperationID string `json:"operation_id,omitempty"`
 	// Phase identifies the current cleanup responsibility.
 	Phase string `json:"phase,omitempty"`
-	// State is running/succeeded/failed for phases, or complete/absent/unknown for completion.
+	// State is running/succeeded/failed for phases, or complete/absent/cancelled/unknown for completion.
 	State string `json:"state,omitempty"`
 	// Target reports one workload outcome.
 	Target *InfraTarget `json:"target,omitempty"`
+	// Observation reports foreground control delivery without resource authority.
+	Observation *BulkObservation `json:"observation,omitempty"`
+	// Cancelled reports safely settled precommit cancellation with administration retained.
+	Cancelled bool `json:"cancelled,omitempty"`
 	// Error reports phase, terminal cleanup or foreground observation failure.
 	Error *PlanError `json:"error,omitempty"`
 	// Directory appears on foreground completion and identifies the selected scope.
@@ -88,7 +96,7 @@ func (r InfraStopRecord) Validate() error {
 	bad := func() error {
 		return &PlanError{Code: "invalid_response", Message: "invalid infrastructure shutdown record"}
 	}
-	if r.APIVersion != Version || !buildImageHex(r.DaemonGeneration) || !buildImageHex(r.OperationID) || r.Directory != "" || r.ReplacementGeneration != "" || r.Error != nil && (r.Error.Code == "" || r.Error.Message == "") {
+	if r.APIVersion != Version || !buildImageHex(r.DaemonGeneration) || !buildImageHex(r.OperationID) || r.Observation != nil || r.Cancelled && r.Type != "cleanup" || r.Directory != "" || r.ReplacementGeneration != "" || r.Error != nil && (r.Error.Code == "" || r.Error.Message == "") {
 		return bad()
 	}
 	switch r.Type {
@@ -106,7 +114,7 @@ func (r InfraStopRecord) Validate() error {
 			return bad()
 		}
 	case "target":
-		if r.Target == nil || !buildImageHex(r.Target.ID) || r.Phase != "" || r.State != "" || r.Error != nil || r.Target.Outcome != "stopped" && r.Target.Outcome != "failed" || (r.Target.Outcome == "failed") != (r.Target.Error != nil) || r.Target.Error != nil && (r.Target.Error.Code == "" || r.Target.Error.Message == "") {
+		if r.Target == nil || !buildImageHex(r.Target.ID) || r.Phase != "" || r.State != "" || r.Error != nil || r.Target.Outcome != "stopped" && r.Target.Outcome != "failed" && r.Target.Outcome != "unattempted" || (r.Target.Outcome == "failed") != (r.Target.Error != nil) || r.Target.Error != nil && (r.Target.Error.Code == "" || r.Target.Error.Message == "") {
 			return bad()
 		}
 	case "cleanup":

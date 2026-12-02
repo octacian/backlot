@@ -20,13 +20,15 @@ const (
 // DoctorRequest selects exactly one scene or recorded instance; empty selects daemon access.
 // ContainerProbeImage explicitly authorizes a bounded temporary diagnostic container.
 type DoctorRequest struct {
-	APIVersion          string `json:"api_version"`
-	ProjectPath         string `json:"project_path,omitempty"`
-	Scene               string `json:"scene,omitempty"`
-	ConfigPath          string `json:"config_path,omitempty"`
-	InstanceID          string `json:"instance_id,omitempty"`
-	ContainerProbeImage string `json:"container_probe_image,omitempty"`
-	ProbePublicCA       bool   `json:"probe_public_ca,omitempty"`
+	// Control addresses only this publication or diagnostic probe, never source runtime.
+	Control             *LifecycleIdentity `json:"control,omitempty"`
+	APIVersion          string             `json:"api_version"`
+	ProjectPath         string             `json:"project_path,omitempty"`
+	Scene               string             `json:"scene,omitempty"`
+	ConfigPath          string             `json:"config_path,omitempty"`
+	InstanceID          string             `json:"instance_id,omitempty"`
+	ContainerProbeImage string             `json:"container_probe_image,omitempty"`
+	ProbePublicCA       bool               `json:"probe_public_ca,omitempty"`
 }
 
 // Validate rejects ambiguous targets before any filesystem/provider work.
@@ -75,6 +77,8 @@ type DoctorPath struct {
 // DoctorResponse reports observations only, never application/browser trust or aggregate readiness.
 // Healthy means no observed failed check; deferred/unsupported checks remain incomplete evidence.
 type DoctorResponse struct {
+	// Interrupted reports explicit probe cancellation, independently of diagnostic/cleanup failures.
+	Interrupted bool `json:"interrupted,omitempty"`
 	// Registration reports current selected-store identity independently of provider readiness.
 	Registration *RegistrationResult `json:"registration,omitempty"`
 	APIVersion   string              `json:"api_version"`
@@ -93,6 +97,9 @@ func (r DoctorResponse) Validate() error {
 		}
 	}
 	bad := func() error { return &PlanError{Code: "invalid_response", Message: "invalid doctor response contract"} }
+	if r.Interrupted && r.Scope != "instance" {
+		return bad()
+	}
 	if r.APIVersion != Version || (r.Scope != "daemon" && r.Scope != "scene" && r.Scope != "instance") || r.Checks == nil || r.Paths == nil {
 		return bad()
 	}

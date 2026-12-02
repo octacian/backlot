@@ -2,14 +2,14 @@
 title: "Cancel workload-wide stop through explicit operation control"
 date: 2026-12-02
 status: accepted
-implementation: not-started
+implementation: implemented
 summary: "Give explicit interruption operation-scoped cancellation authority while retaining truthful bulk outcomes and existing cleanup ownership."
 tags: [lifecycle, admission, api, cli]
 supersedes: [/docs/adr/20261111T214921188Z-stream-workload-wide-stop-outcomes-without-a-fixed-scope-ceiling.md]
 superseded_by: []
 related: [/docs/adr/20261111T214921188Z-stream-workload-wide-stop-outcomes-without-a-fixed-scope-ceiling.md, /docs/adr/20261113T011910349Z-confirm-recorded-checkout-cleanup-before-streaming-destruction.md]
 tracking: [https://github.com/octacian/backlot/issues/145]
-implemented_by: []
+implemented_by: [https://github.com/octacian/backlot/pull/176]
 ---
 
 # Cancel workload-wide stop through explicit operation control

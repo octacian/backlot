@@ -448,7 +448,9 @@ jobs follow the [private-state lifecycle](containers.md). Publication follows th
 supported declarations. Native TCP/HTTP probes additionally require `lsof` on the
 daemon PATH, to prove the listener belongs to the authenticated application session at the actual
 dialed destination; an unrelated listener never satisfies
-readiness and is never killed. Targets must resolve exclusively to loopback
+readiness and is never killed. Unavailable listener queries are retried within the
+readiness budget; each successful probe still requires a fresh ownership proof.
+Missing `lsof`, lost guardian authority, and unrelated listeners remain terminal. Targets must resolve exclusively to loopback
 addresses. Resolution is validated once per attempt and the owned numeric
 endpoint is pinned for TCP and HTTP dialing, including HTTPS hostname checks.
 Remote dependency probes are outside this native contract. IPv6 wildcard listeners

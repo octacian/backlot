@@ -45,6 +45,8 @@ type service struct {
 	mutations             map[string]*sync.Mutex
 	expiryWorkers         map[string]chan struct{}
 	expiryErr             error
+	// listenerObservation injects observer failures into the real readiness loop in tests.
+	listenerObservation func(context.Context, string) (bool, bool, error)
 	// checkpoint is a test-only interruption seam after durable intent/effect.
 	checkpoint func(string) error
 	// resolve lets tests control the input-read boundary while using the real planner.

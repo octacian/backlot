@@ -80,7 +80,11 @@ func (s *service) awaitProbe(ctx context.Context, id string, c v1.PlannedCompone
 				pinned := probeAddress(c.Readiness.Kind, target, address)
 				ready, err = probeDestination(probeCtx, c.Readiness.Kind, target, pinned)
 			} else {
-				ready, err = networkProbeWith(probeCtx, c.Readiness.Kind, target, group.(*native.Group).ListenerEndpoint)
+				listener := s.listenerObservation
+				if listener == nil {
+					listener = group.(*native.Group).ListenerEndpoint
+				}
+				ready, err = networkProbeWith(probeCtx, c.Readiness.Kind, target, listener)
 			}
 			var typed *v1.PlanError
 			if errors.As(err, &typed) && typed.Code == "port_conflict" && !probeUsesAllocation(value, c, result.Ports, c.Readiness.Kind, target) {
@@ -160,6 +164,14 @@ func networkProbeWith(ctx context.Context, kind, target string, listener func(co
 		endpoint := net.JoinHostPort(ip.String(), portText)
 		owned, unrelated, err := listener(ctx, endpoint)
 		if err != nil {
+			// An unavailable observation never authorizes a dial; the readiness
+			// owner retries within its existing cancellation/deadline budget.
+			if errors.Is(err, native.ErrListenerObservationUnavailable) {
+				if ctx.Err() != nil {
+					return false, ctx.Err()
+				}
+				return false, nil
+			}
 			return false, err
 		}
 		if owned {

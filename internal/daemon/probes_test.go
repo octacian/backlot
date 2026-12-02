@@ -13,7 +13,9 @@ import (
 	"testing"
 	"time"
 
+	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/native"
+	"github.com/octacian/backlot/internal/plan"
 )
 
 func TestReadinessDestinationOwnership(t *testing.T) {
@@ -154,6 +156,66 @@ func TestReadinessIPv6WildcardFamilies(t *testing.T) {
 				if err != nil || !ready {
 					t.Fatal("HTTP dual-stack destination rejected", ready, err)
 				}
+			}
+		})
+	}
+}
+
+// Keep the polling guarantee at the readiness owner, including its deadline and cancellation.
+func TestReadinessObservationRetry(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = listener.Close() }()
+	target := listener.Addr().String()
+	for _, mode := range []string{"recover", "deadline", "cancel", "terminal", "conflict"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			attempts := 0
+			terminal := errors.New("observer prerequisite unavailable")
+			s := &service{listenerObservation: func(context.Context, string) (bool, bool, error) {
+				attempts++
+				switch mode {
+				case "terminal":
+					return false, false, terminal
+				case "conflict":
+					return false, true, nil
+				case "cancel":
+					cancel()
+				case "recover":
+					if attempts > 1 {
+						return true, false, nil
+					}
+				}
+				return false, false, native.ErrListenerObservationUnavailable
+			}}
+			timeout := "15s"
+			if mode == "deadline" {
+				timeout = "150ms"
+			}
+			c := v1.PlannedComponent{Readiness: &v1.PlannedProbe{Kind: "tcp", Target: &v1.PlannedValue{Literal: &target}, Timeout: timeout}}
+			err := s.awaitProbe(ctx, "", c, plan.Snapshot{}, &v1.ExecutionResult{}, nil, nil, nil, nil)
+			switch mode {
+			case "recover":
+				if err != nil || attempts < 2 {
+					t.Fatal("observation retry did not reach ready", attempts, err)
+				}
+			case "deadline":
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatal("retry deadline", attempts, err)
+				}
+			case "cancel":
+				if !errors.Is(err, context.Canceled) {
+					t.Fatal("cancellation lost", err)
+				}
+			case "terminal":
+				if !errors.Is(err, terminal) || attempts != 1 {
+					t.Fatal("terminal error retried", attempts, err)
+				}
+			case "conflict":
+				code(t, err, "readiness_unowned")
 			}
 		})
 	}

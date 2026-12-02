@@ -38,9 +38,14 @@ func (c *Client) ConnectMCP(ctx context.Context, binding v1.MCPBinding) (io.Read
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	reader, writer := io.Pipe()
+	// HTTP wraps the MultiReader in a no-op closer. Keep blocked protocol writes
+	// cancellable independently of the SDK's detached connection contexts.
+	pipesClosed := make(chan struct{})
+	context.AfterFunc(ctx, func() { _ = reader.CloseWithError(ctx.Err()); _ = writer.CloseWithError(ctx.Err()); close(pipesClosed) })
+	cancelPipes := func() { cancel(); <-pipesClosed }
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://backlot/v1/mcp/connect", io.MultiReader(bytes.NewReader(append(prelude, '\n')), reader))
 	if err != nil {
-		cancel()
+		cancelPipes()
 		_ = reader.Close()
 		_ = writer.Close()
 		return nil, err
@@ -51,13 +56,13 @@ func (c *Client) ConnectMCP(ctx context.Context, binding v1.MCPBinding) (io.Read
 	hc.Timeout = 0
 	res, err := hc.Do(req)
 	if err != nil {
-		cancel()
+		cancelPipes()
 		_ = reader.Close()
 		_ = writer.Close()
 		return nil, &v1.PlanError{Code: "daemon_unavailable", Message: "MCP stream connection failed; no automatic retry"}
 	}
 	if res.StatusCode != http.StatusOK || res.Header.Get("Content-Type") != "application/x-ndjson" || res.Header.Get("X-Backlot-API-Version") != v1.Version {
-		defer cancel()
+		defer cancelPipes()
 		defer func() { _ = res.Body.Close() }()
 		defer func() { _ = reader.Close() }()
 		defer func() { _ = writer.Close() }()
@@ -67,5 +72,5 @@ func (c *Client) ConnectMCP(ctx context.Context, binding v1.MCPBinding) (io.Read
 		}
 		return nil, &v1.PlanError{Code: "invalid_response", Message: "MCP stream binding was rejected or incompatible"}
 	}
-	return &mcpStream{ReadCloser: res.Body, reader: reader, writer: writer, cancel: cancel}, nil
+	return &mcpStream{ReadCloser: res.Body, reader: reader, writer: writer, cancel: cancelPipes}, nil
 }

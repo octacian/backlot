@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -28,6 +29,7 @@ import (
 
 func runMCPFixture(t *testing.T) {
 	var active atomic.Int64
+	var pending atomic.Int64
 	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
 		var calls atomic.Int64
 		cwd, _ := os.Getwd()
@@ -35,13 +37,19 @@ func runMCPFixture(t *testing.T) {
 			active.Add(1)
 			go func() { _ = req.Session.Wait(); active.Add(-1) }()
 		}})
-		s.AddTool(&mcp.Tool{Name: "echo", Description: strings.Repeat("description ", 100), InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`)}, func(_ context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		s.AddTool(&mcp.Tool{Name: "echo", Description: strings.Repeat("description ", 100), InputSchema: json.RawMessage(`{"type":"object","properties":{"value":{"type":"string"}},"required":["value"],"additionalProperties":false}`)}, func(ctx context.Context, r *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			n := calls.Add(1)
 			var in struct {
 				Value string `json:"value"`
 			}
 			if err := json.Unmarshal(r.Params.Arguments, &in); err != nil {
 				return nil, err
+			}
+			if in.Value == "pending" {
+				pending.Add(1)
+				defer pending.Add(-1)
+				<-ctx.Done()
+				return nil, ctx.Err()
 			}
 			if in.Value == "rpc-error" {
 				return nil, &jsonrpc.Error{Code: -32042, Message: "fixture-known-error", Data: json.RawMessage(`{"fixture":true}`)}
@@ -60,6 +68,7 @@ func runMCPFixture(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", handler)
+	mux.HandleFunc("/pending-status", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, pending.Load()) })
 	mux.HandleFunc("/release-listener", func(w http.ResponseWriter, _ *http.Request) {
 		if err := listener.Close(); err != nil {
 			t.Error(err)
@@ -219,6 +228,24 @@ func TestMCPStreamIsolation(t *testing.T) {
 		case <-tick.C:
 		}
 	}
+	currentScene := h.state(first.Instance.ID, v1.RuntimeReady)
+	pendingScene := startMCPPendingCall(t, ctx, b, currentScene.Instance.Execution.Ports["port"])
+	if _, err := h.cli.StopScene(ctx, v1.SceneRequest{APIVersion: v1.Version, Target: v1.SceneTarget{InstanceID: first.Instance.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-pendingScene:
+		if err == nil {
+			t.Fatal("scene stop reported pending call success")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("scene stop did not interrupt pending backend call")
+	}
+	first = h.run("dev")
+	h.state(first.Instance.ID, v1.RuntimeReady)
+	if result := invocation(b, "owned-after-scene-cancellation"); result.IsError {
+		t.Fatal("new owned attempt unavailable", result)
+	}
 	// The service remains alive and eligible, but its allocated port now belongs
 	// to the test process rather than the selected native service session.
 	current := h.state(first.Instance.ID, v1.RuntimeReady)
@@ -278,12 +305,13 @@ func TestMCPStreamIsolation(t *testing.T) {
 	if strings.Contains(string(raw), "private-mcp-canary") {
 		t.Fatal("MCP payload leaked into snapshot")
 	}
-	checkMCPIdleShutdown(t, ctx, h)
+	peerState := h.state(second.Instance.ID, v1.RuntimeReady)
+	checkMCPIdleShutdown(t, ctx, h, peer, peerState.Instance.Execution.Ports["port"])
 }
 
 // checkMCPIdleShutdown keeps stdin open while the daemon disconnects. Protocol
 // framing here is a single owned SDK initialization, not a second protocol stack.
-func checkMCPIdleShutdown(t *testing.T, ctx context.Context, h *nativeHarness) {
+func checkMCPIdleShutdown(t *testing.T, ctx context.Context, h *nativeHarness, pendingSession *mcp.ClientSession, port int) {
 	t.Helper()
 	cmd := exec.CommandContext(ctx, h.binary, "mcp", "--state-dir", h.dir)
 	cmd.Dir = h.project
@@ -317,7 +345,16 @@ func checkMCPIdleShutdown(t *testing.T, ctx context.Context, h *nativeHarness) {
 	if response["result"] == nil {
 		t.Fatalf("MCP initialization failed: %s", response["error"])
 	}
+	pendingDone := startMCPPendingCall(t, ctx, pendingSession, port)
 	h.close()
+	select {
+	case err := <-pendingDone:
+		if err == nil {
+			t.Fatal("interrupted pending call reported success")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("daemon shutdown did not join pending backend call")
+	}
 	if err := owner.join(15*time.Second, 5*time.Second, cmd.Process.Kill); err != nil {
 		t.Fatal("MCP command did not exit with idle stdin", err)
 	}
@@ -328,4 +365,128 @@ func checkMCPIdleShutdown(t *testing.T, ctx context.Context, h *nativeHarness) {
 	if strings.Contains(stderr.String(), "DATA RACE") || strings.Contains(stderr.String(), "panic:") {
 		t.Fatal(stderr.String())
 	}
+}
+
+func TestMCPOwnerCancelsPendingHandler(t *testing.T) {
+	svc := &service{ownerJoinWait: 200 * time.Millisecond}
+	owner, finish, err := svc.beginMutation(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	router := &mcpRouter{ctx: owner}
+	server := router.server()
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	server.AddTool(&mcp.Tool{Name: "pending", InputSchema: json.RawMessage(`{"type":"object"}`)}, func(ctx context.Context, _ *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		close(entered)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-release:
+			return &mcp.CallToolResult{}, nil
+		}
+	})
+	front, back := mcp.NewInMemoryTransports()
+	served := make(chan error, 1)
+	go func() { defer finish(); served <- server.Run(owner, back) }()
+	client, err := mcp.NewClient(&mcp.Implementation{Name: "pending-test", Version: "1"}, nil).Connect(context.Background(), front, nil)
+	if err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	called := make(chan error, 1)
+	go func() {
+		_, err := client.CallTool(context.Background(), &mcp.CallToolParams{Name: "pending", Arguments: map[string]any{}})
+		called <- err
+	}()
+	<-entered
+	stopErr := svc.stopMutations()
+	close(release)
+	_ = client.Close()
+	<-called
+	<-served
+	if stopErr != nil {
+		t.Fatal("owner cancellation did not join pending handler", stopErr)
+	}
+}
+
+func TestMCPHTTPBodyFollowsOwnerAndSceneCancellation(t *testing.T) {
+	for _, boundary := range []string{"owner", "scene"} {
+		t.Run(boundary, func(t *testing.T) {
+			received := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				w.WriteHeader(http.StatusOK)
+				w.(http.Flusher).Flush()
+				close(received)
+				<-req.Context().Done()
+			}))
+			defer server.Close()
+			owner, cancelOwner := context.WithCancel(context.Background())
+			defer cancelOwner()
+			scene, cancelScene := context.WithCancel(context.Background())
+			defer cancelScene()
+			base := http.DefaultTransport.(*http.Transport).Clone()
+			defer base.CloseIdleConnections()
+			client := &http.Client{Transport: &mcpHTTPTransport{base: base, owner: owner, scene: scene}}
+			response, err := client.Post(server.URL, "application/json", strings.NewReader("{}"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			<-received
+			done := make(chan error, 1)
+			go func() { _, err := io.Copy(io.Discard, response.Body); _ = response.Body.Close(); done <- err }()
+			if boundary == "owner" {
+				cancelOwner()
+			} else {
+				cancelScene()
+			}
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Fatal("cancelled body completed successfully")
+				}
+			case <-time.After(15 * time.Second):
+				server.CloseClientConnections()
+				_ = response.Body.Close()
+				<-done
+				t.Fatal("owner cancellation did not interrupt response body")
+			}
+		})
+	}
+}
+
+// startMCPPendingCall observes a backend receipt before lifecycle cancellation.
+func startMCPPendingCall(t *testing.T, ctx context.Context, pendingSession *mcp.ClientSession, port int) <-chan error {
+	t.Helper()
+	pendingDone := make(chan error, 1)
+	go func() {
+		_, err := pendingSession.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/server/primary", "tool": "echo", "arguments": map[string]any{"value": "pending"}}})
+		pendingDone <- err
+	}()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/pending-status", port), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		response, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(body) == "1" {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("pending backend operation was not observed")
+		case <-tick.C:
+		}
+	}
+	return pendingDone
 }

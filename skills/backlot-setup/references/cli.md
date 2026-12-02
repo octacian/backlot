@@ -122,7 +122,12 @@ configuration fails; explicit settings conflicting with retained managed setting
 are rejected. External Caddy stays operator-owned and is not probed or stopped.
 Host-only use needs no Docker. A failed gateway start leaves compatible
 administration available and returns nonzero with its partial `InfraResponse`.
-No rollback or automatic scene startup occurs.
+No rollback or automatic scene startup occurs. Managed start/restart, including
+an already-running gateway start, also makes one bounded retry of eligible retained
+scene-route cleanup; [managed recovery](https.md#managed-gateway-recovery) defines
+selection, cancellation and partial failure. A cleanup failure leaves the gateway
+running and returns nonzero; `infra start` reports the running gateway and an
+independent error in its partial response.
 
 `infra status` returns `InfraResponse`: selected directory, daemon generation,
 compatible API access, managed process/listener readiness, aggregate `ready`,

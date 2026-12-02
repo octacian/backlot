@@ -429,13 +429,17 @@ func TestManagedHTTPSRuntime(t *testing.T) {
 		t.Fatal("gateway waiver warning omitted")
 	}
 	command(true, "gateway", "start")
-	// No scene stop/restart intervenes: shutdown must discover the recovered
-	// durable route even though this daemon has no in-memory execution owner.
+	// No scene stop/restart intervenes: gateway start must settle the recovered
+	// route even though this daemon has no in-memory execution owner.
+	reconciled, err := h.cli.Inspect(context.Background(), id)
+	if err != nil || reconciled.Instance.Execution.CleanupFailure != "" || reconciled.Instance.Execution.Settlement == nil || reconciled.Instance.Execution.Settlement.State != v1.ConsumerSettled {
+		t.Fatal("gateway start did not settle recovered scene", reconciled, err)
+	}
 	_, resumed, _ := managedPaths(h.dir)
 	host := strings.TrimSuffix(strings.TrimPrefix(origin, "https://"), ":"+strconv.Itoa(port))
 	savedConfig, err := os.ReadFile(resumed)
-	if err != nil || !strings.Contains(string(savedConfig), host) {
-		t.Fatal("explicit gateway start did not resume retained scene route", err)
+	if err != nil || strings.Contains(string(savedConfig), host) {
+		t.Fatal("explicit gateway start retained interrupted scene route", err)
 	}
 	command(true, "infra", "stop")
 	infraJoin(t, h)

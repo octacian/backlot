@@ -242,7 +242,23 @@ process/route ownership remains is unsafe.
 Shutdown/crash recovery attempts exact scene-route cleanup before authenticated
 gateway cleanup, preserves CA/configuration/data, marks interruption and requires explicit
 startup. An unavailable API retains route intents for retry through validated saved
-configuration. A trusted prior boot releases only obsolete process obligations;
+configuration. After managed gateway start/restart restores readiness (including an
+already-running `gateway start` or `infra start`), one cleanup pass retries this
+gateway's retained route-only obligations for inactive, unkept instances with no
+current owner or busy mutation. Independent native/container uncertainty and
+unsettled dependent tasks remain fenced. Successful cleanup also releases verified
+unused instance networks and settles consumers without rewriting historical exits
+or collection gaps; it never resumes applications.
+
+The pass has a 20-second retry budget and honors request cancellation before each
+retry and in Caddy/network and consumer-release checks. An in-flight native authority recheck retains
+its existing bounded receiver budget. It is not a background retry loop. Partial
+failure returns `cleanup_failed` while the gateway remains running; inspect
+`infra status`, `activity` and exact instance status, then retry `gateway start`
+or `stop INSTANCE_ID`. Infrastructure readiness remains separate from workload
+settlement; skipped busy/uncertain consumers still need explicit recovery.
+
+A trusted prior boot releases only obsolete process obligations;
 legacy bootless/missing-effect records and closed listeners cannot prove absence.
 See [native ownership and force semantics](daemon.md#native-execution).
 

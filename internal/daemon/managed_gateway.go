@@ -222,6 +222,22 @@ func (s *service) gatewayControl(ctx context.Context, action string, request v1.
 }
 
 func (s *service) gatewayControlSelected(ctx context.Context, action string, request v1.GatewayRequest, infra bool) (v1.GatewayResponse, error) {
+	if action == "status" {
+		return s.gatewayControlLocked(ctx, action, request, infra)
+	}
+	ctx, finish, err := s.beginMutation(ctx)
+	if err != nil {
+		return v1.GatewayResponse{}, err
+	}
+	defer finish()
+	response, err := s.gatewayControlLocked(ctx, action, request, infra)
+	if err != nil || response.Status != "running" || (action != "start" && action != "restart") {
+		return response, err
+	}
+	return response, s.recoverManagedRoutes(ctx, response.ClaimRevision)
+}
+
+func (s *service) gatewayControlLocked(ctx context.Context, action string, request v1.GatewayRequest, infra bool) (v1.GatewayResponse, error) {
 	if request.ConfigPath != "" && request.DefaultConfigPath != "" {
 		return v1.GatewayResponse{}, problem("invalid_request", "select either explicit or default gateway configuration")
 	}
@@ -231,17 +247,8 @@ func (s *service) gatewayControlSelected(ctx context.Context, action string, req
 	if request.Force && action != "stop" {
 		return v1.GatewayResponse{}, problem("invalid_request", "force is supported only by gateway stop")
 	}
-	if action != "status" {
-		var finish func()
-		var err error
-		ctx, finish, err = s.beginMutation(ctx)
-		if err != nil {
-			return v1.GatewayResponse{}, err
-		}
-		defer finish()
-		if ctx.Err() != nil {
-			return v1.GatewayResponse{}, problem("cancelled", "gateway command cancelled before acceptance")
-		}
+	if action != "status" && ctx.Err() != nil {
+		return v1.GatewayResponse{}, problem("cancelled", "gateway command cancelled before acceptance")
 	}
 	s.mu.Lock() // Serializes gateway lifecycle with scene launch acceptance.
 	defer s.mu.Unlock()
@@ -373,6 +380,82 @@ func (s *service) gatewayControlSelected(ctx context.Context, action string, req
 		return v1.GatewayResponse{}, err
 	}
 	return operationStatus(), nil
+}
+
+// recoverManagedRoutes retries only proven consumer teardown stranded by this
+// gateway's unavailable API. It never takes an instance lock beneath service.mu.
+func (s *service) recoverManagedRoutes(ctx context.Context, claim string) error {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	ids, err := s.store.runtimeRecoveryIDs()
+	if err != nil {
+		return err
+	}
+	var result error
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(result, problem("cleanup_failed", "gateway is running; pending scene cleanup retry interrupted; inspect activity and retry gateway start"))
+		}
+		lock := s.mutationLock(id)
+		if !lock.TryLock() {
+			continue
+		}
+		err := func() error {
+			defer lock.Unlock()
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.closing || s.executions[id] != nil {
+				return nil
+			}
+			managed, err := s.store.managed()
+			if err != nil {
+				return err
+			}
+			if managed.ClaimRevision != claim || managed.Status != "running" {
+				return problem("conflict", "gateway changed during pending scene cleanup; inspect activity")
+			}
+			instance, err := s.store.inspect(id)
+			if err != nil {
+				return err
+			}
+			journal, err := s.store.runtime(id)
+			if err != nil {
+				return err
+			}
+			if active(instance.Status) || instance.Execution == nil || instance.Execution.Kept || !journal.GatewayOnlyCleanup || journal.Gateway == nil || journal.Gateway.Endpoint != managed.Config.Endpoint || journal.Gateway.Scope != managed.Scope {
+				return nil
+			}
+			if err := s.store.guardDependentTasks(id); err != nil {
+				var detail *v1.PlanError
+				if errors.As(err, &detail) && detail.Code == "cleanup_failed" {
+					return nil
+				}
+				return err
+			}
+			children, err := s.store.dependentTasks(id)
+			if err != nil {
+				return err
+			}
+			for _, child := range children {
+				if s.executions[child] != nil {
+					return nil
+				}
+			}
+			if err := s.store.recoverExecutionContext(ctx, id, v1.SettlementDaemonRecovery, false); err != nil {
+				return err
+			}
+			instance, err = s.store.inspect(id)
+			if err == nil && instance.Execution.CleanupFailure != "" {
+				err = problem("cleanup_failed", "gateway is running; instance "+id+" cleanup remains incomplete; inspect status and retry stop")
+			}
+			return err
+		}()
+		result = errors.Join(result, err)
+	}
+	if result != nil {
+		return errors.Join(problem("cleanup_failed", "gateway is running; pending scene cleanup remains incomplete; inspect activity and retry gateway start or stop the recorded instance"), result)
+	}
+	return nil
 }
 
 func (s *store) publishedActive() error {

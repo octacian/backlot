@@ -78,9 +78,15 @@ that the behaviour is not already covered at the same level.
 - **A review finding needs a fix and evidence, not always a test.** Add a test
   only when the finding meets the bar above, and put it in the feature's test
   file, not a review-named one.
-- **Watch a new test fail once.** Break or stub the path it guards, confirm it
-  fails, restore it, and say how in the PR. Clear witnesses between phases so a
-  test cannot pass on evidence from an earlier step.
+- **Check that new or materially changed tests guard the intended behaviour.**
+  An assertion that directly checks the guarded outcome is normally enough.
+  Where credible risk of vacuous success (such as lenient fixtures or stale
+  witnesses) or a safety guarantee from the bar above warrants failure evidence,
+  use an observed before-fix failure or controlled breakage/stubbing. Either
+  must fail the guarding assertion for the expected reason, not during setup;
+  describe that evidence in the PR and restore any deliberately broken path.
+  Breakage is not required for every test or subcase. Clear witnesses between
+  phases so a test cannot pass on evidence from an earlier step.
 - **A test that passes on rerun is broken.** Fix it, or file an issue and link
   it from the PR; do not rerun to green silently.
 - **Assert behaviour, not shape.** Do not count commands, records or schemas,

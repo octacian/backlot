@@ -11,12 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	v1 "github.com/octacian/backlot/api/v1"
+	"github.com/octacian/backlot/internal/plan"
 )
 
 func runMCPStdioFixture(t *testing.T) {
@@ -240,4 +242,114 @@ func TestMCPStdioOwnership(t *testing.T) {
 		t.Fatal("scene stop did not cancel initialization")
 	}
 
+}
+
+// Cancellation is held past durable guardian creation, so rollback cannot pass
+// vacuously by cancelling before allocation or by waiting for scene teardown.
+func TestMCPStdioCancelledActivationReleasesGuardian(t *testing.T) {
+	project := shortTemp(t)
+	config := writeFixture(t, project)
+	source, err := plan.Locate(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := plan.Prepare(source, v1.PlanRequest{ProjectPath: project, ConfigPath: config, Scene: "dev"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity, err := captureSource(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := openStore(shortTemp(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = state.db.Close() }()
+	accepted, _, err := state.begin(snapshot, identity.checkout, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := accepted.Instance.ID
+	if err := state.effect(id, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.complete(id); err != nil {
+		t.Fatal(err)
+	}
+	result := &v1.ExecutionResult{Attempt: newID(), Components: []v1.ComponentResult{{Name: "tools", Status: "available"}}}
+	if err := state.saveRuntime(id, runtimeRecord{Attempt: result.Attempt}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := state.execution(id, v1.Starting, result); err != nil {
+		t.Fatal(err)
+	}
+	instance, err := state.execution(id, v1.RuntimeReady, result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := &execution{attempt: result.Attempt, source: identity, done: make(chan struct{}), grace: time.Second}
+	svc := &service{directory: state.directory, store: state, executions: map[string]*execution{id: entry}}
+	router := &mcpRouter{ctx: context.Background(), service: svc, backends: map[string]*mcpBackend{}}
+	directory, err := plan.WorkingDirectory(project, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	destination := mcpDestination{id: "dev/tools/stdio", instance: instance, entry: entry, component: v1.PlannedComponent{Name: "tools", Kind: v1.MCPStdio, Runtime: v1.Native, Executable: "/bin/sh", Command: &v1.Command{Tool: "sh"}, WorkingDirectory: directory}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	entry.mu.Lock()
+	release := sync.OnceFunc(entry.mu.Unlock)
+	done := make(chan struct{})
+	var launchErr error
+	go func() { defer close(done); _, launchErr = router.stdioBackend(ctx, destination) }()
+	defer func() {
+		cancel()
+		release()
+		<-done
+		for _, group := range entry.groups {
+			if err := group.Stop(time.Second); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	budget, finish := context.WithTimeout(context.Background(), 15*time.Second)
+	defer finish()
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		journal, err := state.runtime(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(journal.Groups) == 1 {
+			break
+		}
+		select {
+		case <-budget.Done():
+			t.Fatal("guardian creation was not journaled")
+		case <-ticker.C:
+		}
+	}
+	cancel()
+	release()
+	select {
+	case <-done:
+	case <-budget.Done():
+		t.Fatal("cancelled activation did not join")
+	}
+	if !errors.Is(launchErr, context.Canceled) {
+		t.Fatalf("activation error: %v", launchErr)
+	}
+	if len(entry.groups) != 1 || entry.groups[0].Alive() {
+		t.Fatal("cancelled lazy activation retained its guardian")
+	}
+	current, err := state.inspect(id)
+	if err != nil || current.Status != v1.RuntimeReady {
+		t.Fatalf("rollback changed scene lifetime: %+v %v", current, err)
+	}
+	journal, err := state.runtime(id)
+	if err != nil || len(journal.Groups) != 1 {
+		t.Fatalf("rollback discarded durable cleanup identity: %+v %v", journal, err)
+	}
 }

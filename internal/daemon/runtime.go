@@ -1302,37 +1302,39 @@ func (s *service) launch(ctx context.Context, id, name, executable string, comma
 	} else {
 		group, startErr = native.StartApplication(self, file, file, name, result.Attempt)
 	}
+	// Once created, return the authority even on failure so lazy callers can
+	// roll it back without waiting for scene teardown. The journal retains it.
 	journal.LaunchPending, journal.PendingBoot = false, ""
 	closeErr := file.Close()
 	if group != nil {
 		if group.Identity.Boot != boot {
-			return nil, errors.New("native launch boot provenance mismatch; preserve intent")
+			return group, errors.New("native launch boot provenance mismatch; preserve intent")
 		}
 		entry.groups = append(entry.groups, group)
 		journal.Groups = append(journal.Groups, group.Identity)
 		if err := s.store.saveRuntime(id, *journal); err != nil {
-			return nil, errors.Join(startErr, closeErr, err)
+			return group, errors.Join(startErr, closeErr, err)
 		}
 	}
 	if startErr != nil {
 		if group == nil {
 			startErr = errors.Join(startErr, s.store.saveRuntime(id, *journal))
 		}
-		return nil, errors.Join(startErr, closeErr)
+		return group, errors.Join(startErr, closeErr)
 	}
 	if closeErr != nil {
-		return nil, closeErr
+		return group, closeErr
 	}
 	entry.mu.Lock()
 	defer entry.mu.Unlock()
 	if err := entry.source.verify(); err != nil {
-		return nil, err
+		return group, err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return group, err
 	}
 	if err := checkDirectory(); err != nil {
-		return nil, err
+		return group, err
 	}
 	if workingDirectory == "" {
 		workingDirectory = filepath.Dir(snapshot.Plan.ManifestPath)

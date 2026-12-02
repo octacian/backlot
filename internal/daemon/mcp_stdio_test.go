@@ -248,7 +248,10 @@ func TestMCPStdioOwnership(t *testing.T) {
 // Cancellation is held past durable guardian creation, so rollback cannot pass
 // vacuously by cancelling before allocation or by waiting for scene teardown.
 func TestMCPStdioCancelledActivationReleasesGuardian(t *testing.T) {
-	project := shortTemp(t)
+	project := filepath.Join(shortTemp(t), "project")
+	if err := os.Symlink(shortTemp(t), project); err != nil {
+		t.Fatal(err)
+	}
 	config := writeFixture(t, project)
 	source, err := plan.Locate(project)
 	if err != nil {
@@ -292,7 +295,7 @@ func TestMCPStdioCancelledActivationReleasesGuardian(t *testing.T) {
 	entry := &execution{attempt: result.Attempt, source: identity, done: make(chan struct{}), grace: time.Second}
 	svc := &service{directory: state.directory, store: state, executions: map[string]*execution{id: entry}}
 	router := &mcpRouter{ctx: context.Background(), service: svc, backends: map[string]*mcpBackend{}}
-	directory, err := plan.WorkingDirectory(project, "")
+	directory, err := plan.WorkingDirectory(source.ProjectPath, "")
 	if err != nil {
 		t.Fatal(err)
 	}

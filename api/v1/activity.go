@@ -278,7 +278,7 @@ func (s StopAllSummary) Validate() error {
 
 // BulkObservation reports local cancellation delivery independently of daemon completion.
 type BulkObservation struct {
-	// Cancellation is acknowledged, too_late, rejected, or unknown.
+	// Cancellation is acknowledged, too_late, observation_only, rejected, or unknown.
 	Cancellation string `json:"cancellation"`
 	// Completion is known only after an observed daemon summary.
 	Completion string `json:"completion"`
@@ -312,7 +312,7 @@ func (r StopAllRecord) Validate() error {
 	}
 	if r.Type == "control" || r.Type == "observation" {
 		o := r.Observation
-		if o == nil || r.Target != nil || r.Summary != nil || o.Cancellation != "acknowledged" && o.Cancellation != "too_late" && o.Cancellation != "rejected" && o.Cancellation != "unknown" || o.Completion != "known" && o.Completion != "unknown" {
+		if o == nil || r.Target != nil || r.Summary != nil || o.Cancellation != "acknowledged" && o.Cancellation != "too_late" && o.Cancellation != "observation_only" && o.Cancellation != "rejected" && o.Cancellation != "unknown" || o.Completion != "known" && o.Completion != "unknown" {
 			return bad()
 		}
 		return nil

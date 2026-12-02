@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	v1 "github.com/octacian/backlot/api/v1"
@@ -21,8 +22,9 @@ import (
 )
 
 type execution struct {
-	bulkCancelled       bool // guarded by service.mu; retains data and suppresses investigation keep
-	taskAdmissionClosed bool // guarded by service.mu; teardown closes before joining dependents
+	startupReady        atomic.Bool // execution-owner readiness retires persistent initiation control
+	bulkCancelled       bool        // guarded by service.mu; retains data and suppresses investigation keep
+	taskAdmissionClosed bool        // guarded by service.mu; teardown closes before joining dependents
 	borrowed            bool
 	referenceID         string
 	referencePlan       *v1.PlanResponse
@@ -243,6 +245,7 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 		response.ManifestDrift = plan.ManifestDrift(current.Plan, snapshot.Plan)
 		response.ConfigDrift = plan.ConfigurationDrift(current.Plan, snapshot.Plan)
 		if bound {
+			s.bindLifecycleJoin(ctx, id)
 			if err := s.checkWorkload(ctx); err != nil {
 				return empty, err
 			}
@@ -269,14 +272,15 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 		if err := s.checkWorkload(ctx); err != nil {
 			return empty, err
 		}
-		if _, err := s.stopExecution(id); err != nil {
+		if _, err := s.stopExecution(id, lifecycleStopCheckpoints(ctx)...); err != nil {
+			err = lifecycleCheckpointError(ctx, err)
 			var typed *v1.PlanError
 			if !errors.As(err, &typed) || typed.Code != "collection_failed" {
 				return empty, err
 			}
 		}
-		if err := s.store.recoverExecutionCause(id, v1.SettlementExplicitStop, false); err != nil {
-			return empty, err
+		if err := s.store.recoverExecutionCause(id, v1.SettlementExplicitStop, false, lifecycleStopCheckpoints(ctx)...); err != nil {
+			return empty, lifecycleCheckpointError(ctx, err)
 		}
 		acceptanceSnapshot = &snapshot
 	} else if request.InstanceID == "" {
@@ -324,7 +328,8 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 		if err := s.checkWorkload(ctx); err != nil {
 			return empty, err
 		}
-		if _, err := s.stopExecution(id); err != nil {
+		if _, err := s.stopExecution(id, lifecycleStopCheckpoints(ctx)...); err != nil {
+			err = lifecycleCheckpointError(ctx, err)
 			var typed *v1.PlanError
 			if !errors.As(err, &typed) || typed.Code != "collection_failed" {
 				return empty, err
@@ -336,9 +341,12 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 			return empty, err
 		}
 		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		cleanupErr := s.store.removeResources(cleanup, id)
+		cleanupErr := s.store.removeResources(bulkStopContext(cleanup, lifecycleStopCheckpoints(ctx)), id)
 		cancel()
 		if cleanupErr != nil {
+			if _, controlled := ctx.Value(lifecycleKey{}).(*lifecycleControl); controlled && cleanupErr == context.Canceled && ctx.Err() == context.Canceled {
+				return empty, lifecycleCheckpointError(ctx, cleanupErr)
+			}
 			return empty, problem("cleanup_failed", s.store.recordCleanupFailure(id, cleanupErr).Error())
 		}
 	}
@@ -405,6 +413,11 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 	if ordinaryPersistent {
 		expected = &observed
 	}
+	releaseControl, controlErr := s.lifecycleAcceptance(ctx)
+	if controlErr != nil {
+		return empty, controlErr
+	}
+	defer releaseControl()
 	response.Instance, err = s.store.acceptExecutionSnapshot(id, r, result, request.InstanceID != "" || ordinaryPersistent || response.Instance.Status == v1.Stopped, acceptanceSnapshot, expected)
 	if err != nil {
 		return empty, err
@@ -425,6 +438,7 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 		cancel()
 		return empty, err
 	}
+	bindLifecycleExecution(ctx, entry, snapshot.Plan.Lifetime == v1.Persistent && !request.Attached)
 	go s.execute(runCtx, id, snapshot, r, entry, result, identity)
 	return response, nil
 }
@@ -1133,6 +1147,7 @@ func (s *service) execute(ctx context.Context, id string, snapshot plan.Snapshot
 	if failure = save(v1.RuntimeReady); failure != nil {
 		return
 	}
+	entry.startupReady.Store(true)
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	for {

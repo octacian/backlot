@@ -231,6 +231,18 @@ func (s *service) gatewayControlSelected(ctx context.Context, action string, req
 	if request.Force && action != "stop" {
 		return v1.GatewayResponse{}, problem("invalid_request", "force is supported only by gateway stop")
 	}
+	if action != "status" {
+		var finish func()
+		var err error
+		ctx, finish, err = s.beginMutation(ctx)
+		if err != nil {
+			return v1.GatewayResponse{}, err
+		}
+		defer finish()
+		if ctx.Err() != nil {
+			return v1.GatewayResponse{}, problem("cancelled", "gateway command cancelled before acceptance")
+		}
+	}
 	s.mu.Lock() // Serializes gateway lifecycle with scene launch acceptance.
 	defer s.mu.Unlock()
 	r, err := s.store.managed()
@@ -336,6 +348,11 @@ func (s *service) gatewayControlSelected(ctx context.Context, action string, req
 			}
 		}
 		s.gatewayGroup = nil
+		if action == "restart" {
+			if err := s.store.sharedPoint("gateway-stopped"); err != nil {
+				return v1.GatewayResponse{}, err
+			}
+		}
 		if action == "stop" {
 			return operationStatus(), nil
 		}
@@ -348,6 +365,9 @@ func (s *service) gatewayControlSelected(ctx context.Context, action string, req
 			return operationStatus(), nil
 		}
 		return v1.GatewayResponse{}, problem("gateway_unavailable", "managed gateway lost readiness; use explicit gateway restart after stopping published scenes")
+	}
+	if ctx.Err() != nil {
+		return v1.GatewayResponse{}, problem("cancelled", "gateway command cancelled before startup")
 	}
 	if err := s.startManaged(ctx, &r); err != nil {
 		return v1.GatewayResponse{}, err

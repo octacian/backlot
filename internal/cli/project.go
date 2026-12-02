@@ -51,8 +51,11 @@ func projectSetup(ctx context.Context, c *urfave.Command) error {
 		}
 		format := filepath.Ext(from)
 		if from == "-" {
-			data, err = io.ReadAll(io.LimitReader(os.Stdin, manifest.MaxBytes+1))
+			data, err = io.ReadAll(io.LimitReader(terminalInput{ctx: ctx, fd: int(os.Stdin.Fd())}, manifest.MaxBytes+1))
 			format = ".yaml"
+			if ctx.Err() != nil {
+				return output(c, nil, ctx.Err())
+			}
 		} else {
 			data, err = projectconfig.Read(from)
 		}
@@ -95,6 +98,9 @@ func projectSetup(ctx context.Context, c *urfave.Command) error {
 		if err != nil {
 			return output(c, nil, err)
 		}
+	}
+	if ctx.Err() != nil {
+		return output(c, nil, ctx.Err())
 	}
 	result, err = setup.Save(ctx, update, request.Generate, request.RemoveInputs, request.RemoveTools)
 	if err != nil {

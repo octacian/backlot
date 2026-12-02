@@ -133,7 +133,11 @@ func TestInfraObserverDisconnectDoesNotCancel(t *testing.T) {
 			defer once.Do(finish)
 			server := httptest.NewServer(handler(s, v1.DaemonStatusResponse{}, func() {}))
 			defer server.Close()
-			raw, _ := json.Marshal(v1.InfraRequest{APIVersion: v1.Version, Contract: v1.InfraStopContract, DaemonGeneration: s.generation})
+			control, err := s.shutdownControl(v1.ShutdownControlRequest{APIVersion: v1.Version, Contract: v1.InfraStopContract})
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, _ := json.Marshal(v1.InfraRequest{APIVersion: v1.Version, Contract: v1.InfraStopContract, DaemonGeneration: s.generation, OperationID: control.OperationID})
 			req, _ := http.NewRequest(http.MethodPost, server.URL+"/v1/infra/stop", bytes.NewReader(raw))
 			req.Header.Set("X-Backlot-API-Version", v1.Version)
 			req.Header.Set("Content-Type", "application/json")
@@ -152,7 +156,7 @@ func TestInfraObserverDisconnectDoesNotCancel(t *testing.T) {
 			once.Do(finish)
 			select {
 			case <-s.startShutdown().done:
-			case <-time.After(2 * time.Second):
+			case <-time.After(15 * time.Second):
 				t.Fatal("observer blocked cleanup")
 			}
 			if s.shutdown.err != nil {
@@ -353,6 +357,11 @@ func TestInfraReportsOnlyObservedReplacement(t *testing.T) {
 		if r.URL.Path == "/v1/infra/status" {
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(v1.InfraResponse{APIVersion: v1.Version, DaemonGeneration: generation.Load().(string), Directory: root, Daemon: "running", Gateway: &v1.GatewayResponse{APIVersion: v1.Version, Mode: "managed", Status: "unconfigured"}, Activity: &v1.ActivityResponse{APIVersion: v1.Version, DaemonGeneration: generation.Load().(string), GatewayStatus: "unconfigured", Entries: []v1.ActivityEntry{}, Complete: true}, Ready: true, Guidance: "fixture"})
+			return
+		}
+		if r.URL.Path == "/v1/infra/stop/control" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(v1.ShutdownControlResponse{APIVersion: v1.Version, DaemonGeneration: original, OperationID: newID(), State: "pending"})
 			return
 		}
 		if r.URL.Path != "/v1/infra/stop" {

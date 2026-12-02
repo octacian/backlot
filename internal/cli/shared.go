@@ -19,7 +19,7 @@ func sharedCommand() *urfave.Command {
 		if name == "list" {
 			args, example = " ", "Example: backlot shared list"
 		}
-		children = append(children, &urfave.Command{Name: name, Description: example, ArgsUsage: args, Usage: map[string]string{"list": "List retained shared server identities and allocation counts", "inspect": "Read one recorded shared server", "start": "Start one recorded shared server", "stop": "Stop one recorded shared server, retaining storage", "restart": "Restart one recorded shared server, retaining storage", "destroy": "Delete one allocation-free recorded shared server and its data"}[name], Flags: flags, Action: func(ctx context.Context, c *urfave.Command) error {
+		children = append(children, &urfave.Command{Name: name, Description: example + "\nSIGINT/SIGTERM cancels initiated lifecycle work between safe steps; started cleanup settles and completed deletions remain. Restart will not start again after cancellation. List/inspect remain observational. Second Ctrl-C leaves initiated-work observation.", ArgsUsage: args, Usage: map[string]string{"list": "List retained shared server identities and allocation counts", "inspect": "Read one recorded shared server", "start": "Start one recorded shared server", "stop": "Stop one recorded shared server, retaining storage", "restart": "Restart one recorded shared server, retaining storage", "destroy": "Delete one allocation-free recorded shared server and its data"}[name], Flags: flags, Action: func(ctx context.Context, c *urfave.Command) error {
 			count := 1
 			if c.Name == "list" {
 				count = 0
@@ -36,13 +36,19 @@ func sharedCommand() *urfave.Command {
 			}
 			cli := client.New(daemon.SocketPath(dir))
 			defer cli.Close()
-			var response v1.SharedResponse
-			if c.Name == "destroy" {
-				response, err = cli.DestroyShared(ctx, v1.SharedDestroyRequest{APIVersion: v1.Version, ServiceID: c.Args().First(), Force: c.Bool("force")})
-			} else {
-				response, err = cli.Shared(ctx, c.Name, v1.SharedRequest{APIVersion: v1.Version, ServiceID: c.Args().First()})
+			run := func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+				var response v1.SharedResponse
+				if c.Name == "destroy" {
+					response, err = cli.DestroyShared(ctx, v1.SharedDestroyRequest{Control: id, APIVersion: v1.Version, ServiceID: c.Args().First(), Force: c.Bool("force")})
+				} else {
+					response, err = cli.Shared(ctx, c.Name, v1.SharedRequest{Control: id, APIVersion: v1.Version, ServiceID: c.Args().First()})
+				}
+				return lifecycleOutput(ctx, c, response, err)
 			}
-			return output(c, response, err)
+			if c.Name == "list" || c.Name == "inspect" {
+				return run(ctx, c, nil)
+			}
+			return observeLifecycle(ctx, c, cli, "shared/"+c.Name, run)
 		}})
 	}
 	return &urfave.Command{Name: "shared", Usage: "Inspect and control retained project-owned shared servers", Commands: children}

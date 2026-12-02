@@ -43,8 +43,7 @@ func infraJoin(t *testing.T, h *nativeHarness) {
 	h.absent()
 }
 
-func TestInfraCLI(t *testing.T) {
-	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+func testInfraCLI(t *testing.T, binary string) {
 	h := newNativeHarness(t, binary)
 	config := filepath.Join(filepath.Dir(h.dir), "machine.json")
 	if err := os.WriteFile(config, []byte(`{"version":"backlot/v1"}`), 0600); err != nil {
@@ -121,6 +120,9 @@ func TestInfraCLI(t *testing.T) {
 	}
 	infraCLI(t, binary, h.dir, true, "infra", "status")
 	t.Log("real CLI legacy workaround needs no gateway restart; unified stream completed; absent cleanup stays unknown")
+	t.Run("cancellation-shutdown", func(t *testing.T) { testShutdownCLICommitBoundary(t, binary) })
+	t.Run("cancellation-stop-checkpoint", func(t *testing.T) { testLifecycleStopCheckpointCLI(t, binary) })
+	t.Run("cancellation-shared-protocol", func(t *testing.T) { testLifecycleSharedCLIProtocol(t, binary) })
 }
 
 func TestInfraManagedRuntime(t *testing.T) {

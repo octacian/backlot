@@ -18,6 +18,8 @@ type TaskBinding struct {
 // TaskRunRequest explicitly invokes one enabled task against a recorded ready scene.
 // Inspect, Renew and StopRequest address its independent returned instance ID.
 type TaskRunRequest struct {
+	// Control binds explicit command intent independently of its HTTP observer.
+	Control *LifecycleIdentity `json:"control,omitempty"`
 	// APIVersion selects the shared wire contract.
 	APIVersion string `json:"api_version"`
 	// Target selects the persistent parent without starting it.

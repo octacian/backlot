@@ -882,6 +882,9 @@ func (s *service) sharedControlWithForce(ctx context.Context, action string, req
 	}
 	defer release()
 	for _, id := range ids {
+		if ctx.Err() != nil {
+			return response, problem("cancelled", "shared command cancelled before action")
+		}
 		record, err := s.store.sharedService(id)
 		if err != nil {
 			return response, err
@@ -901,17 +904,22 @@ func (s *service) sharedControlWithForce(ctx context.Context, action string, req
 					return response, err
 				}
 			}
+			stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 			if force {
-				err = s.store.stopForcedShared(ctx, &record, cause)
+				err = s.store.stopForcedShared(stopCtx, &record, cause)
 			} else {
-				err = s.store.stopShared(ctx, &record, cause)
+				err = s.store.stopShared(stopCtx, &record, cause)
 			}
+			stopCancel()
 			if err != nil {
 				return response, err
 			}
 		}
 		switch action {
 		case "start", "restart":
+			if ctx.Err() != nil {
+				return response, problem("cancelled", "shared command cancelled before startup")
+			}
 			if err = s.store.startShared(ctx, &record, cause); err != nil {
 				return response, err
 			}
@@ -923,28 +931,38 @@ func (s *service) sharedControlWithForce(ctx context.Context, action string, req
 			record.Status = "destroying"
 			err = s.store.saveShared(&record, cause)
 			for _, resource := range []*ownedResource{&record.Server, &record.Volume, &record.Network} {
-				if err != nil || resource.Removed {
+				if err != nil {
+					break
+				}
+				if ctx.Err() != nil {
+					err = problem("cancelled", "shared destruction cancelled before the next resource")
+					break
+				}
+				if resource.Removed {
 					continue
 				}
+				resourceCtx, resourceCancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 				if force {
-					err = removeForcedSharedResource(ctx, d, *resource)
+					err = removeForcedSharedResource(resourceCtx, d, *resource)
 				} else if resource.Kind == "container" {
-					err = removeContainer(ctx, d, *resource)
+					err = removeContainer(resourceCtx, d, *resource)
 				} else {
-					err = removeDockerResource(ctx, d, *resource)
+					err = removeDockerResource(resourceCtx, d, *resource)
 				}
 				if err == nil {
 					err = s.store.sharedPoint("remove-effect:" + resource.Kind)
 				}
 				if err == nil {
-					observed := verifySharedResource(ctx, d, *resource, force)
+					observed := verifySharedResource(resourceCtx, d, *resource, force)
 					if !errdefs.IsNotFound(observed) {
 						err = problem("cleanup_failed", "shared resource absence unverified; obligation retained")
+						resourceCancel()
 						continue
 					}
 					resource.Removed = true
 					err = s.store.saveShared(&record, cause)
 				}
+				resourceCancel()
 			}
 			_ = d.Close()
 			if err != nil {

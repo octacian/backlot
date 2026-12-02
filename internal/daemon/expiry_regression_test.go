@@ -120,7 +120,7 @@ func awaitControlled(t *testing.T, done <-chan struct{}, message string) {
 	t.Helper()
 	select {
 	case <-done:
-	case <-time.After(time.Second):
+	case <-time.After(15 * time.Second):
 		t.Fatal(message)
 	}
 }

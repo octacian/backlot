@@ -72,6 +72,12 @@ func TestStartupAdapterAttemptAndSignalBoundaries(t *testing.T) {
 					response.Instance.Execution = &result
 				}
 				switch r.URL.Path {
+				case "/v1/lifecycle/control":
+					var q v1.LifecycleControlRequest
+					if json.NewDecoder(r.Body).Decode(&q) != nil || q.Validate() != nil || q.Identity != nil {
+						t.Error("observation fault acquired explicit cancellation authority")
+					}
+					_ = json.NewEncoder(w).Encode(v1.LifecycleControlResponse{APIVersion: v1.Version, Identity: v1.LifecycleIdentity{DaemonGeneration: id, OperationID: strings.Repeat("e", 64)}, State: "pending"})
 				case "/v1/status":
 					_ = json.NewEncoder(w).Encode(v1.DaemonStatusResponse{APIVersion: v1.Version, StateVersion: v1.StateVersion, Status: "running", PID: os.Getpid(), LeaseDuration: "1m"})
 				case "/v1/run", "/v1/inspect":
@@ -199,12 +205,15 @@ func TestAcceptedCLIObservationFailuresKeepIdentity(t *testing.T) {
 					w.Header().Set("Content-Type", "application/json")
 					w.Header().Set("X-Backlot-API-Version", v1.Version)
 					switch r.URL.Path {
+					case "/v1/lifecycle/control":
+						var q v1.LifecycleControlRequest
+						if json.NewDecoder(r.Body).Decode(&q) != nil || q.Validate() != nil || q.Identity != nil {
+							t.Error("observation fault acquired explicit cancellation authority")
+						}
+						_ = json.NewEncoder(w).Encode(v1.LifecycleControlResponse{APIVersion: v1.Version, Identity: v1.LifecycleIdentity{DaemonGeneration: id, OperationID: strings.Repeat("e", 64)}, State: "pending"})
 					case "/v1/status":
 						_ = json.NewEncoder(w).Encode(v1.DaemonStatusResponse{APIVersion: v1.Version, StateVersion: v1.StateVersion, Status: "running", PID: os.Getpid(), LeaseDuration: "30s"})
 					case "/v1/run", "/v1/scenes/start":
-						if fault == "cleanup" {
-							cancel()
-						}
 						if adapter == "run" {
 							_ = json.NewEncoder(w).Encode(response)
 						} else {
@@ -224,6 +233,12 @@ func TestAcceptedCLIObservationFailuresKeepIdentity(t *testing.T) {
 						_ = json.NewEncoder(w).Encode(v1.ErrorResponse{APIVersion: v1.Version, Error: v1.PlanError{Code: "cleanup_uncertain", Message: "cleanup result unavailable"}})
 					case "/v1/inspect", "/v1/scenes/status":
 						polls.Add(1)
+						if fault == "cleanup" {
+							// The accepted identity was received; caller cancellation now only ends observation.
+							cancel()
+							<-r.Context().Done()
+							return
+						}
 						if fault == "invalid-wire" {
 							_, _ = io.WriteString(w, `{"api_version":"v1","instance":{"id":"invalid-private-canary"}}`)
 							return
@@ -280,7 +295,7 @@ func TestAcceptedCLIObservationFailuresKeepIdentity(t *testing.T) {
 				if detail == nil || !strings.Contains(detail.Message, "Last observed") || retained.Instance.ID != id || startupAttempt(retained.Instance) != attempt || retained.Instance.Status != v1.Starting || !retained.ManifestDrift || !retained.ConfigDrift || retained.LeaseToken != "" || retained.StartupDetails != nil || retained.Attachment != nil || strings.Contains(out.String(), "invalid-private-canary") || strings.Contains(out.String(), strings.Repeat("d", 64)) {
 					t.Fatal("unsafe or lost accepted snapshot", out.String(), err)
 				}
-				if fault == "cleanup" && stops.Load() != 1 || fault == "renewal" && renewals.Load() != 1 || fault != "cleanup" && polls.Load() != 1 {
+				if stops.Load() != 0 || fault == "renewal" && renewals.Load() != 1 || fault != "renewal" && polls.Load() != 1 {
 					t.Fatal("wrong fault exercised", stops.Load(), renewals.Load(), polls.Load())
 				}
 			})

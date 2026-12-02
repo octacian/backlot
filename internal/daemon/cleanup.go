@@ -84,6 +84,7 @@ func cleanupHash(key []byte, values ...any) string {
 func (s *service) cleanupPreviewLocked(ctx context.Context, q v1.CleanupRequest, selected ...cleanupSelection) (out cleanupPreview, err error) {
 	out.scope = q
 	out.scope.ApplyPreview = ""
+	out.scope.Control = nil
 	out.targets = []cleanupSelection{}
 	if err = q.Validate(); err != nil {
 		return out, err
@@ -389,12 +390,21 @@ func (s *service) startCleanup(ctx context.Context, q v1.CleanupRequest) (*clean
 	preview, err := s.cleanupPreviewLocked(ctx, q)
 	if err != nil {
 		release()
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			return nil, problem("cancelled", "cleanup cancelled before acceptance")
+		}
 		return nil, err
 	}
 	if preview.digest != q.ApplyPreview {
 		release()
 		return nil, problem("stale_preview", "cleanup preview changed; obtain a fresh preview")
 	}
+	releaseControl, controlErr := s.lifecycleAcceptance(ctx)
+	if controlErr != nil {
+		release()
+		return nil, controlErr
+	}
+	defer releaseControl()
 	if err := ctx.Err(); err != nil {
 		release()
 		return nil, err
@@ -446,6 +456,11 @@ func (s *service) startCleanup(ctx context.Context, q v1.CleanupRequest) (*clean
 	id := newID()
 	operation := &cleanupOperation{changed: make(chan struct{}), cancel: cancel, id: id, observing: true}
 	s.cleanupOperations[id] = operation
+	if c, _ := ctx.Value(lifecycleKey{}).(*lifecycleControl); c != nil {
+		c.requestDone = true
+		c.cleanup = operation
+		c.effectCancel = cancel
+	}
 	record := v1.CleanupRecord{APIVersion: v1.Version, Type: "accepted", DaemonGeneration: s.generation, OperationID: id}
 	operation.emit(record)
 	release()
@@ -670,11 +685,15 @@ func (s *service) releaseCleanup(id string, o *cleanupOperation, observerEnded b
 	}
 }
 
-func (s *service) writeCleanup(w http.ResponseWriter, r *http.Request, q v1.CleanupRequest) {
+func (s *service) writeCleanup(w http.ResponseWriter, r *http.Request, q v1.CleanupRequest, initiation ...context.Context) {
+	ctx := r.Context()
+	if len(initiation) > 0 {
+		ctx = initiation[0]
+	}
 	var operation *cleanupOperation
 	if q.ApplyPreview != "" {
 		var err error
-		operation, err = s.startCleanup(r.Context(), q)
+		operation, err = s.startCleanup(ctx, q)
 		if err != nil {
 			writeError(w, err)
 			return

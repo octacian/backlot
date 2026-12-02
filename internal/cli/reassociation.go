@@ -75,9 +75,12 @@ func projectIdentityCommand(name string) *urfave.Command {
 					break
 				}
 			}
-			chosen, e := chooseRegistrationPath(os.Stdin, c.ErrWriter, response.Checkout.Path, conflict.ClaimedPath)
+			chosen, e := chooseRegistrationPath(terminalInput{ctx: ctx, fd: int(os.Stdin.Fd())}, c.ErrWriter, response.Checkout.Path, conflict.ClaimedPath)
 			if e != nil {
 				return e
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
 			}
 			request.FreshIdentityAt = chosen
 			request.CheckoutID = ""

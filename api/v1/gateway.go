@@ -8,10 +8,12 @@ import (
 
 // GatewayRequest controls the daemon-owned gateway; configuration is needed at start.
 type GatewayRequest struct {
-	ExpectedClaimRevision string `json:"expected_claim_revision,omitempty"`
-	APIVersion            string `json:"api_version"`
-	ConfigPath            string `json:"config_path,omitempty"`
-	Force                 bool   `json:"force,omitempty"`
+	// Control binds explicit command intent independently of its HTTP observer.
+	Control               *LifecycleIdentity `json:"control,omitempty"`
+	ExpectedClaimRevision string             `json:"expected_claim_revision,omitempty"`
+	APIVersion            string             `json:"api_version"`
+	ConfigPath            string             `json:"config_path,omitempty"`
+	Force                 bool               `json:"force,omitempty"`
 	// DefaultConfigPath is a CLI-resolved candidate, used only while unconfigured.
 	DefaultConfigPath string `json:"default_config_path,omitempty"`
 }

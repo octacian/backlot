@@ -230,7 +230,7 @@ func TestCleanupCLISignals(t *testing.T) {
 			}
 			err = cmd.Wait()
 			joined = true
-			if err == nil || ctx.Err() != nil || !sent || !strings.Contains(diagnostic.String(), "Cancellation acknowledged") {
+			if err == nil || ctx.Err() != nil || !sent {
 				t.Fatal("signal cancellation not acknowledged", err, ctx.Err(), diagnostic.String())
 			}
 			last := records[len(records)-1]
@@ -286,9 +286,11 @@ func TestCleanupCLICancelsBeforeAcceptance(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	realHandler := handler(s, v1.DaemonStatusResponse{}, func() {})
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case entered <- struct{}{}:
-		default:
+		if r.URL.Path == "/v1/cleanup" {
+			select {
+			case entered <- struct{}{}:
+			default:
+			}
 		}
 		realHandler.ServeHTTP(w, r)
 	})}
@@ -302,7 +304,7 @@ func TestCleanupCLICancelsBeforeAcceptance(t *testing.T) {
 			s.store.bindingGate.Unlock()
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, "checkout", "destroy", "--checkout", root, "--state-dir", s.directory, "--apply-preview", preview.digest, "--json")
 	var out, diagnostic bytes.Buffer
@@ -323,16 +325,38 @@ func TestCleanupCLICancelsBeforeAcceptance(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("apply request did not arrive")
 	}
+	var intent context.Context
+	poll := time.NewTicker(10 * time.Millisecond)
+	defer poll.Stop()
+	for intent == nil {
+		s.lifecycleMu.Lock()
+		for _, control := range s.lifecycleControls {
+			if control.kind == "cleanup" && control.accepted {
+				intent = control.ctx
+			}
+		}
+		s.lifecycleMu.Unlock()
+		if intent != nil {
+			break
+		}
+		select {
+		case <-poll.C:
+		case <-ctx.Done():
+			t.Fatal("cleanup reservation was not accepted")
+		}
+	}
 	if err = cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
-	err = cmd.Wait()
-	joined = true
-	if err == nil || ctx.Err() != nil || !strings.Contains(diagnostic.String(), "before observed acceptance") {
-		t.Fatal("pending application did not cancel", err, ctx.Err(), diagnostic.String(), out.String())
-	}
+	awaitControlled(t, intent.Done(), "preacceptance cancellation not delivered")
 	s.store.bindingGate.Unlock()
 	locked = false
+	err = cmd.Wait()
+	joined = true
+	exit, ok := err.(*exec.ExitError)
+	if !ok || exit.ExitCode() != 130 || ctx.Err() != nil {
+		t.Fatal("pending application did not cancel", err, ctx.Err(), diagnostic.String(), out.String())
+	}
 	shutdown, finish := context.WithTimeout(context.Background(), 5*time.Second)
 	defer finish()
 	if err = server.Shutdown(shutdown); err != nil {

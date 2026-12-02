@@ -80,6 +80,24 @@ func TestSharedTransitionsEarly(t *testing.T) {
 	if _, err := f.h.cli.Inspect(context.Background(), instance.ID); err != nil {
 		t.Fatal("strict client rejected retained result", err)
 	}
+	cancelLiveLifecycle(t, f.h, "stop-server", "shared/restart", func() error {
+		_, err := f.h.cli.Shared(context.Background(), "start", v1.SharedRequest{APIVersion: v1.Version, ServiceID: f.serviceID})
+		return err
+	}, func(id *v1.LifecycleIdentity) error {
+		_, err := f.h.cli.Shared(context.Background(), "restart", v1.SharedRequest{Control: id, APIVersion: v1.Version, ServiceID: f.serviceID})
+		return err
+	})
+	if status := f.shared(t); status.Status != "stopped" {
+		t.Fatal("cancelled restart started shared server", status.Status)
+	}
+	if _, _, running := f.server(t); running {
+		t.Fatal("shared server running after cancellation")
+	}
+	control("start")
+	verifySharedWitness(t, f.db(t, credential), witness)
+	if got := f.credential(t, instance.ID, "native"); got != credential {
+		t.Fatal("cancellation changed credentials")
+	}
 	f.destroy(t, instance.ID)
 	f.requireAbsent(t, credential)
 	destroyed := control("destroy")

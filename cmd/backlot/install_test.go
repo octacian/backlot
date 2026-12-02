@@ -423,7 +423,13 @@ func testInstallHandoff(t *testing.T, fixture func(*testing.T) *installFixture) 
 						status.PID = 0
 						result = status
 					}
-				case "/v1/activity":
+				case "/v1/infra/stop/control":
+					var q v1.ShutdownControlRequest
+					if json.NewDecoder(r.Body).Decode(&q) != nil || q.Validate() != nil || q.OperationID != "" {
+						t.Error("installer did not reserve a fresh shutdown")
+					}
+					result = v1.ShutdownControlResponse{APIVersion: v1.Version, DaemonGeneration: strings.Repeat("a", 64), OperationID: strings.Repeat("b", 64), State: "pending"}
+				case "/v1/activity", "/v1/infra/status":
 					if mode == "activity-unsupported" {
 						w.WriteHeader(404)
 						return
@@ -436,8 +442,36 @@ func testInstallHandoff(t *testing.T, fixture func(*testing.T) *installFixture) 
 						}
 					}
 					result = page
-				case "/v1/stop":
+					if r.URL.Path == "/v1/infra/status" {
+						result = v1.InfraResponse{APIVersion: v1.Version, DaemonGeneration: page.DaemonGeneration, Directory: state, Daemon: "running", Ready: true, Gateway: &v1.GatewayResponse{APIVersion: v1.Version, Mode: "none", Status: "unconfigured"}, Activity: &page, Guidance: "owned installer fixture"}
+					}
+				case "/v1/stop", "/v1/infra/stop":
 					shutdownCalls.Add(1)
+					if r.URL.Path == "/v1/infra/stop" {
+						var q v1.InfraRequest
+						if json.NewDecoder(r.Body).Decode(&q) != nil || q.Validate("stop") != nil || q.DaemonGeneration != strings.Repeat("a", 64) || q.OperationID != strings.Repeat("b", 64) {
+							t.Error("installer lost reserved shutdown identity")
+						}
+						if mode != "stop-failed" && mode != "stop-lost" {
+							w.Header().Set("Content-Type", "application/x-ndjson")
+							encoder := json.NewEncoder(w)
+							records := []v1.InfraStopRecord{{Type: "accepted"}}
+							for _, phase := range []string{"owners", "expiry", "recovery", "gateway", "shared", "records"} {
+								records = append(records, v1.InfraStopRecord{Type: "phase", Phase: phase, State: "running"}, v1.InfraStopRecord{Type: "phase", Phase: phase, State: "succeeded"})
+							}
+							records = append(records, v1.InfraStopRecord{Type: "cleanup"})
+							for _, record := range records {
+								record.APIVersion, record.DaemonGeneration, record.OperationID = v1.Version, q.DaemonGeneration, q.OperationID
+								if err := encoder.Encode(record); err != nil {
+									t.Error(err)
+								}
+							}
+							if mode != "lock-retained" {
+								stop <- struct{}{}
+							}
+							return
+						}
+					}
 					switch mode {
 					case "stop-failed":
 						w.WriteHeader(500)

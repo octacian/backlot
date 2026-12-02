@@ -17,8 +17,10 @@ type SharedService struct {
 
 // SharedRequest selects a recorded service by ID, never by an engine name.
 type SharedRequest struct {
-	APIVersion string `json:"api_version"`
-	ServiceID  string `json:"service_id"`
+	// Control binds explicit command intent independently of its HTTP observer.
+	Control    *LifecycleIdentity `json:"control,omitempty"`
+	APIVersion string             `json:"api_version"`
+	ServiceID  string             `json:"service_id"`
 }
 
 // SharedStatus is a safe view of durable server intent and allocation counts.
@@ -45,9 +47,11 @@ type SharedResponse struct {
 // SharedDestroyRequest authorizes deletion of one allocation-free recorded server.
 // Force waives capability-label proof, never retained allocation/consumer fences.
 type SharedDestroyRequest struct {
-	APIVersion string `json:"api_version"`
-	ServiceID  string `json:"service_id"`
-	Force      bool   `json:"force,omitempty"`
+	// Control binds explicit command intent independently of its HTTP observer.
+	Control    *LifecycleIdentity `json:"control,omitempty"`
+	APIVersion string             `json:"api_version"`
+	ServiceID  string             `json:"service_id"`
+	Force      bool               `json:"force,omitempty"`
 }
 
 // SharedTransition records one actual shared-service status change without private authority.

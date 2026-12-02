@@ -23,6 +23,9 @@ func TestSceneNativeCLI(t *testing.T) {
 		t.Fatal(err, string(out))
 	}
 
+	t.Run("infra", func(t *testing.T) { testInfraCLI(t, binary) })
+	t.Run("accepted-native-failure", func(t *testing.T) { testCLIAcceptedNativeFailure(t, binary) })
+	t.Run("startup-details", func(t *testing.T) { testStartupDetailsCLI(t, binary) })
 	t.Run("checkout-discovery-and-named-missing", func(t *testing.T) {
 		h := newNativeHarness(t, binary)
 		execute := func(cwd string, args ...string) ([]byte, error) {
@@ -218,21 +221,31 @@ func TestSceneNativeCLI(t *testing.T) {
 				_ = command.Wait()
 			}
 		})
-		deadline := time.Now().Add(5 * time.Second)
+		acceptance, cancelAcceptance := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancelAcceptance()
+		poll := time.NewTicker(10 * time.Millisecond)
+		defer poll.Stop()
 		accepted := false
-		for time.Now().Before(deadline) {
-			listed, err := h.cli.List(context.Background(), v1.ListRequest{APIVersion: v1.Version})
+		for !accepted {
+			listed, err := h.cli.List(acceptance, v1.ListRequest{APIVersion: v1.Version})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if len(listed.Instances) > 0 {
-				accepted = true
+				current, err := h.cli.Inspect(acceptance, listed.Instances[0].ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				accepted = current.Instance.Execution != nil
+			}
+			if accepted {
 				break
 			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		if !accepted {
-			t.Fatal("startup not accepted")
+			select {
+			case <-poll.C:
+			case <-acceptance.Done():
+				t.Fatal("runtime startup was not accepted")
+			}
 		}
 		if err := command.Process.Signal(syscall.SIGTERM); err != nil {
 			t.Fatal(err)
@@ -244,7 +257,7 @@ func TestSceneNativeCLI(t *testing.T) {
 			t.Fatal(err, stdout.String(), stderr.String())
 		}
 		var response v1.SceneResponse
-		if err := json.Unmarshal(stdout.Bytes(), &response); err != nil || response.Result == nil || response.Result.Instance.Status != v1.Stopped || response.Checkout == nil {
+		if err := json.Unmarshal(stdout.Bytes(), &response); err != nil || response.Result == nil || response.Result.Instance.Status != v1.Stopped || !response.Result.Instance.Execution.Cancelled || response.Checkout == nil {
 			t.Fatal(err, stdout.String())
 		}
 		h.absent()
@@ -357,11 +370,7 @@ func TestSceneNativeCLI(t *testing.T) {
 	}
 }
 
-func TestStartupDetailsCLI(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "backlot")
-	if out, err := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot").CombinedOutput(); err != nil {
-		t.Fatal(err, string(out))
-	}
+func testStartupDetailsCLI(t *testing.T, binary string) {
 	t.Setenv("BACKLOT_PROJECT_CONFIG_DIR", filepath.Join(shortTemp(t), "registry"))
 	h := newNativeHarness(t, binary)
 	h.manifest.Inputs = map[string]v1.Input{"token": {Secret: true}}

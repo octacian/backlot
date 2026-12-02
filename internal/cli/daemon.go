@@ -223,7 +223,7 @@ func output(c *urfave.Command, value any, err error) error {
 func daemonCommand() *urfave.Command {
 	children := []*urfave.Command{daemonConfigurationCommand()}
 	for _, name := range []string{"serve", "start", "stop", "status"} {
-		children = append(children, &urfave.Command{Name: name, ArgsUsage: " ", Description: "Example: backlot daemon " + name, Usage: map[string]string{"serve": "Serve the local daemon in the foreground until shutdown or signal", "start": "Start the local daemon and wait for compatible access", "stop": "Request daemon shutdown (acknowledgment does not prove exit)", "status": "Observe daemon connectivity and API/state compatibility"}[name], Flags: daemonCommandFlags(name), Action: func(ctx context.Context, c *urfave.Command) error {
+		children = append(children, &urfave.Command{Name: name, ArgsUsage: " ", Description: "Example: backlot daemon " + name + map[string]string{"stop": "\nSIGINT/SIGTERM cancels before administrative teardown commitment; later cancellation is too late. Second Ctrl-C leaves observation. Success retains the compatible stopping result after cleanup and ownership release."}[name], Usage: map[string]string{"serve": "Serve the local daemon in the foreground until shutdown or signal", "start": "Start the local daemon and wait for compatible access", "stop": "Coordinate cancellable shutdown and wait for cleanup and ownership release", "status": "Observe daemon connectivity and API/state compatibility"}[name], Flags: daemonCommandFlags(name), Action: func(ctx context.Context, c *urfave.Command) error {
 			if c.Args().Len() != 0 {
 				return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "daemon commands take flags only"})
 			}
@@ -259,7 +259,7 @@ func daemonCommand() *urfave.Command {
 					cli := client.New(daemon.SocketPath(dir))
 					defer cli.Close()
 					if c.Name == "stop" {
-						response, err = cli.Stop(ctx)
+						return shutdownAction(ctx, c, dir, false)
 					} else {
 						response, err = cli.Status(ctx)
 					}

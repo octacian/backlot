@@ -61,8 +61,18 @@ func (c *Client) Infra(ctx context.Context, action string, q v1.InfraRequest) (v
 
 // InfraShutdown consumes transient cleanup observations without a total deadline.
 // A missing terminal cleanup record means unknown completion, never permission to retry.
-func (c *Client) InfraShutdown(ctx context.Context, generation string, emit func(v1.InfraStopRecord) error) (terminal v1.InfraStopRecord, result error) {
-	q := v1.InfraRequest{APIVersion: v1.Version, Contract: v1.InfraStopContract, DaemonGeneration: generation}
+func (c *Client) InfraShutdown(ctx context.Context, generation string, emit func(v1.InfraStopRecord) error, controls ...v1.ShutdownControlResponse) (terminal v1.InfraStopRecord, result error) {
+	var control v1.ShutdownControlResponse
+	if len(controls) > 0 {
+		control = controls[0]
+	} else {
+		var err error
+		control, err = c.ShutdownControl(ctx, v1.ShutdownControlRequest{APIVersion: v1.Version, Contract: v1.InfraStopContract})
+		if err != nil {
+			return terminal, err
+		}
+	}
+	q := v1.InfraRequest{OperationID: control.OperationID, APIVersion: v1.Version, Contract: v1.InfraStopContract, DaemonGeneration: generation}
 	if err := q.Validate("stop"); err != nil {
 		return terminal, err
 	}
@@ -143,6 +153,9 @@ func (c *Client) InfraShutdown(ctx context.Context, generation string, emit func
 		if event.Type == "cleanup" {
 			failed := targetFailed
 			for _, phase := range []string{"owners", "expiry", "recovery", "gateway", "shared", "records"} {
+				if event.Cancelled && phases[phase] == "" {
+					continue
+				}
 				if phases[phase] != "succeeded" && phases[phase] != "failed" {
 					return terminal, responseError()
 				}

@@ -221,11 +221,14 @@ func sameCheckoutPhysical(a, b v1.CheckoutIdentity) bool {
 }
 
 func (s *service) scene(target v1.SceneTarget, stop bool) (v1.SceneResponse, error) {
+	return s.sceneContext(context.Background(), target, stop)
+}
+func (s *service) sceneContext(ctx context.Context, target v1.SceneTarget, stop bool) (v1.SceneResponse, error) {
 	response, err := s.resolveScene(target, stop)
 	if err != nil || !stop || response.Result == nil {
 		return response, err
 	}
-	_, finish, admissionErr := s.beginMutation(context.Background())
+	ctx, finish, admissionErr := s.beginMutation(ctx)
 	if admissionErr != nil {
 		return response, admissionErr
 	}
@@ -254,7 +257,11 @@ func (s *service) scene(target v1.SceneTarget, stop bool) (v1.SceneResponse, err
 			running = true
 		}
 	}
-	instance, err := s.stopExecution(id)
+	if ctx.Err() != nil {
+		return current, problem("cancelled", "scene stop cancelled before action")
+	}
+	instance, err := s.stopExecution(id, lifecycleStopCheckpoints(ctx)...)
+	err = lifecycleCheckpointError(ctx, err)
 	if err != nil {
 		return current, err
 	}

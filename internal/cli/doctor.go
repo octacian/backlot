@@ -13,7 +13,7 @@ import (
 )
 
 func doctorCommand() *urfave.Command {
-	return &urfave.Command{Name: "doctor", ArgsUsage: " ", Description: "Without a target, check daemon access only; scene and instance targets add provider diagnostics.\nScene diagnostics defer retained-consumer settlement, protected compatibility and reassociation eligibility. Healthy means no observed diagnostic failure; it does not establish start or repair readiness.\nUse project diagnose and an exact-owner project reassociate preview for repair blockers; doctor --instance INSTANCE_ID observes recorded cleanup.\nExamples:\n  backlot doctor\n  backlot doctor --scene dev\n  backlot doctor --instance INSTANCE_ID", Usage: "Diagnose daemon access, a selected scene, or a recorded instance", Flags: append(daemonFlags(false),
+	return &urfave.Command{Name: "doctor", ArgsUsage: " ", Description: "Without a target, check daemon access only; scene and instance targets add provider diagnostics. SIGINT/SIGTERM stops observation; an opted-in container probe cancels and joins its own cleanup, never the diagnosed workload. Independent diagnostic/cleanup failures remain failures.\nScene diagnostics defer retained-consumer settlement, protected compatibility and reassociation eligibility. Healthy means no observed diagnostic failure; it does not establish start or repair readiness.\nUse project diagnose and an exact-owner project reassociate preview for repair blockers; doctor --instance INSTANCE_ID observes recorded cleanup.\nExamples:\n  backlot doctor\n  backlot doctor --scene dev\n  backlot doctor --instance INSTANCE_ID", Usage: "Diagnose daemon access, a selected scene, or a recorded instance", Flags: append(daemonFlags(false),
 		&urfave.StringFlag{Name: "project", Usage: "Project directory or manifest path for --scene (default: discover from working directory)"}, &urfave.StringFlag{Name: "scene", Usage: "Scene name to diagnose with current project configuration"}, &urfave.StringFlag{Name: "config", Usage: "Machine configuration for --scene (default: per-user configuration)"}, &urfave.StringFlag{Name: "instance", Usage: "Recorded instance ID; excludes --project, --scene and --config"},
 		&urfave.StringFlag{Name: "container-probe-image", Usage: "Opt in to bounded owned probe using an already-present image with the documented shell/getent/timeout/OpenSSL contract"},
 		&urfave.BoolFlag{Name: "probe-public-ca", Usage: "Explicitly mount the managed public CA for the diagnostic container only"}),
@@ -56,6 +56,25 @@ func doctorCommand() *urfave.Command {
 				if response.Healthy {
 					api := client.New(daemon.SocketPath(dir))
 					defer api.Close()
+					if request.ContainerProbeImage != "" {
+						return observeLifecycle(ctx, c, api, "doctor", func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+							request.Control = id
+							response, err := api.Doctor(ctx, request)
+							if err != nil {
+								return lifecycleOutput(ctx, c, nil, err)
+							}
+							if writeErr := lifecycleOutput(ctx, c, response, nil); writeErr != nil {
+								return writeErr
+							}
+							if !response.Healthy {
+								return &v1.PlanError{Code: "doctor_failed", Message: "diagnostic checks failed; inspect checks and paths"}
+							}
+							if response.Interrupted {
+								return &v1.PlanError{Code: "cancelled", Message: "diagnostic probe cancelled and owned cleanup settled"}
+							}
+							return nil
+						})
+					}
 					response, err = api.Doctor(ctx, request)
 					if err != nil {
 						return output(c, nil, err)

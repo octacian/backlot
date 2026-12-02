@@ -19,7 +19,7 @@ func attachedCoordinator(t *testing.T) (*service, v1.RunRequest) {
 	s.directory = s.store.directory
 	s.resolve = func(source plan.Source, request v1.PlanRequest) (plan.Snapshot, error) {
 		snapshot, err := plan.Prepare(source, request)
-		snapshot.Plan.Components = nil
+		snapshot.Plan.Components = []v1.PlannedComponent{}
 		return snapshot, err
 	}
 	t.Cleanup(func() {

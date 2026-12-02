@@ -21,7 +21,7 @@ func gatewayCommand() *urfave.Command {
 		if name == "start" || name == "restart" {
 			flags = append(flags, &urfave.StringFlag{Name: "config", Usage: "Machine configuration with explicit managed Caddy mode"})
 		}
-		children = append(children, &urfave.Command{Name: name, ArgsUsage: " ", Description: "Example: backlot gateway " + name, Usage: map[string]string{"start": "Start the configured managed HTTPS gateway", "stop": "Stop the recorded gateway; preserve uncertain ownership", "restart": "Stop and restart the configured managed gateway", "status": "Observe gateway status without starting it"}[name], Flags: flags, Action: func(ctx context.Context, c *urfave.Command) error {
+		children = append(children, &urfave.Command{Name: name, ArgsUsage: " ", Description: "Example: backlot gateway " + name + "\nSIGINT/SIGTERM cancels initiated lifecycle work at safe checkpoints; restart will not start again after cancellation. Current stop settles. Status remains observational. Second Ctrl-C leaves observation while cleanup may continue.", Usage: map[string]string{"start": "Start the configured managed HTTPS gateway", "stop": "Stop the recorded gateway; preserve uncertain ownership", "restart": "Stop and restart the configured managed gateway", "status": "Observe gateway status without starting it"}[name], Flags: flags, Action: func(ctx context.Context, c *urfave.Command) error {
 			if c.Args().Len() != 0 {
 				return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "gateway commands take flags only"})
 			}
@@ -55,8 +55,15 @@ func gatewayCommand() *urfave.Command {
 				}
 				request.ExpectedClaimRevision = selected.ClaimRevision
 			}
-			response, err := cli.Gateway(ctx, c.Name, request)
-			return output(c, response, err)
+			if c.Name == "status" {
+				response, err := cli.Gateway(ctx, c.Name, request)
+				return output(c, response, err)
+			}
+			return observeLifecycle(ctx, c, cli, "gateway/"+c.Name, func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+				request.Control = id
+				response, err := cli.Gateway(ctx, c.Name, request)
+				return lifecycleOutput(ctx, c, response, err)
+			})
 		}})
 	}
 	return &urfave.Command{Name: "gateway", Usage: "Control the daemon-owned native local HTTPS gateway", Commands: children}

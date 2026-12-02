@@ -14,6 +14,7 @@ import (
 	"syscall"
 
 	v1 "github.com/octacian/backlot/api/v1"
+	"github.com/octacian/backlot/internal/client"
 	urfave "github.com/urfave/cli/v3"
 	"golang.org/x/term"
 )
@@ -30,7 +31,7 @@ func cleanupCommand(orphans bool) *urfave.Command {
 	if !orphans {
 		flags = append(flags, &urfave.StringFlag{Name: "checkout", Usage: "Existing exact checkout root"}, &urfave.StringFlag{Name: "checkout-id", Usage: "Recorded immutable checkout ID, including deleted checkouts"})
 	}
-	return &urfave.Command{Name: name, Usage: usage, ArgsUsage: " ", Description: "Permanently removes owned data, shared allocations, attempt results, logs and artifacts. Shared servers, caller-owned exports and unowned data survive. Export first; incomplete evidence may need export --allow-partial. Human terminals preview then ask y/N; JSON and noninteractive output preview only. --apply-preview DIGEST applies the reviewed selection after revalidation. Apply streams live progress; Ctrl-C requests safe cancellation, without undoing completed deletions. A missing checkout may be on an unplugged drive; review its path before applying.\nExample: backlot " + map[bool]string{false: "checkout destroy", true: "orphan cleanup"}[orphans] + " --json", Flags: flags, Action: func(ctx context.Context, c *urfave.Command) error {
+	return &urfave.Command{Name: name, Usage: usage, ArgsUsage: " ", Description: "Permanently removes owned data, shared allocations, attempt results, logs and artifacts. Shared servers, caller-owned exports and unowned data survive. Export first; incomplete evidence may need export --allow-partial. Human terminals preview then ask y/N; JSON and noninteractive output preview only. --apply-preview DIGEST applies the reviewed selection after revalidation. Apply streams live progress; SIGINT/SIGTERM requests safe cancellation before acceptance and between steps, without undoing completed deletions. Clean settlement uses 130/143; unresolved work and failures use 1. Second Ctrl-C leaves observation while cleanup may continue. A missing checkout may be on an unplugged drive; review its path before applying.\nExample: backlot " + map[bool]string{false: "checkout destroy", true: "orphan cleanup"}[orphans] + " --json", Flags: flags, Action: func(ctx context.Context, c *urfave.Command) error {
 		if c.Args().Len() != 0 {
 			return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "cleanup accepts flags only"})
 		}
@@ -87,58 +88,10 @@ func cleanupCommand(orphans bool) *urfave.Command {
 		if err := signals.Err(); err != nil {
 			return &ExitError{Code: 130}
 		}
-		// Keep the observation alive while a signal is delivered through the explicit
-		// cancellation endpoint after acceptance. Earlier interruption cancels the
-		// pending exchange; a hidden acceptance must remain explicitly unknown.
-		observation, finish := context.WithCancel(context.WithoutCancel(ctx))
-		defer finish()
-		accepted := make(chan v1.CleanupRecord, 1)
-		done := make(chan struct{})
-		watchDone := make(chan struct{})
-		go func() {
-			defer close(watchDone)
-			select {
-			case <-done:
-				return
-			case <-signals.Done():
-			}
-			var record v1.CleanupRecord
-			select {
-			case <-done:
-				return
-			case record = <-accepted:
-			default:
-				finish()
-				_, _ = fmt.Fprintln(c.ErrWriter, "Cancellation before observed acceptance; acceptance/completion may be unknown. Inspect selected state and known targets.")
-				return
-			}
-			_, err := client.CancelCleanup(observation, v1.CleanupCancelRequest{APIVersion: v1.Version, Contract: v1.CleanupContract, DaemonGeneration: record.DaemonGeneration, OperationID: record.OperationID})
-			if err != nil {
-				_, _ = fmt.Fprintln(c.ErrWriter, "Cancellation not acknowledged; completion unknown. Inspect selected state and known targets.")
-			} else {
-				_, _ = fmt.Fprintln(c.ErrWriter, "Cancellation acknowledged; waiting for safe cleanup settlement.")
-			}
-		}()
-		_, err = client.Cleanup(observation, q, func(r v1.CleanupRecord) error {
-			if r.Type == "accepted" {
-				accepted <- r
-			}
-			return cleanupRecord(c, r)
+		return observeLifecycle(ctx, c, client, "cleanup", func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
+			q.Control = id
+			return applyCleanup(ctx, c, client, q)
 		})
-		close(done)
-		finish()
-		<-watchDone
-		var detail *v1.PlanError
-		if errors.As(err, &detail) && (detail.Code == "partial_failure" || detail.Code == "cancelled") {
-			if detail.Code == "cancelled" {
-				return &ExitError{Code: 130}
-			}
-			return err
-		}
-		if err != nil {
-			return output(c, nil, err)
-		}
-		return nil
 	}}
 }
 func cleanupOutputTerminal(w io.Writer) bool {
@@ -227,3 +180,18 @@ func cleanupRecord(c *urfave.Command, r v1.CleanupRecord) error {
 }
 
 func cleanupShellQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'" }
+
+func applyCleanup(ctx context.Context, c *urfave.Command, cli *client.Client, q v1.CleanupRequest) error {
+	_, err := cli.Cleanup(ctx, q, func(record v1.CleanupRecord) error {
+		recordLifecycleOutcome(ctx, record, nil)
+		return cleanupRecord(c, record)
+	})
+	if err != nil {
+		var detail *v1.PlanError
+		if errors.As(err, &detail) && (detail.Code == "partial_failure" || detail.Code == "cancelled") {
+			return err
+		}
+		return lifecycleOutput(ctx, c, nil, err)
+	}
+	return nil
+}

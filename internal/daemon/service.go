@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +23,10 @@ import (
 
 type service struct {
 	shutdown              *shutdownOperation
+	lifecycleMu           sync.Mutex
+	lifecycleControls     map[string]*lifecycleControl
+	shutdownMu            sync.Mutex
+	shutdownControls      map[string]*shutdownControl
 	repairKey             []byte
 	generation            string
 	diagnosticRecoveryErr error
@@ -60,6 +65,8 @@ type service struct {
 	beforeExecution func(string)
 	// beforeSceneMutation is a test seam between recorded resolution and its mutation lock.
 	beforeSceneMutation func(string)
+	// beforeShutdownPhase gates tests at owned shutdown action boundaries.
+	beforeShutdownPhase func(string) error
 	// beforeBulkTarget gates tests after finite selection, before target action admission.
 	beforeBulkTarget func()
 	// beforeTaskMutation gates tests between parent observation and serialized admission.
@@ -318,14 +325,42 @@ func (s *service) shutdownCleanup(o *shutdownOperation) error {
 		ids = append(ids, id)
 	}
 	s.mu.Unlock()
-	result := o.phase("owners", func() error { return errors.Join(s.stopMutations(), s.stopDiagnostics(), s.stopExecutions(ids)) })
-	result = errors.Join(result, o.phase("expiry", s.joinExpiryWorkers))
-	result = errors.Join(result, o.phase("recovery", func() error {
-		if !s.ownersJoined() {
-			return problem("cleanup_failed", "unjoined owners fence recovered workload cleanup")
-		}
-		return s.recoverUnownedExecutions()
-	}))
+	sort.Strings(ids)
+	checkpoint := func() bool { return s.shutdownCheckpoint(o) }
+	var result error
+	if checkpoint() {
+		result = o.phase("owners", func() error {
+			err := s.stopMutations()
+			if checkpoint() {
+				err = errors.Join(err, s.stopDiagnostics())
+			}
+			if checkpoint() {
+				s.shutdownMu.Lock()
+				committed := o.committed
+				s.shutdownMu.Unlock()
+				if committed {
+					err = errors.Join(err, s.stopExecutions(ids))
+				} else {
+					err = errors.Join(err, s.stopExecutions(ids, checkpoint))
+				}
+			}
+			return err
+		})
+	}
+	if checkpoint() {
+		result = errors.Join(result, o.phase("expiry", s.joinExpiryWorkers))
+	}
+	if checkpoint() {
+		result = errors.Join(result, o.phase("recovery", func() error {
+			if !s.ownersJoined() {
+				return problem("cleanup_failed", "unjoined owners fence recovered workload cleanup")
+			}
+			return s.recoverUnownedExecutions(checkpoint)
+		}))
+	}
+	if !s.commitShutdown(o) {
+		return result
+	}
 	s.mu.Lock()
 	expiryErr := s.expiryErr
 	s.mu.Unlock()
@@ -350,13 +385,16 @@ func (s *service) shutdownCleanup(o *shutdownOperation) error {
 	return errors.Join(result, expiryErr, gatewayErr, sharedErr, recordErr)
 }
 
-func (s *service) recoverUnownedExecutions() error {
+func (s *service) recoverUnownedExecutions(checkpoints ...func() bool) error {
 	ids, err := s.store.runtimeRecoveryIDs()
 	if err != nil {
 		return err
 	}
 	var result error
 	for _, id := range ids {
+		if !stopCheckpoint(checkpoints) {
+			break
+		}
 		s.mu.Lock()
 		entry := s.executions[id]
 		s.mu.Unlock()
@@ -369,8 +407,11 @@ func (s *service) recoverUnownedExecutions() error {
 		// Closing fences new owners; serialize with any explicit cleanup request
 		// already acting on this recovered instance.
 		unlock := s.lockMutation(id)
-		err := s.store.recoverExecution(id)
-		result = errors.Join(result, err)
+		err := s.store.recoverExecutionCause(id, v1.SettlementDaemonRecovery, false, checkpoints...)
+		// Only bare checkpoint cancellation is clean; joined failures remain failures.
+		if err != context.Canceled {
+			result = errors.Join(result, err)
+		}
 		s.shutdownTarget(id, err)
 		unlock()
 	}
@@ -381,6 +422,8 @@ func (s *service) recoverUnownedExecutions() error {
 // cleanup in the daemon event loop; later sweeps and shutdown remain responsive.
 func (s *service) expire() error {
 	s.expireBulkControls()
+	s.expireShutdownControls()
+	s.expireLifecycleControls()
 	if err := s.expireOwners(); err != nil {
 		return err
 	}
@@ -395,7 +438,10 @@ func (s *service) expireOwners() error {
 	if s.expiryErr != nil {
 		return s.expiryErr
 	}
-	if s.closing {
+	s.shutdownMu.Lock()
+	committed := s.shutdown == nil || s.shutdown.committed
+	s.shutdownMu.Unlock()
+	if s.closing && committed {
 		return nil
 	}
 	for id, entry := range s.executions {
@@ -460,14 +506,22 @@ func (s *service) joinExpiryWorkers() error {
 	return nil
 }
 
-func (s *service) stopExecutions(ids []string) error {
+func (s *service) stopExecutions(ids []string, checkpoints ...func() bool) error {
 	var result error
 	var mu sync.Mutex
 	var joined sync.WaitGroup
 	for _, id := range ids {
-		joined.Go(func() { // closing fences all new owner registrations. Shutdown can cancel/join
+		if !stopCheckpoint(checkpoints) {
+			s.shutdownTarget(id, context.Canceled)
+			continue
+		}
+		run := func() { // closing fences all new owner registrations. Shutdown can cancel/join
 			// independently of an expiry coordinator already holding this instance lock.
-			_, err := s.stopExecution(id)
+			_, err := s.stopExecution(id, checkpoints...)
+			if err == context.Canceled {
+				s.shutdownTarget(id, err)
+				return
+			}
 			// Shutdown can race the executor's keep decision. After its finite owner
 			// joins, stop any retained services before releasing daemon authority.
 			s.mu.Lock()
@@ -479,7 +533,7 @@ func (s *service) stopExecutions(ids []string) error {
 					entry.mu.Lock()
 					kept := entry.kept
 					entry.mu.Unlock()
-					if kept {
+					if kept && stopCheckpoint(checkpoints) {
 						_, stopErr := s.stopKept(id, entry)
 						err = errors.Join(err, stopErr)
 					}
@@ -490,7 +544,12 @@ func (s *service) stopExecutions(ids []string) error {
 			mu.Lock()
 			result = errors.Join(result, err)
 			mu.Unlock()
-		})
+		}
+		if len(checkpoints) > 0 {
+			run()
+		} else {
+			joined.Go(run)
+		}
 	}
 	joined.Wait()
 	return result

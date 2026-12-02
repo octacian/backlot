@@ -59,8 +59,8 @@ Their temporary admission fence leaves administration running and retains bulk-c
 For explicit infrastructure startup, readiness and cleanup with foreground
 ownership verification, use [`infra start|status|stop`](cli.md#infrastructure-lifecycle).
 It composes the existing lifecycles without another cleanup engine. Shutdown has
-one server-owned coordinator outside its joined mutation owners. Legacy stop and
-infra observation consume the same terminal cleanup result. Cleanup failures reach
+one server-owned coordinator outside its joined mutation owners. Cancellable shutdown callers observe the same terminal cleanup result; only the
+initiating reservation controls cancellation. Legacy stop commits cleanup. Cleanup failures reach
 observers under the existing individual limits; the serving process retains
 storage and its lock until remaining owners join. Infra progress is transient and
 is not a durable receipt or replay mechanism.
@@ -68,7 +68,8 @@ is not a durable receipt or replay mechanism.
 ## Commands
 
 For binary maintenance, use the [release installer](operations.md#release-installer-and-updates).
-`daemon stop` still acknowledges stopping, not final exit or lock release.
+The current `daemon stop` CLI waits for ownership release and retains its compatible
+`stopping` success object; the legacy stop API alone acknowledges cleanup.
 
 Use an [installed executable](operations.md) (or `make build` for `bin/backlot`):
 
@@ -95,10 +96,11 @@ is never killed. A blocked progress destination can delay the command returning,
 but timeout or cancellation still terminates and reaps its spawned child. A child that exits before the handshake is detected immediately; inspect
 private `daemon.log` for its failure. `infra start` shares the five-minute default
 and human wait progress. `daemon serve` runs in the foreground until SIGINT, SIGTERM or an API
-stop request. `daemon stop` joins owned runtime cleanup before acknowledging
-`stopping`; cleanup or collection failure returns nonzero. The acknowledgment is
-not proof of final process exit or lock release; shutdown still finishes through
-the daemon's existing lifecycle. There is no service installer. Use the same `--state-dir` on each command;
+stop request. `daemon stop` coordinates cancellable cleanup before commitment, then waits for
+verified ownership release and emits `stopping`; cleanup or collection failure
+returns nonzero. A cancelled precommit operation leaves administration available.
+The legacy stop API remains committed and its acknowledgment alone does not prove
+final process exit or lock release. There is no service installer. Use the same `--state-dir` on each command;
 without it, the directory is `backlot/daemon` below Go's `os.UserConfigDir()`.
 Actual state/lease/evidence policy comes from daemon startup flags, not machine
 `storage` declarations. Inspect it with `daemon config`; see
@@ -348,6 +350,8 @@ format and rejection/cleanup rules.
 | `POST /v1/renew` | `LeaseRequest` | `InstanceResponse` |
 | `POST /v1/run`, `/v1/restart`, `/v1/reset` | `RunRequest` | `InstanceResponse` |
 | `POST /v1/activity` | `ActivityRequest` | `ActivityResponse` (bounded recorded page, owner/settlement provenance) |
+| `POST /v1/lifecycle/control` | `LifecycleControlRequest` (`lifecycle-control/v1`, command kind; omit identity to reserve, exact identity to cancel) | `LifecycleControlResponse` (pending, cancelled intent, too_late, or observation_only for joined startup) |
+| `POST /v1/infra/stop/control` | `ShutdownControlRequest` (`infra-shutdown/v2`; reserve or cancel exact generation/operation) | `ShutdownControlResponse` (pending, cancelled intent, too_late, or observation_only for joined callers) |
 | `POST /v1/runtime/stop-all/control` | `BulkControlRequest` (v2 contract; omit identity to reserve, exact daemon generation/operation ID to cancel) | `BulkControlResponse` (pending, cancelled intent, or too_late; acknowledgement is separate from settlement) |
 | `POST /v1/runtime/stop-all` | `StopAllRequest` (`all: true`, required `contract: "stop-all-control/v2"`, reserved daemon generation/operation ID, no target ID/force) | `StopAllRecord` NDJSON (`accepted`, compact `target` outcomes, `summary`) |
 | `POST /v1/runtime/stop` | `StopRequest` (force requires selected `expected_attempt`) | `InstanceResponse` |
@@ -613,12 +617,25 @@ requires dependent consumers independently settled too.
 ## Infrastructure API
 
 POST `/v1/infra/start|status` uses named `InfraRequest`/`InfraResponse` contracts.
-POST `/v1/infra/stop` requires `infra-shutdown/v1` plus the observed daemon
-generation before acceptance and streams `InfraStopRecord` NDJSON. The typed
-client retains partial startup and validates stream framing/identities; the
-foreground daemon package performs the final private lock/socket identity check.
-Observation cancellation does not cancel accepted server-owned cleanup. Existing
-`/v1/stop` retains its finite `DaemonStatusResponse` or error envelope.
+POST `/v1/infra/stop` requires `infra-shutdown/v2` and a pre-effect reserved daemon
+generation/operation identity, then streams `InfraStopRecord` NDJSON. Cancellation
+is reversible only before administrative teardown commitment. The typed client
+retains partial startup and validates stream framing/identities; the foreground
+performs the final private lock/socket identity check for successful shutdown.
+The [CLI contract](cli.md#infrastructure-lifecycle) defines cancellation and results.
+Existing `/v1/stop` keeps its committed cleanup owner and successful finite
+`DaemonStatusResponse` or error envelope.
+
+Controlled lifecycle requests carry an optional `control` identity reserved for
+that exact command kind. Their effects remain with existing mutation, execution,
+cleanup and diagnostic owners, independent of HTTP disconnect. Cancellation binds
+only newly initiated executions; joined persistent startup has observation-only
+authority. Pending reservations expire after one minute; accepted work has no
+control deadline. Finished controls remain available through the current observer,
+then retire at actual completion/readiness through existing expiry maintenance.
+Attached initiation control remains tied to its owned attempt through settlement,
+including after readiness; ordinary persistent initiation ends at readiness.
+Nothing is persisted or replayed. A lost response never authorizes automatic retry.
 
 ## Managed gateway control
 

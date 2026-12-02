@@ -76,7 +76,7 @@ func (o *stateOwnership) verify() error {
 
 // InfraStop observes daemon-owned cleanup and then holds ownership through its
 // final completion callback. Cancellation never cancels accepted cleanup.
-func InfraStop(ctx context.Context, directory string, emit func(v1.InfraStopRecord) error) (result error) {
+func InfraStop(ctx context.Context, directory string, emit func(v1.InfraStopRecord) error, controls ...v1.ShutdownControlResponse) (result error) {
 	if emit == nil {
 		emit = func(v1.InfraStopRecord) error { return nil }
 	}
@@ -119,9 +119,13 @@ func InfraStop(ctx context.Context, directory string, emit func(v1.InfraStopReco
 		}
 		completion.OperationID = r.OperationID
 		return emit(r)
-	})
+	}, controls...)
 	if err != nil {
 		return err
+	}
+	if terminal.Cancelled && terminal.Error == nil {
+		completion.State = "cancelled"
+		return problem("cancelled", "shutdown cancelled before commitment; administration retained")
 	}
 	if terminal.Error != nil {
 		return terminal.Error

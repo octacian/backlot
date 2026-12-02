@@ -7,6 +7,8 @@ const CleanupContract = "checkout-cleanup/v1"
 
 // CleanupRequest selects one recorded checkout or missing-checkout candidates.
 type CleanupRequest struct {
+	// Control binds explicit command intent independently of its HTTP observer.
+	Control *LifecycleIdentity `json:"control,omitempty"`
 	// APIVersion selects the shared API.
 	APIVersion string `json:"api_version"`
 	// Contract requires matching cleanup consent and stream semantics.

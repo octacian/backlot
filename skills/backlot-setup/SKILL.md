@@ -95,3 +95,6 @@ leaves administration available. Use `infra status` for readiness and bounded re
 blockers, and `infra stop` only for explicitly authorized scope-wide cleanup. It
 retains data/CA/history and verifies ownership release after streamed cleanup,
 without an aggregate deadline. See [infrastructure lifecycle](references/cli.md#infrastructure-lifecycle).
+
+Human terminal controls and shell completion are documented in
+[terminal presentation](references/cli.md#terminal-presentation-and-completion).

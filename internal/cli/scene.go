@@ -282,7 +282,11 @@ func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, targ
 		}
 		return cancelledExit(result.Instance, code)
 	}
+	previousStatus := ""
 	for {
+		if err := observedProgress(c, response.Result.Instance, &previousStatus); err != nil {
+			return err
+		}
 		recordLifecycleOutcome(ctx, response, nil)
 		instance := response.Result.Instance
 		select {

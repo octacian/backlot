@@ -111,3 +111,6 @@ acknowledgement. Linux Chromium NSS stores and persistent Firefox profiles requi
 explicit `--browser` and `--store` targeting; OS trust does not establish browser
 trust. Follow
 [host trust](references/https.md#explicit-host-trust-and-retirement).
+
+Human terminal controls and shell completion are documented in
+[terminal presentation](references/cli.md#terminal-presentation-and-completion).

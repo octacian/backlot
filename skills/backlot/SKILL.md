@@ -107,5 +107,7 @@ cleanup uncertainty without equating discovery, planning or doctor with executio
 For managed HTTPS, inspect `gateway trust status` and authorize only the exact
 fingerprint-scoped foreground install command when the task permits host effects.
 Retirement requires receipt-proven Backlot effects and explicit consumer-impact
-acknowledgement; browser/application stores remain separate. Follow
+acknowledgement. Linux Chromium NSS stores and persistent Firefox profiles require
+explicit `--browser` and `--store` targeting; OS trust does not establish browser
+trust. Follow
 [host trust](references/https.md#explicit-host-trust-and-retirement).

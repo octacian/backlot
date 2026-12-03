@@ -110,7 +110,7 @@ behavior) need separate compatibility work and are outside this tested consumer
 contract. Do not replace TLS verification or use a different URL to hide failures.
 
 Host installation uses stock distro refresh and its configured hooks; it does not
-establish browser acceptance. Browser trust is separately configured by the operator. Linux CI uses a disposable
+establish browser acceptance. Explicit [Linux browser trust](https.md#explicit-linux-browser-trust) targets Chromium NSS stores or persistent Firefox profiles. Linux CI uses a disposable
 browser HOME/profile/NSS database containing only the public fixture root and
 checks rejection before import and trusted canonical HTTPS/SSR after import.
 This bounded browser evidence does not install system trust or promise every browser.

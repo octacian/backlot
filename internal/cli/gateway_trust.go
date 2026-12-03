@@ -20,6 +20,10 @@ func gatewayTrustCommand() *urfave.Command {
 	var children []*urfave.Command
 	for _, name := range []string{"status", "install", "retire"} {
 		flags := daemonFlags(false)
+		flags = append(flags,
+			&urfave.StringFlag{Name: "browser", Usage: "Explicit Linux NSS consumer: chromium or firefox; requires --store"},
+			&urfave.StringFlag{Name: "store", Usage: "Absolute NSS database directory actually selected by the browser; requires --browser"},
+			&urfave.StringFlag{Name: "certutil", Usage: "Absolute stock NSS certutil executable; default searches PATH"})
 		if name != "status" {
 			flags = append(flags, &urfave.StringFlag{Name: "fingerprint", Usage: "Exact lowercase DER SHA-256 root fingerprint", Required: true})
 		}
@@ -30,11 +34,18 @@ func gatewayTrustCommand() *urfave.Command {
 			flags = append(flags, &urfave.BoolFlag{Name: "new-tracking", Usage: "Preserve old evidence and track only new validated effects; old unknown effects stay manual"})
 		}
 		if name == "retire" {
-			flags = append(flags, &urfave.BoolFlag{Name: "acknowledge-impact", Usage: "Accept breakage of known and unknown consumers; does not waive ownership"}, &urfave.BoolFlag{Name: "replacement", Usage: "Require verified OS trust in the selected daemon's replacement root first"})
+			flags = append(flags, &urfave.BoolFlag{Name: "acknowledge-impact", Usage: "Accept breakage of known and unknown consumers; does not waive ownership"}, &urfave.BoolFlag{Name: "replacement", Usage: "Require replacement root trust in the same selected OS or NSS target first"})
 		}
-		children = append(children, &urfave.Command{Name: name, ArgsUsage: " ", Description: "Example: backlot gateway trust " + name + map[string]string{"status": " --json", "install": " --fingerprint ROOT_SHA256 --json", "retire": " --fingerprint OLD_ROOT_SHA256 --acknowledge-impact --json\nmacOS retirement may require interactive Security administrator authentication even under sudo; unattended headless removal is unproven. Preserve receipts and inspect exact OS state after interruption."}[name], Usage: map[string]string{"status": "Observe exact managed CA host/effective trust without effects", "install": "Explicitly authorize stock host trust installation and distro hooks", "retire": "Retire only exact receipt-proven Backlot effects; preserve external trust"}[name], Flags: flags, Action: func(ctx context.Context, c *urfave.Command) error {
+		children = append(children, &urfave.Command{Name: name, ArgsUsage: " ", Description: "Example: backlot gateway trust " + name + map[string]string{"status": " --json", "install": " --fingerprint ROOT_SHA256 --json", "retire": " --fingerprint OLD_ROOT_SHA256 --acknowledge-impact --json\nmacOS retirement may require interactive Security administrator authentication even under sudo; unattended headless removal is unproven. Preserve receipts and inspect exact OS state after interruption."}[name] + "\nLinux browser trust requires --browser chromium|firefox --store /absolute/NSS-directory. Close browsers during mutation. Firefox uses launchPersistentContext with that same profile; Chromium uses its effective launch account NSS store. NSS trust observation does not establish actual navigation.", Usage: map[string]string{"status": "Observe exact managed CA OS or selected browser trust without effects", "install": "Explicitly authorize selected OS or Linux NSS trust installation", "retire": "Retire only exact receipt-proven Backlot effects; preserve external trust"}[name], Flags: flags, Action: func(ctx context.Context, c *urfave.Command) error {
 			if c.Args().Len() != 0 {
 				return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "gateway trust commands take flags only"})
+			}
+			browser := trust.BrowserTarget{Browser: c.String("browser"), Store: c.String("store"), Certutil: c.String("certutil")}
+			browserSelected := c.IsSet("browser") || c.IsSet("store") || c.IsSet("certutil")
+			if browserSelected {
+				if err := browser.Validate(); err != nil {
+					return output(c, nil, err)
+				}
 			}
 			ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 			defer stop()
@@ -61,7 +72,9 @@ func gatewayTrustCommand() *urfave.Command {
 			var result v1.GatewayTrustResult
 			switch c.Name {
 			case "status":
-				if c.String("fingerprint") != "" {
+				if browserSelected {
+					result, err = trust.BrowserStatus(ctx, tracking, browser, ca, c.String("fingerprint"))
+				} else if c.String("fingerprint") != "" {
 					result, err = trust.StoredStatus(ctx, tracking, c.String("fingerprint"))
 				} else {
 					result = trust.Status(ctx, ca)
@@ -70,7 +83,11 @@ func gatewayTrustCommand() *urfave.Command {
 				if c.String("fingerprint") != ca.Fingerprint {
 					return output(c, nil, &v1.PlanError{Code: "gateway_ca", Message: "selected managed CA fingerprint changed or mismatches; inspect trust status before authorizing installation"})
 				}
-				result, err = trust.Install(ctx, tracking, ca, c.Bool("new-tracking"))
+				if browserSelected {
+					result, err = trust.BrowserInstall(ctx, tracking, browser, ca, c.Bool("new-tracking"))
+				} else {
+					result, err = trust.Install(ctx, tracking, ca, c.Bool("new-tracking"))
+				}
 			case "retire":
 				var replacement *v1.GatewayCA
 				if c.Bool("replacement") {
@@ -81,10 +98,14 @@ func gatewayTrustCommand() *urfave.Command {
 						return warnErr
 					}
 				}
-				result, err = trust.Retire(ctx, tracking, c.String("fingerprint"), c.Bool("acknowledge-impact"), replacement)
+				if browserSelected {
+					result, err = trust.BrowserRetire(ctx, tracking, browser, c.String("fingerprint"), c.Bool("acknowledge-impact"), replacement)
+				} else {
+					result, err = trust.Retire(ctx, tracking, c.String("fingerprint"), c.Bool("acknowledge-impact"), replacement)
+				}
 			}
 			result.Retained, result.Warnings = appendTracking(tracking, result.Warnings)
-			if c.Name == "install" && result.CA.Fingerprint != "" {
+			if !browserSelected && c.Name == "install" && result.CA.Fingerprint != "" {
 				result.Effective = v1.TrustObservation{Status: "unknown", Store: result.Host.Store, Context: "daemon-effective", Message: "source daemon could not be freshly observed after mutation"}
 				dir, dirErr := directory(c)
 				if dirErr == nil {
@@ -110,10 +131,15 @@ func gatewayTrustCommand() *urfave.Command {
 			return output(c, result, err)
 		}})
 	}
-	return &urfave.Command{Name: "trust", Usage: "Explicit foreground host CA trust; browsers and applications remain separate", Commands: children}
+	return &urfave.Command{Name: "trust", Usage: "Explicit foreground OS or selected Linux browser NSS trust", Commands: children}
 }
 
 func gatewayTrustOutput(w io.Writer, r v1.GatewayTrustResult) error {
+	if r.Browser != nil {
+		if _, err := fmt.Fprintf(w, "Browser NSS trust: %s (%s)\n%s\n", r.Browser.Status, r.Browser.Store, r.Browser.Message); err != nil {
+			return err
+		}
+	}
 	if _, err := fmt.Fprintf(w, "CA SHA-256: %s\nSource: %s\nHost trust: %s (%s)\nEffective trust: %s\n%s\nOutcome: %s; entry: %s\nReceipt: %s\n%s\n", r.CA.Fingerprint, r.CA.StateDirectory, r.Host.Status, r.Host.Store, r.Effective.Status, r.Effective.Message, r.Outcome, r.Entry, r.Receipt, r.Host.Message); err != nil {
 		return err
 	}

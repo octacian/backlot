@@ -129,10 +129,90 @@ trust separately. macOS withdraws only proven admin TLS settings and preserves
 the public entry for review: stock observations cannot prove stable entry identity
 after an identical external re-import. Other stores/domains or explicit application
 roots may retain trust. Configure browser/application trust separately and verify
-the actual origin without warnings. Backlot does not automate browser stores,
-DNS, CA regeneration or privileged services.
+the actual origin without warnings. Backlot changes only explicitly selected Linux browser NSS stores as described
+below; it does not automate browser discovery, DNS, CA regeneration or privileged
+services.
 
-#### Manual macOS verification and recovery
+### Explicit Linux browser trust
+
+Host OS trust does not establish Playwright browser trust on Linux. Install the
+optional stock `libnss3-tools` package yourself, close browsers using the selected
+store, and explicitly select its absolute directory:
+
+```sh
+backlot gateway trust status --browser chromium --store /absolute/nssdb --json
+backlot gateway trust install --browser chromium --store /absolute/nssdb \
+  --fingerprint ROOT_SHA256_FROM_STATUS --json
+backlot gateway trust retire --browser chromium --store /absolute/nssdb \
+  --fingerprint ROOT_SHA256 --acknowledge-impact --json
+```
+
+Both `--browser chromium|firefox` and `--store` are required. An optional
+`--certutil /absolute/certutil` selects the stock NSS executable; otherwise it is
+found on PATH. These commands run as the current user, never install OS trust and
+never discover or modify other profiles. `--replacement` requires the selected
+replacement root to be trusted in this same NSS store. Status with an exact
+`--fingerprint` uses retained public evidence without a source daemon.
+
+For Chromium 146 and newer, the effective launch account normally uses
+`$HOME/.local/share/pki/nssdb`; an existing `$HOME/.pki/nssdb` takes precedence.
+Select the path the browser actually uses, as described by
+[Chromium's NSS documentation](https://chromium.googlesource.com/chromium/src/+/main/docs/linux/cert_management.md).
+The browser's profile directory alone does not select its account NSS store.
+The browser-targeted result's `browser` field reports exact-root configured NSS
+trust, separately from OS trust, daemon trust and actual HTTPS navigation.
+
+Firefox uses a profile-local NSS database. Select a dedicated persistent profile
+and supply that same directory to Playwright:
+
+```js
+const context = await firefox.launchPersistentContext('/absolute/firefox-profile');
+try {
+  const page = await context.newPage();
+  await page.goto(backlotOrigin);
+} finally {
+  await context.close();
+}
+```
+
+Ordinary `firefox.launch()` creates a fresh profile and does not inherit this
+installation. Per-run trust preparation is tracked separately in
+[#184](https://github.com/octacian/backlot/issues/184). Do not set
+`ignoreHTTPSErrors`, change the hostname, or disable certificate checks.
+
+Browser tracking is version 1, separate from OS receipts, at
+`TRUST_DIRECTORY/browser-SHA256_OF_STORE_PATH.json`. One atomic target receipt
+retains validated public roots and exact database evidence, allowing verified
+Backlot installs/retirements of other roots to preserve earlier removal authority.
+Pre-existing roots and their trust settings remain externally owned. Unknown
+versions, incomplete operations and ambiguous or external database changes stop
+mutation; `--new-tracking` preserves previous evidence and grants authority only
+for new effects. It never adopts a pre-existing root.
+
+Keep the selected browser closed during mutation. Backlot's cooperative lock cannot
+exclude browser or external-tool writes. Since NSS does not distinguish identical
+external re-imports, retirement requires unchanged database identity, change time
+and contents since the last verified Backlot operation. Ordinary browser maintenance
+can therefore require manual retirement. Interrupted operations fence the entire
+target until manually inspected; do not blindly retry. Database directories,
+private-key databases and unrelated certificates are never deleted. Retiring a root
+can break unobserved consumers, and other stores may retain trust.
+
+The supported browser baseline is Playwright 1.64.1's bundled Chromium 156.0.8078.4
+(revision 1248, including its headless shell) and Firefox 157.0 (revision 1555).
+Linux acceptance uses owned stores and ordinary canonical HTTPS navigation, proving
+missing/wrong trust rejection and correct public-root trust. Other versions and
+containerized browsers are outside this baseline.
+
+On macOS, Chromium honors explicitly configured Keychain trust and Playwright
+1.64.1 enables Firefox enterprise-root import. Use the existing OS `gateway trust`
+commands; browser-targeted NSS commands are Linux-only. See
+[Chromium's platform-trust integration](https://chromium.googlesource.com/chromium/src/+/HEAD/net/data/ssl/chrome_root_store/faq.md#how-does-the-chrome-certificate-verifier-integrate-with-platform-trust-stores-for-local-trust-decisions),
+[Playwright's pinned Firefox preferences](https://github.com/microsoft/playwright/blob/v1.64.1/browser_patches/firefox/preferences/playwright.cfg#L134-L136)
+and [Mozilla's OS-root guidance](https://support.mozilla.org/en-US/kb/setting-certificate-authorities-firefox).
+This macOS guidance follows upstream documentation and operator experience.
+
+### Manual macOS verification and recovery
 
 Use an explicitly authorized disposable macOS host with an interactive administrator
 session and a maintenance window. The hosted-only fixture is not an interactive

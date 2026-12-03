@@ -56,7 +56,7 @@ is tracked separately from the existing private-state fixture.
 
 ## State compatibility
 
-The durable state format is version 17; version 9 is the minimum supported baseline. Pre-v9
+The durable state format is version 18; version 9 is the minimum supported baseline. Pre-v9
 formats, including 6 and 8, are rejected unchanged; no migration from those
 preproduction formats is provided. From v9 onward, retain every real Go migration
 so the newest binary can apply the complete path when users skip releases,
@@ -403,6 +403,21 @@ The bundled path validates the provisional private [`backlot.manager/v1` message
 bounded to 64 KiB. The [manager contract](adr/20261019T050443877Z-add-project-scoped-shared-service-allocations.md#decision)
 separates ownership/effect from exit status and requires transient release-only
 force or explicit unsupported failure. Custom execution remains later work.
+
+Shared-server container creates retain unknown submission outcomes across command
+failure and daemon restart. A missing name cannot authorize another create or
+release its storage/network fences. Late effects require the original capability
+and a durable immutable ID before lifecycle actions. Historical unpinned servers
+remain unknown; newly recorded servers distinguish never-submitted requests.
+
+After externally quiescing the original Engine requests, an operator can settle
+an absent unknown shared create with
+`backlot shared destroy --acknowledge-unknown-container-creates SERVICE_ID`.
+Incorrect acknowledgement risks late survivors and data loss. Restarting Backlot
+or waiting does not establish quiescence. This exact-service authority is separate
+from instance acknowledgement and `--force`; retained allocations, consumers,
+foreign name collisions and provider errors still block deletion.
+
 
 ## Execution-scoped image retention
 

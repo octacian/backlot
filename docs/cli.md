@@ -588,6 +588,14 @@ These are distinct recovery decisions, not general cleanup bypasses. Read
 [native recovery](daemon.md#native-execution) and [shared force cleanup](containers.md#explicit-operator-force-cleanup)
 before use. Normal cleanup always uses authenticated recorded ownership.
 
+`shared destroy --acknowledge-unknown-container-creates SERVICE_ID` explicitly
+asserts external quiescence of original Engine create requests for that exact
+shared server. Incorrect acknowledgement risks late survivors and data loss.
+Ordinary `--force`, instance destroy and batch operations do not grant this shared
+settlement authority. Foreign collisions, provider failures and allocation or
+consumer fences remain blockers. See [shared recovery](containers.md#ownership-and-recovery).
+
+
 ## Declared task invocation
 
 ```sh

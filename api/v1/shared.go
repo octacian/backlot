@@ -51,7 +51,9 @@ type SharedDestroyRequest struct {
 	Control    *LifecycleIdentity `json:"control,omitempty"`
 	APIVersion string             `json:"api_version"`
 	ServiceID  string             `json:"service_id"`
-	Force      bool               `json:"force,omitempty"`
+	// AcknowledgeUnknownContainerCreates asserts external quiescence of original Engine requests.
+	AcknowledgeUnknownContainerCreates bool `json:"acknowledge_unknown_container_creates,omitempty"`
+	Force                              bool `json:"force,omitempty"`
 }
 
 // SharedTransition records one actual shared-service status change without private authority.

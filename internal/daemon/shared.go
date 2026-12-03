@@ -42,6 +42,9 @@ type sharedServiceRecord struct {
 	Destroying    bool                  `json:"destroying"`
 	Failure       string                `json:"failure,omitempty"`
 
+	// Empty outcome retains historical/submitted uncertainty until an ID is pinned.
+	ServerCreateOutcome string `json:"server_create_outcome,omitempty"`
+
 	LastTransition *v1.SharedTransition `json:"last_transition,omitempty"`
 }
 type sharedAllocation struct {
@@ -123,6 +126,11 @@ func decodeSharedService(data []byte, id string) (sharedServiceRecord, error) {
 	var record sharedServiceRecord
 	if err := json.Unmarshal(data, &record); err != nil {
 		return record, problem("state_corrupt", "shared service cannot be decoded; preserved")
+	}
+	switch record.ServerCreateOutcome {
+	case "", "never_submitted", "rejected", "operator_acknowledged":
+	default:
+		return record, problem("state_corrupt", "invalid shared create outcome; preserved")
 	}
 	switch record.Status {
 	case "intent", "running", "stopped", "uncertain", "destroying", "destroyed":
@@ -398,6 +406,9 @@ func (s *store) startSharedMode(ctx context.Context, record *sharedServiceRecord
 		if record.Server.ID != "" {
 			return problem("shared_missing", "retained shared server disappeared; preserved; explicit maintenance required")
 		}
+		if record.ServerCreateOutcome != "never_submitted" && record.ServerCreateOutcome != "rejected" {
+			return sharedCreateUnknown()
+		}
 		port, _ := network.ParsePort(strconv.Itoa(record.Declaration.Port) + "/tcp")
 		labels := resourceLabels(record.Server)
 		labels["io.backlot.shared-service"] = record.ID
@@ -408,15 +419,28 @@ func (s *store) startSharedMode(ctx context.Context, record *sharedServiceRecord
 		}
 		host := &container.HostConfig{RestartPolicy: container.RestartPolicy{Name: container.RestartPolicyDisabled}, Mounts: []mount.Mount{{Type: mount.TypeVolume, Source: record.Volume.Name, Target: storagePath}}, PortBindings: network.PortMap{port: []network.PortBinding{{HostIP: publishAddress(nil), HostPort: ""}}}}
 		networking := &network.NetworkingConfig{EndpointsConfig: map[string]*network.EndpointSettings{record.Network.Name: {NetworkID: record.Network.ID, Aliases: []string{"shared-" + record.ID[:32]}}}}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		record.ServerCreateOutcome = ""
+		if err = s.saveShared(record, cause); err != nil {
+			return err
+		}
 		created, createErr := d.ContainerCreate(ctx, client.ContainerCreateOptions{Name: record.Server.Name, Config: cfg, HostConfig: host, NetworkingConfig: networking})
 		if createErr != nil {
+			if errdefs.IsInvalidArgument(createErr) || errdefs.IsNotFound(createErr) {
+				record.ServerCreateOutcome = "rejected"
+				if saveErr := s.saveShared(record, cause); saveErr != nil {
+					record.ServerCreateOutcome = ""
+					return errors.Join(createErr, saveErr)
+				}
+			}
 			return providerFailure("create shared server", createErr)
 		}
-		record.Server.ID = created.ID
 		if err = s.sharedPoint("create-effect:container"); err != nil {
 			return err
 		}
-		if err = s.saveShared(record, cause); err != nil {
+		if err = s.pinSharedID(record, created.ID, cause); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -426,8 +450,7 @@ func (s *store) startSharedMode(ctx context.Context, record *sharedServiceRecord
 			return err
 		}
 		if record.Server.ID == "" {
-			record.Server.ID = out.Container.ID
-			if err = s.saveShared(record, cause); err != nil {
+			if err = s.pinSharedID(record, out.Container.ID, cause); err != nil {
 				return err
 			}
 		}
@@ -591,7 +614,7 @@ func (s *service) ensureSharedAllocations(ctx context.Context, id string, snap p
 				return ownedResource{Kind: kind, Token: token, Name: "backlot-" + token}
 			}
 			declaration := snap.Plan.SharedServices[resource.SharedService]
-			record := sharedServiceRecord{ID: serviceID, Project: project, Name: resource.SharedService, Declaration: declaration, Endpoint: snap.Docker.Endpoint, Configuration: sharedDigest(declaration, snap.Docker.Endpoint), AdminPassword: newID(), Volume: newResource("volume"), Network: newResource("network"), Server: newResource("container"), Status: "intent"}
+			record := sharedServiceRecord{ServerCreateOutcome: "never_submitted", ID: serviceID, Project: project, Name: resource.SharedService, Declaration: declaration, Endpoint: snap.Docker.Endpoint, Configuration: sharedDigest(declaration, snap.Docker.Endpoint), AdminPassword: newID(), Volume: newResource("volume"), Network: newResource("network"), Server: newResource("container"), Status: "intent"}
 			if e := saveSharedTx(tx, &record, "consumer_start"); e != nil {
 				return e
 			}
@@ -816,6 +839,9 @@ func (s *store) stopShared(ctx context.Context, record *sharedServiceRecord, cau
 		return err
 	}
 	defer func() { _ = d.Close() }()
+	if err = s.pinSharedServer(ctx, d, record, cause, false); err != nil {
+		return err
+	}
 	if err = s.verifySharedServer(ctx, d, *record); err != nil {
 		if errdefs.IsNotFound(err) && (record.Server.ID == "" || record.Destroying) {
 			return s.sharedStopped(record, cause)
@@ -849,12 +875,12 @@ func (s *store) sharedStopped(record *sharedServiceRecord, cause string) error {
 }
 
 func (s *service) sharedControl(ctx context.Context, action string, request v1.SharedRequest) (v1.SharedResponse, error) {
-	return s.sharedControlWithForce(ctx, action, request, false)
+	return s.sharedControlWithForce(ctx, action, request, false, false)
 }
 func (s *service) sharedDestroy(ctx context.Context, request v1.SharedDestroyRequest) (v1.SharedResponse, error) {
-	return s.sharedControlWithForce(ctx, "destroy", v1.SharedRequest{APIVersion: request.APIVersion, ServiceID: request.ServiceID}, request.Force)
+	return s.sharedControlWithForce(ctx, "destroy", v1.SharedRequest{APIVersion: request.APIVersion, ServiceID: request.ServiceID}, request.Force, request.AcknowledgeUnknownContainerCreates)
 }
-func (s *service) sharedControlWithForce(ctx context.Context, action string, request v1.SharedRequest, force bool) (v1.SharedResponse, error) {
+func (s *service) sharedControlWithForce(ctx context.Context, action string, request v1.SharedRequest, force, acknowledge bool) (v1.SharedResponse, error) {
 	response := v1.SharedResponse{APIVersion: v1.Version, Services: []v1.SharedStatus{}}
 	cause := "explicit_shared_" + action
 	if force && action != "destroy" {
@@ -901,6 +927,17 @@ func (s *service) sharedControlWithForce(ctx context.Context, action string, req
 				record.Destroying = true
 				record.Status = "destroying"
 				if err = s.store.saveShared(&record, cause); err != nil {
+					return response, err
+				}
+			}
+			if acknowledge {
+				d, openErr := newDocker(record.Endpoint)
+				if openErr != nil {
+					return response, openErr
+				}
+				err = s.store.pinSharedServer(ctx, d, &record, cause, true)
+				_ = d.Close()
+				if err != nil {
 					return response, err
 				}
 			}

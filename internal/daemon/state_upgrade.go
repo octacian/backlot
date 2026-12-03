@@ -15,7 +15,7 @@ type stateMigration struct {
 
 // Retain each real step from v9 onward. Source checks belong to the step,
 // before conversion; current layout/authority checks run only after the chain.
-var stateMigrations = []stateMigration{{9, 10, migrateStateNine}, {10, 11, migrateStateTen}, {11, 12, migrateStateEleven}, {12, 13, migrateStateTwelve}, {13, 14, migrateStateThirteen}, {14, 15, migrateStateFourteen}, {15, 16, migrateStateFifteen}, {16, 17, migrateStateSixteen}}
+var stateMigrations = []stateMigration{{9, 10, migrateStateNine}, {10, 11, migrateStateTen}, {11, 12, migrateStateEleven}, {12, 13, migrateStateTwelve}, {13, 14, migrateStateThirteen}, {14, 15, migrateStateFourteen}, {15, 16, migrateStateFifteen}, {16, 17, migrateStateSixteen}, {17, 18, migrateStateSeventeen}}
 
 // migrateStateSixteen fences readers that discard unknown container creates.
 // Legacy missing-ID intents stay unknown; no provider effects run in migration.
@@ -218,6 +218,25 @@ func migrateStateThirteen(tx *bolt.Tx) error {
 		}
 		if len(fields.Instance.Task) > 0 {
 			return problem("state_corrupt", "predecessor state cannot contain dependent task authority")
+		}
+		return nil
+	})
+}
+
+// migrateStateSeventeen fences readers that forget uncertain shared creates.
+// Historical unpinned servers retain unknown outcomes without provider effects.
+func migrateStateSeventeen(tx *bolt.Tx) error {
+	bucket := tx.Bucket([]byte("shared_services"))
+	if bucket == nil {
+		return problem("state_corrupt", "version 17 shared service bucket missing; preserved")
+	}
+	return bucket.ForEach(func(_, raw []byte) error {
+		var source map[string]json.RawMessage
+		if json.Unmarshal(raw, &source) != nil || source == nil {
+			return problem("state_corrupt", "invalid version 17 shared service record")
+		}
+		if _, exists := source["server_create_outcome"]; exists {
+			return problem("state_corrupt", "version 17 source contains version 18 shared create authority")
 		}
 		return nil
 	})

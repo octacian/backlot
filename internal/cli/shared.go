@@ -13,7 +13,7 @@ func sharedCommand() *urfave.Command {
 	for _, name := range []string{"list", "inspect", "start", "stop", "restart", "destroy"} {
 		flags := daemonFlags(false)
 		if name == "destroy" {
-			flags = append(flags, &urfave.BoolFlag{Name: "force", Usage: "Delete recorded shared targets despite ownership proof mismatch; retained allocations/consumers still block"})
+			flags = append(flags, &urfave.BoolFlag{Name: "acknowledge-unknown-container-creates", Usage: "Assert original Engine requests were externally quiesced; incorrect acknowledgement risks late survivors and data loss"}, &urfave.BoolFlag{Name: "force", Usage: "Delete recorded shared targets despite ownership proof mismatch; retained allocations/consumers still block"})
 		}
 		args, example := "<service-id>", "Example: backlot shared "+name+" SERVICE_ID"
 		if name == "list" {
@@ -39,7 +39,7 @@ func sharedCommand() *urfave.Command {
 			run := func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
 				var response v1.SharedResponse
 				if c.Name == "destroy" {
-					response, err = cli.DestroyShared(ctx, v1.SharedDestroyRequest{Control: id, APIVersion: v1.Version, ServiceID: c.Args().First(), Force: c.Bool("force")})
+					response, err = cli.DestroyShared(ctx, v1.SharedDestroyRequest{Control: id, APIVersion: v1.Version, ServiceID: c.Args().First(), Force: c.Bool("force"), AcknowledgeUnknownContainerCreates: c.Bool("acknowledge-unknown-container-creates")})
 				} else {
 					response, err = cli.Shared(ctx, c.Name, v1.SharedRequest{Control: id, APIVersion: v1.Version, ServiceID: c.Args().First()})
 				}

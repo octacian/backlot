@@ -9,7 +9,7 @@ supersedes: []
 superseded_by: []
 related: [/docs/adr/20261014T215536946Z-extend-managed-https-to-explicit-container-consumers.md, /docs/adr/20261016T201500000Z-support-explicit-linux-managed-https-reachability.md, /docs/adr/20261202T222354279Z-manage-explicit-linux-browser-nss-trust-with-foreground-receipts.md]
 tracking: ["https://github.com/octacian/backlot/issues/112"]
-implemented_by: []
+implemented_by: ["https://github.com/octacian/backlot/pull/190"]
 ---
 
 # Allow explicit exact-origin Chromium mapping in container recipes

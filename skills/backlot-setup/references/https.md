@@ -176,8 +176,8 @@ try {
 ```
 
 Ordinary `firefox.launch()` creates a fresh profile and does not inherit this
-installation. Per-run trust preparation is tracked separately in
-[#184](https://github.com/octacian/backlot/issues/184). Do not set
+installation. For disposable Linux jobs, use the optional
+[per-run application helper](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/native-playwright/README.md#optional-linux-https-trust-context). Do not set
 `ignoreHTTPSErrors`, change the hostname, or disable certificate checks.
 
 Browser tracking is version 1, separate from OS receipts, at

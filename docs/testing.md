@@ -690,6 +690,18 @@ cannot authorize removal. All fixture HOME, profiles, stores and gateway state
 are private and removed only after browser and daemon owners join. macOS browser
 behavior is documented from upstream and operator experience without a new gate.
 
+The same job runs `TestPerRunBrowserTrustPlaywright`, using the optional
+[application trust helper](../examples/native-playwright/trust-context.mjs).
+It proves canonical HTTPS with the live CLI-selected public root, empty/wrong-root
+rejection, hostname/date rejection against independently invalid leaves, overlapping
+fixture isolation, application/setup failure cleanup and original error preservation.
+OpenSSL builds only invocation-owned synthetic negative-control certificates.
+The per-run helper uses ordinary Playwright close and best-effort cleanup, including
+browser crashes; forced Node termination can leave temporary state. This differs
+from the persistent-enrollment observer above, whose retained-state fence remains.
+The additional two-engine runtime cost protects trust and isolation guarantees that
+unit or source tests cannot establish.
+
 ## Shared MariaDB integration
 
 The smaller [native Go/MariaDB](../examples/native-go-mariadb/README.md) and

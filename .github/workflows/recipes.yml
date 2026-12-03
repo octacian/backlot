@@ -65,7 +65,7 @@ jobs:
         run: |
           go test -race ./internal/trust -run '^TestBrowserTrust' -count=1 -v
           cd internal/daemon
-          /usr/bin/time -p "$RUNNER_TEMP/recipes.test" -test.run '^TestBrowserTrustPlaywright$' -test.v -test.timeout=6m
+          /usr/bin/time -p "$RUNNER_TEMP/recipes.test" -test.run '^Test(BrowserTrustPlaywright|PerRunBrowserTrustPlaywright)$' -test.v -test.timeout=6m
       - name: Pull explicit database images and record image costs
         shell: bash
         run: |

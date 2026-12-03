@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=../../schemas/manifest-v1.schema.json
+version: backlot/v1
+project: container-chromium-https
+tools: {node: node}
+resources:
+  http: {kind: port}
+  origin: {kind: origin}
+components:
+  app:
+    kind: service
+    runtime: native
+    command: {tool: node, args: [app.mjs]}
+    resources: [http]
+    ports: {http: {resource: http}}
+    environment:
+      assign:
+        PORT: {ref: {kind: resource, name: http, field: port}}
+    readiness:
+      kind: tcp
+      target: {ref: {kind: resource, name: http, field: port}}
+      timeout: 15s
+  browser:
+    kind: job
+    runtime: container
+    policy: each-start
+    image: {literal: backlot-container-chromium-https:local}
+    resources: [origin]
+    host_mappings: [{origin: origin, host: host-gateway}]
+    mounts: [{origin_ca_cert: origin, target: /origin-root.pem, read_only: true}]
+    environment:
+      assign:
+        APP_ORIGIN: {ref: {kind: resource, name: origin, field: url}}
+        ORIGIN_CA_CERT: {ref: {kind: resource, name: origin, field: ca_cert_path}}
+    depends_on: [{component: app, condition: ready}]
+scenes:
+  test:
+    lifetime: disposable
+    components: [app, browser]
+    resources: [http, origin]
+    terminal_job: browser
+    publish:
+      resource: origin
+      routes: [{path: /, service: app, port: http, prefix: preserve}]
+      probe:
+        kind: http
+        target: {ref: {kind: resource, name: origin, field: url}}
+        timeout: 15s

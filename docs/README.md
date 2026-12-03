@@ -42,7 +42,7 @@ Before planning or editing, read:
 | macOS/Linux targets and WSL configuration | [Platforms](platforms.md) |
 | GitHub Actions and Chromium scenes | [CI quickstart](ci.md), [Ubuntu example](../examples/ci-scenes/README.md) |
 | Package-local native dev/build/test | [Working-directory example](../examples/native-working-directory/README.md) |
-| Small native test recipes | [Playwright over loopback HTTP](../examples/native-playwright/README.md), [Go tests with MariaDB](../examples/native-go-mariadb/README.md) |
+| Small native test recipes | [Playwright over loopback HTTP](../examples/native-playwright/README.md), [Go tests with MariaDB](../examples/native-go-mariadb/README.md), [container Chromium HTTPS](../examples/container-chromium-https/README.md) |
 | Preparing a release | [Release procedure](preparing-a-release.md) |
 | Targeted runtime diagnostics | [Diagnostics and evidence](release-acceptance/README.md), [four-workflow fixture](../examples/release-acceptance/README.md) |
 

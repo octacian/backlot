@@ -107,7 +107,9 @@ host address substitutes for it. Private signing keys/CA directories stay privat
 Representative Go clients use ordinary DNS and `SSL_CERT_FILE`; clients that
 force `.localhost` to container loopback (including curl versions with this
 behavior) need separate compatibility work and are outside this tested consumer
-contract. Do not replace TLS verification or use a different URL to hide failures.
+contract. The opt-in [container Chromium recipe](../examples/container-chromium-https/README.md)
+adds explicit exact-host-and-port browser mapping and private NSS trust; its
+evidence is separate from ordinary DNS and other browsers. Do not replace TLS verification or use a different URL to hide failures.
 
 Host installation uses stock distro refresh and its configured hooks; it does not
 establish browser acceptance. Explicit [Linux browser trust](https.md#explicit-linux-browser-trust) targets Chromium NSS stores or persistent Firefox profiles. Linux CI uses a disposable

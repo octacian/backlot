@@ -212,7 +212,8 @@ The supported browser baseline is Playwright 1.64.1's bundled Chromium 156.0.807
 (revision 1248, including its headless shell) and Firefox 157.0 (revision 1555).
 Linux acceptance uses owned stores and ordinary canonical HTTPS navigation, proving
 missing/wrong trust rejection and correct public-root trust. Other versions and
-containerized browsers are outside this baseline.
+containerized browsers are outside this baseline; the opt-in container Chromium
+recipe below has its own bounded evidence.
 
 On macOS, Chromium honors explicitly configured Keychain trust and Playwright
 1.64.1 enables Firefox enterprise-root import. Use the existing OS `gateway trust`
@@ -470,7 +471,11 @@ to Docker ExtraHosts; Engine chooses the current host address at each container
 create. Restart creates a fresh container and refreshes the mapping. Already
 running containers need recreation after Engine networking changes. No resolver
 image/container, DNS-name substitution, numeric copying, host DNS or fallback is
-involved. DNS names such as `host.docker.internal` are not accepted in this field.
+involved in this ordinary-DNS path. The opt-in
+[container Chromium recipe](../examples/container-chromium-https/README.md) is a
+bounded exception: it reads the current exact Engine hosts entry for explicit
+browser-local host-and-port mapping and private NSS trust. It preserves canonical
+TLS and is separate from ordinary-DNS host/browser evidence. DNS names such as `host.docker.internal` are not accepted in this field.
 An Engine without the required token support fails container creation with a
 provider diagnostic. Admin stays on host loopback. HTTPS stays loopback unless the operator explicitly
 selects wider IPv4 exposure. Rootless/remote engines, Windows/WSL QA and general

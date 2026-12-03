@@ -856,3 +856,15 @@ directories; never overwrite real global skills. Follow
 [installation/update guidance](agent-skills.md#installation-and-updates).
 Provider/platform checks establish only the tested environment. Keep raw private
 state and credentials out of reports.
+
+The Linux runtime `TestLinuxHTTPS` gate also selects
+`BACKLOT_CONTAINER_CHROMIUM_IMAGE=backlot-container-chromium-https:local`, built
+explicitly from the [container Chromium recipe](../examples/container-chromium-https/README.md).
+It exercises real Chromium canonical TLS and page-origin requests, rejection with
+missing/wrong browser trust, exact host/port scope, private browser-state cleanup
+and fresh containers on repeated disposable runs. This safety regression shares
+the existing daemon/gateway fixture; the extra browser launches protect independent
+trust/isolation boundaries rather than adding a browser matrix. Image provisioning
+and the provider fixture can exceed 30 seconds; they run only in the existing
+Ubuntu runtime job. Explicit `CGO_ENABLED=0` permits local non-race fixture builds;
+CI retains race builds. Report these separately.

@@ -60,6 +60,8 @@ jobs:
           sudo apt-get install -y lsof libnss3-tools
           mkdir -p "$RUNNER_TEMP/backlot-tools"
           GOBIN="$RUNNER_TEMP/backlot-tools" go install github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.7
+          docker pull mcr.microsoft.com/playwright:v1.64.1-noble
+          docker build --pull=false -t backlot-container-chromium-https:local examples/container-chromium-https
           docker pull alpine:3.21
           docker pull mariadb:11.4
           docker pull postgres:17
@@ -75,6 +77,7 @@ jobs:
       - name: Early native and bridge HTTPS trust and cleanup
         env:
           BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
+          BACKLOT_CONTAINER_CHROMIUM_IMAGE: backlot-container-chromium-https:local
           BACKLOT_BROWSER_TEST_BINARY: /usr/bin/google-chrome
           BACKLOT_CERTUTIL_TEST_BINARY: /usr/bin/certutil
         run: |

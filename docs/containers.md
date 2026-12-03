@@ -6,6 +6,11 @@ fresh-only initialization, retained restart, reset and destroy. Metadata `prepar
 still validates and records a snapshot without contacting Docker or allocating
 provider resources. HTTPS publication follows the [gateway guide](https.md).
 
+The opt-in [container Chromium recipe](../examples/container-chromium-https/README.md)
+uses explicit browser-local exact-host-and-port mapping from the current Engine
+hosts entry and private NSS trust. This bounded exception preserves canonical TLS;
+it is separate from ordinary-DNS container and host/browser evidence.
+
 ## Run the MariaDB fixture
 
 Use a local Docker engine and existing Docker tooling to pull or build images.

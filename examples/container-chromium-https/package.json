@@ -1,0 +1,6 @@
+{
+  "name": "backlot-container-chromium-https",
+  "private": true,
+  "type": "module",
+  "dependencies": {"playwright": "1.64.1"}
+}

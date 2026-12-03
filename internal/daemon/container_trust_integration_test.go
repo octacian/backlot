@@ -112,7 +112,12 @@ func testContainerManagedHTTPSRuntime(t *testing.T, smoke bool) {
 		builds = append(builds, struct{ path, source string }{binary, "../../cmd/backlot"})
 	}
 	for _, build := range builds {
-		if output, err := exec.Command("go", "build", "-race", "-o", build.path, build.source).CombinedOutput(); err != nil {
+		args := []string{"build"}
+		if os.Getenv("CGO_ENABLED") != "0" {
+			args = append(args, "-race")
+		}
+		args = append(args, "-o", build.path, build.source)
+		if output, err := exec.Command("go", args...).CombinedOutput(); err != nil {
 			t.Fatal(err, string(output))
 		}
 	}
@@ -306,6 +311,10 @@ printf '%s\n' 'public root input and readonly file mount verified'`)}
 		}
 		t.Log("daemon-integrated canonical container TLS", trustCase, "verified with native frontend/API, variable WebSocket payloads and redirect/cookie checks in success case")
 	}
+	if image := os.Getenv("BACKLOT_CONTAINER_CHROMIUM_IMAGE"); image != "" {
+		testContainerChromium(t, h, consumer, resources, publication, command, image)
+	}
+
 	if smoke {
 		if runBrowser {
 			testManagedBrowser(t, peerOrigin, rootPath)

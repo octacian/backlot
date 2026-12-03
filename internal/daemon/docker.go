@@ -1084,11 +1084,42 @@ type providerError struct {
 
 // Error returns a safe diagnostic without engine-supplied sensitive details.
 func (e *providerError) Error() string {
-	return "Docker " + e.operation + " failed; check the configured local engine"
+	return "Docker " + e.operation + " failed (" + string(classifyProviderFailure(e.cause)) + "); check the configured local engine"
 }
 
 // Unwrap retains the provider cause for internal error classification.
 func (e *providerError) Unwrap() error { return e.cause }
 func providerFailure(operation string, cause error) error {
 	return &providerError{operation: operation, cause: cause}
+}
+
+// providerFailureClass is an allowlisted diagnostic, never provider-supplied text.
+type providerFailureClass string
+
+func classifyProviderFailure(err error) providerFailureClass {
+	var timeout net.Error
+	switch {
+	case errors.Is(err, context.Canceled), errdefs.IsCanceled(err):
+		return "cancelled"
+	case errors.Is(err, context.DeadlineExceeded), errdefs.IsDeadlineExceeded(err):
+		return "deadline_exceeded"
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return "timeout"
+	case errdefs.IsNotFound(err):
+		return "not_found"
+	case errdefs.IsConflict(err):
+		return "conflict"
+	case errdefs.IsInvalidArgument(err):
+		return "invalid_argument"
+	case errdefs.IsUnauthorized(err):
+		return "unauthorized"
+	case errdefs.IsPermissionDenied(err):
+		return "permission_denied"
+	case errdefs.IsUnavailable(err):
+		return "unavailable"
+	case errdefs.IsInternal(err):
+		return "internal"
+	default:
+		return "unknown"
+	}
 }

@@ -62,7 +62,11 @@ func observeSession(h *procidentity.Handle, pid int) (bool, error) {
 }
 
 func acquireSession(ctx context.Context, pid int, budget *int) (*procidentity.Handle, error) {
-	for range 3 {
+	return acquireSessionWith(ctx, pid, budget, procidentity.Acquire, anchorExited)
+}
+
+func acquireSessionWith(ctx context.Context, pid int, budget *int, acquire func(int) (*procidentity.Handle, error), exited func(int) (bool, error)) (*procidentity.Handle, error) {
+	for attempt := range 3 {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
@@ -70,7 +74,7 @@ func acquireSession(ctx context.Context, pid int, budget *int) (*procidentity.Ha
 		if *budget < 0 {
 			return nil, errors.New("session identity budget exhausted")
 		}
-		h, err := procidentity.Acquire(pid)
+		h, err := acquire(pid)
 		if err == nil {
 			var live bool
 			live, err = observeSession(h, pid)
@@ -82,7 +86,7 @@ func acquireSession(ctx context.Context, pid int, budget *int) (*procidentity.Ha
 				return nil, nil
 			}
 		}
-		dead, stateErr := anchorExited(pid)
+		dead, stateErr := exited(pid)
 		if vanished(stateErr) || stateErr == nil && dead {
 			return nil, nil
 		}
@@ -92,7 +96,16 @@ func acquireSession(ctx context.Context, pid int, budget *int) (*procidentity.Ha
 		if vanished(err) {
 			return nil, nil
 		}
-		return nil, err
+		if attempt == 2 {
+			return nil, err
+		}
+		// Darwin can withdraw task identity before the process becomes a zombie.
+		// Reobserve within the existing budget; a Mach failure alone proves nothing.
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
 	}
 	return nil, errors.New("session identity changed beyond retry budget")
 }
@@ -230,16 +243,12 @@ func (w *ownedWorkload) stopSession(grace time.Duration) error {
 						delete(held, pid)
 						continue
 					}
-					if errors.Is(err, procidentity.ErrChanged) {
-						// Retain the known obligation while reacquisition is
-						// unavailable; a later scan cannot forget this process.
-						h = nil
-					} else {
-						if err != nil {
-							return err
-						}
+					if err == nil {
 						return errors.New("known live member left guardian session")
 					}
+					// Keep the obligation while bounded reacquisition distinguishes
+					// a withdrawn exit identity from a persistent observation failure.
+					h = nil
 				}
 			}
 			if h == nil {

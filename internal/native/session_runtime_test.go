@@ -17,6 +17,7 @@ import (
 	"time"
 
 	v1 "github.com/octacian/backlot/api/v1"
+	"github.com/octacian/backlot/internal/native/procidentity"
 )
 
 // TestSessionFixture is a generic application which creates another group in
@@ -72,6 +73,13 @@ func TestSessionFixture(t *testing.T) {
 		}
 		if len(w.sessionState.members) != 1 {
 			t.Fatal("known member discarded")
+		}
+		// A lost observation handle must retain the member obligation until a
+		// fresh identity or independent exit observation settles it.
+		for _, h := range w.sessionState.members {
+			if err := h.Close(); err != nil {
+				t.Fatal(err)
+			}
 		}
 		w.scanSession = func(context.Context) ([]int, error) { return nil, nil }
 		if err := w.stopSession(0); err != nil {
@@ -373,5 +381,50 @@ func TestSessionLateEmptyObservationRetainsAnchor(t *testing.T) {
 	command.Env = append(os.Environ(), "BACKLOT_SESSION_FIXTURE=1", "BACKLOT_SESSION_LATE_SCAN=1")
 	if output, err := command.CombinedOutput(); err != nil {
 		t.Fatal("late empty observation", err, string(output))
+	}
+}
+
+// Failed acquisition must not turn a departing process into a permanent cleanup
+// failure, or turn denied observation of a live process into successful absence.
+func TestSessionAcquisitionExitTransition(t *testing.T) {
+	denied := errors.New("identity unavailable")
+	for _, test := range []struct {
+		name               string
+		disappears, cancel bool
+		stateErr           error
+	}{
+		{name: "exited", disappears: true},
+		{name: "live"},
+		{name: "denied-census", stateErr: syscall.EPERM},
+		{name: "cancelled", cancel: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			budget, observations := sessionAcquisitionLimit, 0
+			h, err := acquireSessionWith(ctx, 42, &budget,
+				func(int) (*procidentity.Handle, error) { return nil, denied },
+				func(int) (bool, error) {
+					observations++
+					if test.cancel {
+						cancel()
+					}
+					if test.disappears && observations > 1 {
+						return false, syscall.ESRCH
+					}
+					return false, test.stateErr
+				})
+			if h != nil {
+				t.Fatal("failed acquisition returned signal authority")
+			}
+			switch {
+			case test.disappears && err != nil:
+				t.Fatal("independently absent process blocked cleanup", err)
+			case test.cancel && !errors.Is(err, context.Canceled):
+				t.Fatal("cancelled reobservation continued", err)
+			case !test.disappears && !test.cancel && !errors.Is(err, denied):
+				t.Fatal("live process observation failure became absence", err)
+			}
+		})
 	}
 }

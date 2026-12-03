@@ -304,6 +304,61 @@
         {
           "if": {
             "properties": {
+              "kind": {
+                "const": "mcp-stdio"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "then": {
+            "allOf": [
+              {
+                "allOf": [
+                  {
+                    "not": {
+                      "required": [
+                        "readiness"
+                      ]
+                    }
+                  }
+                ]
+              },
+              {
+                "properties": {
+                  "artifacts": {
+                    "maxProperties": 0
+                  },
+                  "fixtures": {
+                    "maxProperties": 0
+                  },
+                  "initializes": {
+                    "maxItems": 0
+                  },
+                  "mcp": {
+                    "maxProperties": 0
+                  },
+                  "outputs": {
+                    "maxItems": 0
+                  },
+                  "policy": {
+                    "const": ""
+                  },
+                  "ports": {
+                    "maxProperties": 0
+                  },
+                  "runtime": {
+                    "const": "native"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
               "policy": {
                 "const": "fresh-only"
               }
@@ -376,7 +431,8 @@
           "type": "string",
           "enum": [
             "service",
-            "job"
+            "job",
+            "mcp-stdio"
           ],
           "description": "Explicit discriminator; see the supported values and conditional fields."
         },
@@ -886,7 +942,7 @@
           },
           "type": "object",
           "minProperties": 1,
-          "description": "Reusable native or container services and jobs."
+          "description": "Reusable services, jobs and native connection-scoped MCP commands."
         },
         "scenes": {
           "additionalProperties": {

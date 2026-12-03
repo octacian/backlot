@@ -4,10 +4,10 @@
 
 Configure one Backlot MCP connection for all your worktrees. The agent host runs
 `backlot mcp` in its active checkout; Backlot routes tools to that checkout's
-running scenes. The agent connects over stdio. Project servers currently use
-local Streamable HTTP, including Storybook's `/mcp` endpoint.
+running scenes. The agent connects over stdio. Project servers use local
+Streamable HTTP, including Storybook's `/mcp` endpoint, or native stdio commands.
 
-## Declare and start a server
+## Declare and start an HTTP server
 
 Add endpoint metadata to an existing service component with an allocated port:
 
@@ -31,6 +31,41 @@ backlot scene start design --json
 
 The router does not start scenes. Apply endpoint changes through ordinary scene
 restart; no allocated URL needs to be copied into agent configuration.
+
+## Declare a native stdio server
+
+Select a reusable connection-scoped component in a persistent scene:
+
+```yaml
+tools: {project-mcp: project-mcp}
+inputs: {project_token: {secret: true}}
+components:
+  project_tools:
+    kind: mcp-stdio
+    runtime: native
+    command: {tool: project-mcp, working_directory: tools}
+    environment:
+      assign:
+        PROJECT_TOKEN: {ref: {kind: input, name: project_token}}
+scenes:
+  dev:
+    lifetime: persistent
+    components: [project_tools]
+```
+
+Configure the declared executable and private input through ordinary project
+setup. Working directories follow native checkout containment rules.
+`mcp-stdio` requires a native command and persistent scene; it cannot declare
+readiness, job policy, initialization, ports, HTTP endpoints, outputs, artifacts
+or fixtures. Other components cannot depend on it. Its own dependencies must be
+selected in the scene and complete startup before the scene becomes ready.
+
+Starting the scene accepts the declaration without executing the command; its
+`available` status means callers may connect. Server discovery is also inert.
+Selecting `dev/project_tools/stdio` for tool discovery, description or invocation
+lazily starts a private supervised process for that caller. Trust the project's
+command and declared private inputs before connecting. Each caller gets separate
+protocol pipes, process and session state.
 
 ## Configure the agent once
 
@@ -96,20 +131,25 @@ rely on individual backend read-only annotations.
 
 ## Lifetime and limits
 
-Only declared, recorded, owned loopback service listeners are eligible; arbitrary
-URLs and redirects are refused. Scene stop or replacement invalidates backend
-sessions; a later request can connect to the new running attempt. Disconnecting
-the agent releases its sessions without stopping shared scenes. Lost or
-interrupted call replies have unknown outcomes: do not automatically retry them.
+HTTP destinations must be declared, recorded, owned loopback service listeners;
+arbitrary URLs and redirects are refused. Stdio commands come from the ready
+scene’s accepted native declarations. Scene stop or replacement invalidates
+backend sessions; a later request can connect to the new running attempt. Disconnecting
+the agent releases its sessions and stdio children without stopping shared scenes.
+Scene stop cancels even pending stdio initialization and calls. Failed cleanup
+retains ordinary native ownership and resource fences for explicit recovery.
+Lost or interrupted call replies have unknown outcomes: do not automatically retry them.
 Inspect affected application state before deciding what to do next.
 
 Arguments, schemas and results are not copied into daemon snapshots or ordinary
-logs. Arguments remain raw JSON, including large numbers; results and errors
-pass through the SDK without router truncation. The SDK can round numeric values
+logs. Stdio protocol stdout and stderr are excluded from ordinary logs; backend
+stderr is discarded. Private guardian identities use the scene attempt’s existing
+ownership journal and recovery rules, including after daemon loss. Arguments remain
+raw JSON, including large numbers; results and errors pass through the SDK without router truncation. The SDK can round numeric values
 in displayed schemas and metadata. Large backend results can still consume
 context; the router does not promise a token budget.
 
 HTTP backends request MCP `2025-11-25` with SDK-supported negotiation; the stdio
 front end negotiates supported SDK revisions. Incoming local messages are limited
-to 1 MiB. Remote servers, stdio backends, legacy SSE, MCP resources/prompts,
+to 1 MiB. Remote servers, container stdio, legacy SSE, MCP resources/prompts,
 sampling and elicitation are unsupported. Backlot adds no public MCP listener.

@@ -35,6 +35,8 @@ type Identity struct {
 
 // Spec is the private activation payload after ownership journaling.
 type Spec struct {
+	// Protocol selects inherited private stdin/stdout descriptors, never log collection.
+	Protocol    bool
 	Executable  string
 	Args        []string
 	Environment []string
@@ -57,6 +59,7 @@ type Exit struct {
 
 // Group joins one guardian authority and its status descriptors.
 type Group struct {
+	stopMu            sync.Mutex // caller release and scene teardown may join the same authority
 	Identity          Identity
 	control           *os.File
 	events            *os.File
@@ -73,7 +76,7 @@ type Group struct {
 
 // Start creates an inactive authority; no application starts before Activate.
 func Start(executable string, stdout, stderr *os.File) (*Group, error) {
-	return start(executable, stdout, stderr, "strict", "", "")
+	return start(executable, stdout, stderr, "strict", "", "", nil)
 }
 
 // StartApplication creates an inactive session authority for one application attempt.
@@ -81,14 +84,23 @@ func StartApplication(executable string, stdout, stderr *os.File, component, att
 	if component == "" || attempt == "" {
 		return nil, errors.New("application attempt identity missing")
 	}
-	group, err := start(executable, stdout, stderr, "application", component, attempt)
+	group, err := start(executable, stdout, stderr, "application", component, attempt, nil)
 	if err != nil {
 		err = &authorityError{message: "native application guardian could not start; preserve uncertain launch ownership", cause: err}
 	}
 	return group, err
 }
 
-func start(executable string, stdout, stderr *os.File, purpose, component, attempt string) (*Group, error) {
+// StartProtocol creates an inactive application authority with private protocol pipes.
+// The caller owns all supplied files and must journal Identity before activation.
+func StartProtocol(executable string, log, input, output *os.File, component, attempt string) (*Group, error) {
+	if component == "" || attempt == "" {
+		return nil, errors.New("application attempt identity missing")
+	}
+	return start(executable, log, log, "application", component, attempt, []*os.File{input, output})
+}
+
+func start(executable string, stdout, stderr *os.File, purpose, component, attempt string, protocol []*os.File) (*Group, error) {
 	boot, err := CurrentBoot()
 	if err != nil {
 		return nil, err
@@ -116,7 +128,7 @@ func start(executable string, stdout, stderr *os.File, purpose, component, attem
 	cmd.Stdin = input
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	cmd.ExtraFiles = []*os.File{output}
+	cmd.ExtraFiles = append([]*os.File{output}, protocol...)
 	err = cmd.Start()
 	_ = input.Close()
 	_ = output.Close()
@@ -241,6 +253,8 @@ func (g *Group) Alive() bool {
 
 // Stop obtains verified cleanup and joins this daemon's guardian descriptors.
 func (g *Group) Stop(grace time.Duration) (err error) {
+	g.stopMu.Lock()
+	defer g.stopMu.Unlock()
 	collected := false
 	started := time.Now()
 	defer func() {

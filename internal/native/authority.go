@@ -209,6 +209,11 @@ func stopAuthorityResult(id Identity, grace time.Duration) (*v1.NativeCleanupRes
 
 // Supervise owns an unreaped anchor child throughout every workload-group signal.
 func Supervise() error {
+	// Protocol descriptors arrive via ExtraFiles without close-on-exec. Keep
+	// them out of the anchor and helpers; activation explicitly maps them onto
+	// the protocol root's stdin/stdout, so root exit alone produces EOF.
+	syscall.CloseOnExec(4)
+	syscall.CloseOnExec(5)
 	if !supported() {
 		return errors.New("native execution unsupported")
 	}
@@ -537,7 +542,18 @@ func startWorkload(spec Spec, publish func(Exit)) (*ownedWorkload, error) {
 	root.Env = spec.Environment
 	root.Stdout = outWrite
 	root.Stderr = errWrite
+	if spec.Protocol {
+		// Descriptors 4/5 are inherited only by the declared protocol root. The
+		// guardian retains authority independently of protocol EOF or caller loss.
+		root.Stdin = os.NewFile(4, "mcp-input")
+		root.Stdout = os.NewFile(5, "mcp-output")
+		root.Stderr = io.Discard
+	}
 	startErr := root.Start()
+	if spec.Protocol {
+		_ = root.Stdin.(*os.File).Close()
+		_ = root.Stdout.(*os.File).Close()
+	}
 	_ = outWrite.Close()
 	_ = errWrite.Close()
 	publish(Exit{AnchorPID: anchor.Process.Pid})

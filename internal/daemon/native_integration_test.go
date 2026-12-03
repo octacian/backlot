@@ -41,6 +41,10 @@ func TestNativeFixtureProcess(t *testing.T) {
 			break
 		}
 	}
+	if mode == "mcp-stdio" {
+		runMCPStdioFixture(t)
+		return
+	}
 	if path := os.Getenv("JOBPIDFILE"); path != "" {
 		if err := os.WriteFile(path, []byte(fmt.Sprintf("%d %d", os.Getpid(), syscall.Getpgrp())), 0600); err != nil {
 			os.Exit(25)

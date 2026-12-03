@@ -360,8 +360,8 @@ func probe(m v1.Manifest, p *v1.Probe, field string) error {
 
 func component(m v1.Manifest, name string, c v1.Component) error {
 	f := "components." + name
-	if c.Kind != v1.Service && c.Kind != v1.Job {
-		return invalid(f+".kind", "use service or job")
+	if c.Kind != v1.Service && c.Kind != v1.Job && c.Kind != v1.MCPStdio {
+		return invalid(f+".kind", "use service, job or mcp-stdio")
 	}
 	switch c.Runtime {
 	case v1.Native:
@@ -395,7 +395,8 @@ func component(m v1.Manifest, name string, c v1.Component) error {
 			return err
 		}
 	}
-	if c.Kind == v1.Job {
+	switch c.Kind {
+	case v1.Job:
 		if c.Policy != v1.FreshOnly && c.Policy != v1.EachStart {
 			return invalid(f+".policy", "jobs require fresh-only or each-start")
 		}
@@ -408,7 +409,11 @@ func component(m v1.Manifest, name string, c v1.Component) error {
 		if c.Policy == v1.EachStart && len(c.Initializes) > 0 {
 			return invalid(f+".initializes", "each-start jobs cannot record fresh initialization")
 		}
-	} else {
+	case v1.MCPStdio:
+		if c.Runtime != v1.Native || c.Policy != "" || len(c.Initializes)+len(c.Ports)+len(c.MCP)+len(c.Outputs)+len(c.Artifacts)+len(c.Fixtures) > 0 || c.Readiness != nil {
+			return invalid(f, "mcp-stdio requires a native command without policy, initialization, ports, endpoints, outputs, artifacts, fixtures or readiness")
+		}
+	default:
 		if c.Policy != "" || len(c.Initializes) > 0 {
 			return invalid(f, "job policy and initializes are job-only")
 		}
@@ -525,7 +530,7 @@ func component(m v1.Manifest, name string, c v1.Component) error {
 	deps := map[string]bool{}
 	for _, d := range c.DependsOn {
 		target, ok := m.Components[d.Component]
-		if !ok || d.Component == name || deps[d.Component] || (target.Kind == v1.Service && d.Condition != v1.Ready) || (target.Kind == v1.Job && d.Condition != v1.Completed) {
+		if !ok || target.Kind == v1.MCPStdio || d.Component == name || deps[d.Component] || (target.Kind == v1.Service && d.Condition != v1.Ready) || (target.Kind == v1.Job && d.Condition != v1.Completed) {
 			return invalid(f+".depends_on", "dependency must name another component with ready service or completed job gate")
 		}
 		deps[d.Component] = true
@@ -610,6 +615,9 @@ func scene(m v1.Manifest, name string, s v1.Scene) error {
 			if !slices.Contains(s.Resources, r) {
 				return invalid(f+".resources", "selected component resource is not selected")
 			}
+		}
+		if c.Kind == v1.MCPStdio && s.Lifetime != v1.Persistent {
+			return invalid(f+".components", "mcp-stdio requires a persistent scene")
 		}
 		for _, port := range c.Ports {
 			r := port.Resource

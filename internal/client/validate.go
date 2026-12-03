@@ -189,7 +189,7 @@ func validateOutcome(status v1.InstanceStatus, exit *int, cancelled bool, failur
 		}
 		seen[component.Name] = true
 		switch component.Status {
-		case "starting", "running", "ready", "completed", "stopped", "unknown", "skipped":
+		case "starting", "running", "ready", "completed", "stopped", "unknown", "skipped", "available":
 		default:
 			return responseError()
 		}

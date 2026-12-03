@@ -26,7 +26,7 @@ The issue originally requested retention of uncertain effects and browser
 settlement before deletion. The owner has explicitly loosened that lifecycle
 contract for ordinary trusted browser automation: normal Playwright shutdown and
 best-effort temporary-directory cleanup suffice. Full descendant attestation and
-crash recovery are not requirements of this proposal.
+crash recovery are not requirements of this decision.
 
 ## Considered Options
 
@@ -66,7 +66,7 @@ Keep the expected fingerprint as the simplest explicit authorization input. A pi
 copied automatically from the same untrusted bundle does not independently select
 a root. Making it optional would require an explicit caller authorization to trust
 the selected source under the existing trusted-local-operator boundary; this
-proposal does not invent that authorization or add a second mode.
+decision does not invent that authorization or add a second mode.
 
 For native use, the helper consumes the validated public snapshot from the CLI;
 callers need not locate files or understand private daemon capabilities. For a
@@ -100,7 +100,8 @@ Playwright import is presently justified. Framework-owned temporary files can
 follow normal Playwright behavior; enclosing every framework artifact in the run
 directory is not a requirement.
 
-A proposed local helper interface, not an existing export:
+The optional [application helper](/examples/native-playwright/trust-context.mjs)
+exports this interface:
 
 ```js
 const publicCA = await readBacklotPublicCA({ stateDir, expectedFingerprint });
@@ -136,12 +137,11 @@ downloads and unflushed traces have no retention guarantee.
 ### Consequences
 
 Record tested Playwright/browser versions, executable choice and Linux platforms
-in the delivered recipe. The current persistent-store baseline is Playwright
-1.64.1 with bundled Chromium 156.0.8078.4 and Firefox 157.0; it is not evidence that
-this proposed fresh-profile fixture works. Delivery still requires real canonical
-HTTPS success for both engines and rejection of missing/wrong roots and normal
-hostname/date errors, without ambient trust masking negative controls. Confirm
-concurrent fixtures remain independent and teardown touches only owned state.
+in the [delivered recipe](/examples/native-playwright/README.md). Local real-browser
+proof establishes fresh-profile feasibility for both Chromium and Firefox,
+including canonical HTTPS success, missing/wrong-root and hostname/date rejection,
+concurrent independent fixtures and invocation-owned cleanup. Supported-runner CI
+remains pending; local evidence does not establish that platform coverage.
 
 Versions describe evidence, not a runtime allowlist. Do not gate on an exact
 Playwright version or executable, or require renewed manual evidence as permission
@@ -151,9 +151,9 @@ establishes delivery, not a recurring approval bureaucracy.
 
 This adds a small optional recipe/fixture and stock-tool prerequisites, with no
 daemon writer, API/schema change, persistent enrollment or work while unused.
-Browser launch and fresh Firefox NSS-profile feasibility still need runtime
-proof; source inspection establishes a plausible smaller interface, not shipped
-support. If a concrete browser dependency requires environment setup before
-Playwright loads, investigate that narrow constraint rather than defaulting to a
-general process framework. Architectural acceptance does not establish runtime
-support; implementation and the initial browser evidence remain outstanding.
+The helper and local two-engine runtime proof are present; implementation remains
+in progress pending supported-runner CI. If a concrete browser dependency requires
+environment setup before Playwright loads, investigate that narrow constraint
+rather than defaulting to a general process framework. Architectural acceptance
+does not by itself establish runtime support. Commands, versions, failures and
+platform limitations belong in the delivery PR.

@@ -3,5 +3,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends libnss3-tools &
 WORKDIR /recipe
 COPY package*.json ./
 RUN npm ci
-COPY browser.mjs test.mjs ./
+COPY browser.mjs hosts.mjs hosts.test.mjs test.mjs ./
+RUN node --test hosts.test.mjs
 CMD ["node", "test.mjs"]

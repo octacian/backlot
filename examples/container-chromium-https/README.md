@@ -64,7 +64,7 @@ normal lifecycle cleanup; destroy its retained instance when no longer needed.
 
 ## Reuse the bootstrap
 
-Copy `browser.mjs` with the declared Playwright dependency into your application
+Copy `browser.mjs` and `hosts.mjs` together with the declared Playwright dependency into your application
 image. Call `openBrowser({origin, publicRoot, mapping: 'engine-hosts'})`, use its
 Playwright `context`, and always `await browser.close()` in `finally`. It creates
 an invocation-owned HOME, NSS database and profile, imports only the selected

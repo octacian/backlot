@@ -1119,6 +1119,9 @@ func classifyProviderFailure(err error) providerFailureClass {
 		return "unavailable"
 	case errdefs.IsInternal(err):
 		return "internal"
+	case client.IsErrConnectionFailed(err):
+		// The SDK can discard transport detail; do not infer a timeout.
+		return "connection_failed"
 	default:
 		return "unknown"
 	}

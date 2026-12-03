@@ -9,7 +9,7 @@ supersedes: []
 superseded_by: []
 related: [/docs/adr/20261202T222354279Z-manage-explicit-linux-browser-nss-trust-with-foreground-receipts.md]
 tracking: ["https://github.com/octacian/backlot/issues/184"]
-implemented_by: []
+implemented_by: ["https://github.com/octacian/backlot/pull/189"]
 ---
 
 # Use owned per-run Linux Playwright trust contexts

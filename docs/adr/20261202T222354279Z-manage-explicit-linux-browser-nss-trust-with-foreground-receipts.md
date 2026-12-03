@@ -2,14 +2,14 @@
 title: "Manage explicit Linux browser NSS trust with foreground receipts"
 date: 2026-12-02
 status: accepted
-implementation: not-started
+implementation: implemented
 summary: "Extend explicit foreground trust commands to selected Linux NSS stores while preserving external effects and stopping retirement on ambiguous store changes."
 tags: [gateway, https, trust, browsers, ownership]
 supersedes: []
 superseded_by: []
 related: [/docs/adr/20261113T010112807Z-manage-host-ca-trust-through-explicit-foreground-authorization.md]
 tracking: ["https://github.com/octacian/backlot/issues/181"]
-implemented_by: []
+implemented_by: ["https://github.com/octacian/backlot/pull/186"]
 ---
 
 # Manage explicit Linux browser NSS trust with foreground receipts

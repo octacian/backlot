@@ -232,11 +232,11 @@ func waitExecution(signalCtx context.Context, c *urfave.Command, cli *client.Cli
 	token := response.LeaseToken
 	previousStatus := ""
 	for {
+		// Retain validated failure evidence before progress output can block observation.
+		recordLifecycleOutcome(signalCtx, response, nil)
 		if err := observedProgress(c, response.Instance, &previousStatus); err != nil {
 			return err
 		}
-		// Retain validated failure evidence even while its owner is still settling.
-		recordLifecycleOutcome(signalCtx, response, nil)
 		if signalCtx.Err() != nil {
 			if signalCtx.Value(lifecycleObservationKey{}) != nil {
 				return observedFailure(c, response, signalCtx.Err())

@@ -163,7 +163,7 @@ func startSharedRecoveryDaemon(t *testing.T, h *nativeHarness, serverRunning fun
 			observedRunning = false
 		}
 		if err == nil {
-			t.Logf("shared recovery API available after %s (bounded consumer/server recovery before listener)", time.Since(started))
+			t.Logf("shared recovery API available after %s (shared cleanup may continue asynchronously)", time.Since(started))
 			return
 		}
 		time.Sleep(20 * time.Millisecond)

@@ -251,9 +251,25 @@ func testSharedSQLRecovery(t *testing.T, engine string) {
 					}
 					return observed.Container.State.Running
 				})
-				observed, err := f.d.ContainerInspect(ctx, record.Server.ID, client.ContainerInspectOptions{})
-				if err != nil || observed.Container.State == nil || observed.Container.State.Running {
-					t.Fatal("exact retained server not stopped at recovery API availability", err)
+				// API availability no longer waits for shared recovery. Require the
+				// same exact server to stop before any explicit restart can mask it.
+				stopping, cancel := context.WithTimeout(ctx, 30*time.Second)
+				defer cancel()
+				ticker := time.NewTicker(100 * time.Millisecond)
+				defer ticker.Stop()
+				for {
+					observed, err := f.d.ContainerInspect(stopping, record.Server.ID, client.ContainerInspectOptions{})
+					if err != nil || observed.Container.State == nil {
+						t.Fatal("cannot verify exact retained server during recovery", err)
+					}
+					if !observed.Container.State.Running {
+						break
+					}
+					select {
+					case <-stopping.Done():
+						t.Fatal("exact retained server did not stop during recovery", stopping.Err())
+					case <-ticker.C:
+					}
 				}
 			} else {
 				startSharedRecoveryDaemon(t, f.h, nil)

@@ -1,6 +1,7 @@
 name: Current-head project inputs
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   push:
     branches: [main]
 permissions:
@@ -8,8 +9,11 @@ permissions:
 jobs:
   changes:
     uses: ./.github/workflows/changes.yml
+    with:
+      reuse-key: project-inputs
     permissions:
       contents: read
+      actions: read
 
   project-inputs:
     needs: changes

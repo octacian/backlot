@@ -147,6 +147,25 @@ merge commit with the event's base SHA, including fork PRs, avoiding the PR file
 API's 3,000-file limit. Main pushes compare with the pre-push commit, including
 multi-commit pushes.
 
+
+For PRs, Check, scenes, recipes and project-input workflows can reuse the newest
+relevant run's actual successful heavy jobs when its tested base and relevant
+merge-tree files are unchanged. The selector compares all non-Markdown files,
+CI/skill files and canonical documentation consumed by generators or runtime tests;
+this is deliberately broader than ordinary path selection. It checks at most 30
+recent workflow runs and binds job evidence to the latest attempt. Missing API
+access or Git history, failures, cancellation, incomplete or skipped jobs run the
+ordinary selected gates. A reused run does not become new executed evidence, so
+consecutive prose updates may require a fresh run. The job summary links the
+original execution when validation is reused.
+
+Add the `ci:force` PR label to trigger these workflows and force all their gates;
+remove it before later updates to permit reuse again. Re-running a workflow also
+forces validation. Label events also start
+ordinary selection for other labels. Documentation checks always run on PR code
+updates; main pushes and release packaging do not reuse validation. The policy is
+recorded in the [validation reuse decision](adr/20261204T034309908Z-reuse-successful-pr-validation-for-unchanged-inputs.md).
+
 | Changed files | Jobs that run |
 | --- | --- |
 | Every change, including code-only changes | Docs workflow: Corestack record and local file-link verification |

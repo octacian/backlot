@@ -58,6 +58,7 @@ func TestSettlementMigrationFifteenPreservesUnknownProof(t *testing.T) {
 		t.Fatal(err)
 	}
 	before["meta"]["version"] = strconv.Itoa(v1.StateVersion)
+	expectedSharedGenerations(t, before)
 	if !reflect.DeepEqual(before, stateContents(t, &store{db: db})) {
 		t.Fatal("semantic fence backfilled proof or rewrote history")
 	}

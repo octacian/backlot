@@ -184,7 +184,7 @@ func validateSharedAuthority(tx *bolt.Tx) error {
 			return err
 		}
 		validManager := (r.Declaration.Manager == "mariadb" && r.Declaration.Port == 3306) || (r.Declaration.Manager == "postgresql" && r.Declaration.Port == 5432)
-		if p != r.Project || !manifest.ValidIdentifier(r.Name) || r.ID != hash(p.ID+"/"+r.Name) || r.Endpoint == "" || !validManager || r.Declaration.Image == "" || r.Declaration.Storage != "volume" || r.Declaration.Admin != "generated" || r.Port < 0 || r.Port > 65535 {
+		if p != r.Project || !manifest.ValidIdentifier(r.Name) || r.Endpoint == "" || (!r.Retired && (!validManager || r.Declaration.Image == "" || r.Declaration.Storage != "volume" || r.Declaration.Admin != "generated")) || r.Port < 0 || r.Port > 65535 {
 			return problem("state_corrupt", "invalid shared server identity or configuration")
 		}
 		for kind, resource := range map[string]ownedResource{"volume": r.Volume, "network": r.Network, "container": r.Server} {
@@ -229,6 +229,9 @@ func validateSharedAuthority(tx *bolt.Tx) error {
 			service, err := decodeSharedService(data, allocation.ServiceID)
 			if err != nil {
 				return err
+			}
+			if service.Retired && !allocation.Released {
+				return problem("state_corrupt", "retired generation retains an admitted allocation")
 			}
 			if resource.SharedService != service.Name || parent.Instance.Plan.Project != service.Project.Project {
 				return problem("state_corrupt", "shared allocation parent disagrees")

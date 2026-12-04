@@ -26,6 +26,10 @@ type SharedRequest struct {
 // SharedStatus is a safe view of durable server intent and allocation counts.
 // Private engine capabilities, administrative and application secrets are absent.
 type SharedStatus struct {
+	// Retired identifies a detached physical generation that cannot start.
+	Retired bool `json:"retired,omitempty"`
+	// CleanupPending distinguishes retained cleanup authority from verified destruction.
+	CleanupPending bool `json:"cleanup_pending,omitempty"`
 	// LastTransition is the latest actual status change; absent legacy history stays unknown.
 	LastTransition  *SharedTransition `json:"last_transition,omitempty"`
 	ID              string            `json:"id"`
@@ -51,9 +55,7 @@ type SharedDestroyRequest struct {
 	Control    *LifecycleIdentity `json:"control,omitempty"`
 	APIVersion string             `json:"api_version"`
 	ServiceID  string             `json:"service_id"`
-	// AcknowledgeUnknownContainerCreates asserts external quiescence of original Engine requests.
-	AcknowledgeUnknownContainerCreates bool `json:"acknowledge_unknown_container_creates,omitempty"`
-	Force                              bool `json:"force,omitempty"`
+	Force      bool               `json:"force,omitempty"`
 }
 
 // SharedTransition records one actual shared-service status change without private authority.

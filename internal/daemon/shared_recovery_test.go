@@ -235,6 +235,10 @@ func TestSharedCompletedDestroyClearsFailure(t *testing.T) {
 	defer func() { _ = state.db.Close() }()
 	record := sharedLockRecord(newID())
 	record.Destroying = true
+	record.ServerCreateOutcome = "never_submitted"
+	d := forceEngine(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) })
+	record.Endpoint = d.DaemonHost()
+	record.Configuration = sharedDigest(record.Declaration, record.Endpoint)
 	record.Server.Removed = true
 	record.Volume.Removed = true
 	record.Network.Removed = true
@@ -263,7 +267,7 @@ func TestSharedCompletedDestroyClearsFailure(t *testing.T) {
 }
 
 func TestSharedStateAuthority(t *testing.T) {
-	for _, kind := range []string{"intent", "acknowledged", "container-name", "network-prefix", "volume-handle", "partial", "released", "settled-service-deleted", "tampered-release", "project", "path", "service", "orphan", "force", "nested"} {
+	for _, kind := range []string{"intent", "acknowledged", "selected-missing", "retired-allocation", "container-name", "network-prefix", "volume-handle", "partial", "released", "settled-service-deleted", "tampered-release", "project", "path", "service", "orphan", "force", "nested"} {
 		t.Run(kind, func(t *testing.T) {
 			svc, instance, _ := exportFixture(t)
 			state := svc.store
@@ -308,6 +312,9 @@ func TestSharedStateAuthority(t *testing.T) {
 				if err = put(tx, "instances", instance.ID, parent); err != nil {
 					return err
 				}
+				if err = tx.Bucket([]byte("shared_active")).Put([]byte(hash(r.Project.ID+"/"+r.Name)), []byte(r.ID)); err != nil {
+					return err
+				}
 				if err = put(tx, "shared_services", r.ID, r); err != nil {
 					return err
 				}
@@ -315,11 +322,23 @@ func TestSharedStateAuthority(t *testing.T) {
 					return err
 				}
 				switch kind {
+				case "selected-missing":
+					return tx.Bucket([]byte("shared_active")).Delete([]byte(hash(r.Project.ID + "/" + r.Name)))
+				case "retired-allocation":
+					if err := tx.Bucket([]byte("shared_active")).Delete([]byte(hash(r.Project.ID + "/" + r.Name))); err != nil {
+						return err
+					}
+					r.Retired, r.Destroying, r.Status = true, true, "destroying"
+					r.Declaration, r.AdminPassword = v1.SharedService{}, ""
+					return put(tx, "shared_services", r.ID, r)
 				case "project":
 					return tx.Bucket([]byte("shared_projects")).Put([]byte(project.ID), []byte(`null`))
 				case "path":
 					return tx.Bucket([]byte("shared_paths")).Put([]byte("foreign"), []byte(project.ID))
 				case "service":
+					if err := tx.Bucket([]byte("shared_active")).Delete([]byte(hash(r.Project.ID + "/" + r.Name))); err != nil {
+						return err
+					}
 					return tx.Bucket([]byte("shared_services")).Delete([]byte(r.ID))
 				case "orphan":
 					return tx.Bucket([]byte("instances")).Delete([]byte(instance.ID))
@@ -352,6 +371,9 @@ func TestSharedStateAuthority(t *testing.T) {
 					if err = put(tx, "instances", instance.ID, parent); err != nil {
 						return err
 					}
+					if err = tx.Bucket([]byte("shared_active")).Put([]byte(hash(peer.Project.ID+"/"+peer.Name)), []byte(peer.ID)); err != nil {
+						return err
+					}
 					if err = put(tx, "shared_services", peer.ID, peer); err != nil {
 						return err
 					}
@@ -367,6 +389,9 @@ func TestSharedStateAuthority(t *testing.T) {
 				}
 				// This is shared destroy's final storage transaction after exact effects settle.
 				if err := state.db.Update(func(tx *bolt.Tx) error {
+					if err := tx.Bucket([]byte("shared_active")).Delete([]byte(hash(r.Project.ID + "/" + r.Name))); err != nil {
+						return err
+					}
 					if err := tx.Bucket([]byte("shared_services")).Delete([]byte(r.ID)); err != nil {
 						return err
 					}

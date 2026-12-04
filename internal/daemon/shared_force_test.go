@@ -388,7 +388,7 @@ func TestForceSharedDestroyRecoversPendingContainer(t *testing.T) {
 						t.Error("effect was acknowledged before independent absence observation")
 					}
 				}
-				if point == "remove-effect:volume" {
+				if point == "remove-effect:volume" && scenario == "owned" {
 					ackSaved = saved.Server.ID == actualID && saved.Server.Removed
 					if !ackSaved {
 						t.Error("container removal acknowledgment was not saved after verified absence")
@@ -398,7 +398,7 @@ func TestForceSharedDestroyRecoversPendingContainer(t *testing.T) {
 			}
 			d := forceEngine(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodGet {
-					if r.URL.Path == "/volumes/"+record.Volume.ID {
+					if r.URL.Path == "/volumes/"+record.Volume.ID || strings.HasPrefix(r.URL.Path, "/networks/") {
 						w.WriteHeader(http.StatusNotFound)
 						_, _ = io.WriteString(w, `{"message":"absent"}`)
 						return
@@ -457,11 +457,11 @@ func TestForceSharedDestroyRecoversPendingContainer(t *testing.T) {
 				if err != nil || stops.Load() != 1 || deletes.Load() != 1 || present.Load() || !pinned || !ackPending || !ackSaved {
 					t.Fatal("pending exact effect was not fully reconciled", err, stops.Load(), deletes.Load(), pinned, ackPending, ackSaved)
 				}
-				if len(result.Services) != 1 || result.Services[0].Status != "destroyed" {
+				if len(result.Services) != 1 || !result.Services[0].Retired || !result.Services[0].CleanupPending {
 					t.Fatal("pending cleanup did not settle service result")
 				}
 				ids, listErr := state.sharedIDs()
-				if listErr != nil || len(ids) != 0 {
+				if listErr != nil || len(ids) != 1 {
 					t.Fatal("verified deletion retained service obligation", listErr)
 				}
 			} else {

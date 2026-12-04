@@ -464,7 +464,15 @@ func retainedSharedProjects(tx *bolt.Tx, i v1.Instance) (map[string]bool, error)
 			}
 		}
 		for name, allocation := range allocations {
-			if allocation.ServiceID == hash(p.ID+"/"+i.Plan.Resources[name].SharedService) {
+			service, err := decodeSharedService(tx.Bucket([]byte("shared_services")).Get([]byte(allocation.ServiceID)), allocation.ServiceID)
+			if err != nil {
+				if allocation.Released {
+					matched[name] = true
+					continue
+				}
+				return err
+			}
+			if service.Project.ID == p.ID && service.Name == i.Plan.Resources[name].SharedService {
 				owners[p.ID] = true
 				matched[name] = true
 			}

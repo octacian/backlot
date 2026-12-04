@@ -230,7 +230,17 @@ func migrateStateSeventeen(tx *bolt.Tx) error {
 	if bucket == nil {
 		return problem("state_corrupt", "version 17 shared service bucket missing; preserved")
 	}
-	return bucket.ForEach(func(_, raw []byte) error {
+	if err := validateSharedAuthority(tx); err != nil {
+		return err
+	}
+	if tx.Bucket([]byte("shared_active")) != nil {
+		return problem("state_corrupt", "version 17 contains generation selection")
+	}
+	active, err := tx.CreateBucket([]byte("shared_active"))
+	if err != nil {
+		return err
+	}
+	return bucket.ForEach(func(key, raw []byte) error {
 		var source map[string]json.RawMessage
 		if json.Unmarshal(raw, &source) != nil || source == nil {
 			return problem("state_corrupt", "invalid version 17 shared service record")
@@ -238,6 +248,26 @@ func migrateStateSeventeen(tx *bolt.Tx) error {
 		if _, exists := source["server_create_outcome"]; exists {
 			return problem("state_corrupt", "version 17 source contains version 18 shared create authority")
 		}
-		return nil
+		for _, field := range []string{"retired", "create_uncertain", "recovery_pending"} {
+			if _, exists := source[field]; exists {
+				return problem("state_corrupt", "version 17 contains generation authority")
+			}
+		}
+		var r sharedServiceRecord
+		if json.Unmarshal(raw, &r) != nil || r.ID != string(key) || r.ID != hash(r.Project.ID+"/"+r.Name) {
+			return problem("state_corrupt", "invalid historical shared identity")
+		}
+		r.CreateUncertain = true
+		if r.Destroying {
+			r.Retired = true
+			r.AdminPassword = ""
+			r.ImageID = ""
+			r.EffectiveArgs = nil
+			r.Declaration = v1.SharedService{}
+			r.Port, r.Failure = 0, ""
+		} else if err := active.Put([]byte(r.ID), key); err != nil {
+			return err
+		}
+		return put(tx, "shared_services", string(key), r)
 	})
 }

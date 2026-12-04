@@ -49,7 +49,7 @@ func sharedStorageAbsent(ctx context.Context, d *dockerEngine, record sharedServ
 			return false, sharedProviderError(err)
 		}
 	}
-	if errdefs.IsNotFound(serverErr) && record.Server.ID == "" && !record.Server.Removed && record.ServerCreateOutcome != "never_submitted" && record.ServerCreateOutcome != "rejected" && record.ServerCreateOutcome != "operator_acknowledged" {
+	if errdefs.IsNotFound(serverErr) && record.Server.ID == "" && !record.Server.Removed && record.ServerCreateOutcome != "never_submitted" && record.ServerCreateOutcome != "rejected" {
 		return false, sharedCreateUnknown()
 	}
 	return errdefs.IsNotFound(serverErr) && errdefs.IsNotFound(volumeErr), nil
@@ -118,7 +118,7 @@ func (s *store) stopForcedShared(ctx context.Context, record *sharedServiceRecor
 		return err
 	}
 	defer func() { _ = d.Close() }()
-	if err = s.pinSharedServer(ctx, d, record, cause, false); err != nil {
+	if err = s.pinSharedServer(ctx, d, record, cause); err != nil {
 		return err
 	}
 	if err = verifySharedResource(ctx, d, record.Server, true); errdefs.IsNotFound(err) {

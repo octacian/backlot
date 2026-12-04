@@ -125,7 +125,7 @@ func TestSharedWaitingCancellation(t *testing.T) {
 func sharedLockRecord(id string) sharedServiceRecord {
 	declaration := v1.SharedService{Manager: "mariadb", Image: "mariadb:11.4", Storage: "volume", Admin: "generated", Port: 3306, ReadinessTimeout: "1m"}
 	endpoint := "unix:///unavailable-shared-lock-fixture.sock"
-	return sharedServiceRecord{ID: id, Project: sharedProjectIdentity{ID: newID()}, Name: "sql", Declaration: declaration, Endpoint: endpoint, Configuration: sharedDigest(declaration, endpoint), AdminPassword: newID(), Server: ownedResource{Token: newID(), Removed: true}, Volume: ownedResource{Token: newID()}, Network: ownedResource{Token: newID()}, Status: "stopped"}
+	return sharedServiceRecord{ID: id, Project: sharedProjectIdentity{ID: newID()}, Name: "sql", Declaration: declaration, Endpoint: endpoint, Configuration: sharedDigest(declaration, endpoint), AdminPassword: newID(), Server: ownedResource{Kind: "container", Name: "server", Token: newID(), Removed: true}, Volume: ownedResource{Kind: "volume", Name: "volume", Token: newID()}, Network: ownedResource{Kind: "network", Name: "network", Token: newID()}, Status: "stopped"}
 }
 
 func TestSharedSerializationAndPrivateCleanup(t *testing.T) {

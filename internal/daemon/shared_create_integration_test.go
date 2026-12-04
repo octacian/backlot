@@ -5,6 +5,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/containerd/errdefs"
@@ -115,6 +116,10 @@ func testSharedDelayedCreate(t *testing.T, binary, endpoint string, forward bool
 	// Alpine suffices: this fault occurs before SQL readiness or any allocation.
 	record.Declaration.Image = "alpine:3.21"
 	record.Declaration.ReadinessTimeout = "1m"
+	// End after verified create/pin without waiting for an Alpine SQL server.
+	// A deterministic missing executable fails start; ordinary provider steps
+	// retain their full budget even on a loaded CI host.
+	record.Declaration.Args = []string{"/backlot-fixture-missing-executable"}
 	record.Configuration = sharedDigest(record.Declaration, record.Endpoint)
 	newResource := func(kind string) ownedResource {
 		token := newID()
@@ -143,7 +148,7 @@ func testSharedDelayedCreate(t *testing.T, binary, endpoint string, forward bool
 				return
 			}
 		}
-		_, err := h.cli.DestroyShared(context.Background(), v1.SharedDestroyRequest{APIVersion: v1.Version, ServiceID: record.ID, AcknowledgeUnknownContainerCreates: true})
+		_, err := h.cli.DestroyShared(context.Background(), v1.SharedDestroyRequest{APIVersion: v1.Version, ServiceID: record.ID})
 		var detail *v1.PlanError
 		if err != nil && (!errors.As(err, &detail) || detail.Code != "not_found") {
 			t.Error("owned shared cleanup failed", err)
@@ -153,18 +158,14 @@ func testSharedDelayedCreate(t *testing.T, binary, endpoint string, forward bool
 	if err == nil || !intercepted.Load() {
 		t.Fatal("create fault not reached", err, string(output))
 	}
-	for _, action := range []string{"start", "stop"} {
-		if _, err := h.cli.Shared(context.Background(), action, v1.SharedRequest{APIVersion: v1.Version, ServiceID: record.ID}); err == nil {
-			t.Fatal("transient absence settled create", action)
-		}
-	}
-	if creates.Load() != 1 {
-		t.Fatal("unknown submission was retried", creates.Load())
+	if creates.Load() < 2 {
+		t.Fatal("no-effect create was not retried", creates.Load())
 	}
 	h.crash()
 	h.start()
-	if _, err := h.cli.DestroyShared(context.Background(), v1.SharedDestroyRequest{APIVersion: v1.Version, ServiceID: record.ID, Force: true}); err == nil {
-		t.Fatal("force settled unknown across restart")
+	retired, err := h.cli.DestroyShared(context.Background(), v1.SharedDestroyRequest{APIVersion: v1.Version, ServiceID: record.ID})
+	if err != nil || len(retired.Services) != 1 || !retired.Services[0].Retired || !retired.Services[0].CleanupPending {
+		t.Fatal("retirement did not retain ambiguous authority", err)
 	}
 	once.Do(func() { close(release) })
 	select {
@@ -177,12 +178,41 @@ func testSharedDelayedCreate(t *testing.T, binary, endpoint string, forward bool
 		t.Fatal("original request unjoined")
 	}
 	args := []string{"shared", "destroy", "--state-dir", h.dir, "--json"}
-	if !forward {
-		args = append(args, "--acknowledge-unknown-container-creates")
-	}
 	args = append(args, record.ID)
+	// The daemon worker must discover and remove the late effect, even without
+	// the original network and after removing the newer successful retry's ID.
+	wait, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		_, observed := h.engine.ContainerInspect(wait, record.Server.Name, client.ContainerInspectOptions{})
+		if errdefs.IsNotFound(observed) {
+			break
+		}
+		select {
+		case <-wait.Done():
+			t.Fatal("late container not removed", observed)
+		case <-ticker.C:
+		}
+	}
+	if forward {
+		// Docker may create a new unlabelled volume for the late request. The
+		// production cleanup must preserve it; this fixture owns that request.
+		volume, e := h.engine.VolumeInspect(context.Background(), record.Volume.Name, client.VolumeInspectOptions{})
+		if e == nil && volume.Volume.Labels["io.backlot.owner"] == "" {
+			_, e = h.engine.VolumeRemove(context.Background(), record.Volume.Name, client.VolumeRemoveOptions{})
+			if e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
 	if output, err := exec.Command(binary, args...).CombinedOutput(); err != nil {
 		t.Fatal("targeted destroy failed", err, string(output))
+	}
+	status, err := h.cli.Shared(context.Background(), "inspect", v1.SharedRequest{APIVersion: v1.Version, ServiceID: record.ID})
+	if err != nil || !status.Services[0].CleanupPending {
+		t.Fatal("absence falsely finished ambiguous retirement", err)
 	}
 	if _, err := h.engine.ContainerInspect(context.Background(), record.Server.Name, client.ContainerInspectOptions{}); !errdefs.IsNotFound(err) {
 		t.Fatal("shared server remains", err)
@@ -194,4 +224,108 @@ func testSharedDelayedCreate(t *testing.T, binary, endpoint string, forward bool
 		t.Fatal("shared network remains", err)
 	}
 	intercepted.Store(false)
+}
+
+// TestSharedGenerationReuse retains an ambiguous old generation while proving
+// fresh SQL storage and allocation parents. The delayed-create test exercises the
+// real ambiguity producer; this case injects only its durable historical state.
+func TestSharedGenerationReuse(t *testing.T) {
+	f := newSharedMariaDBFixture(t, true)
+	first := f.run("host", f.h.project)
+	old := f.shared(t)
+	credential := f.credential(t, first.Instance.ID, "native")
+	witness := independentSharedWitness(t, f.db(t, credential))
+	verifySharedWitness(t, f.db(t, credential), witness)
+	// This independent service-level witness survives allocation release, so a
+	// replacement accidentally sharing the old volume cannot pass vacuously.
+	generationWitness := "generation_" + newID()[:16]
+	oldAdmin := f.liveAdmin(t)
+	if _, err := oldAdmin.Exec("CREATE DATABASE `" + generationWitness + "`"); err != nil {
+		t.Fatal(err)
+	}
+	var present int
+	if err := oldAdmin.QueryRow("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=?", generationWitness).Scan(&present); err != nil || present != 1 {
+		t.Fatal("service witness not established", err)
+	}
+	_ = oldAdmin.Close()
+	f.cli("destroy", "--state-dir", f.h.dir, "--json", first.Instance.ID)
+	f.h.close()
+	state, err := openStore(f.h.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := state.sharedService(old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldResources := []ownedResource{r.Server, r.Volume, r.Network}
+	r.CreateUncertain = true
+	if err = state.saveShared(&r, "daemon_recovery"); err != nil {
+		t.Fatal(err)
+	}
+	if err = state.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.h.start()
+	retired, err := f.h.cli.DestroyShared(context.Background(), v1.SharedDestroyRequest{APIVersion: v1.Version, ServiceID: old.ID})
+	if err != nil || !retired.Services[0].CleanupPending {
+		t.Fatal("old retirement lost uncertainty", err)
+	}
+	if _, err = f.h.cli.Shared(context.Background(), "start", v1.SharedRequest{APIVersion: v1.Version, ServiceID: old.ID}); err == nil {
+		t.Fatal("retired generation started")
+	}
+	// Select the new ID from allocation ownership, never reinterpret the old ID.
+	f.serviceID = ""
+	// The fixture's ordinary helper expects exactly one active service; discover
+	// this replacement directly because list intentionally includes the retired one.
+	output := f.cli("run", "host", "--project", f.h.project, "--config", f.configuration, "--state-dir", f.h.dir, "--startup-timeout", "90s", "--job-timeout", "30s", "--json")
+	var second v1.InstanceResponse
+	if err = json.Unmarshal(output, &second); err != nil || second.Instance.Status != v1.RuntimeReady {
+		t.Fatal("fresh use failed", err)
+	}
+	nextCredential := f.credential(t, second.Instance.ID, "native")
+	if nextCredential == credential {
+		t.Fatal("replacement reused allocation credentials")
+	}
+	f.db(t, nextCredential)
+	admin := f.liveAdmin(t)
+	var count int
+	if err = admin.QueryRow("SELECT COUNT(*) FROM information_schema.SCHEMATA WHERE SCHEMA_NAME=?", generationWitness).Scan(&count); err != nil || count != 0 {
+		t.Fatal("old SQL state reached replacement", err)
+	}
+	listed, err := f.h.cli.Shared(context.Background(), "list", v1.SharedRequest{APIVersion: v1.Version})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range listed.Services {
+		if !candidate.Retired {
+			f.serviceID = candidate.ID
+		}
+	}
+	if f.serviceID == "" || f.serviceID == old.ID {
+		t.Fatal("replacement did not get independent identity")
+	}
+	f.h.close()
+	state, err = openStore(f.h.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = state.db.Close() }()
+	replacement, err := state.sharedService(f.serviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, resource := range []ownedResource{replacement.Server, replacement.Volume, replacement.Network} {
+		if resource.Name == oldResources[index].Name || resource.Token == oldResources[index].Token {
+			t.Fatal("replacement reused retired resource authority")
+		}
+	}
+	oldRecord, err := state.sharedService(old.ID)
+	if err != nil || !oldRecord.Retired || !oldRecord.CreateUncertain || oldRecord.AdminPassword != "" || oldRecord.ImageID != "" {
+		t.Fatal("retirement lost cleanup authority or retained launch secrets", err)
+	}
+	allocations, err := state.sharedAllocations(second.Instance.ID)
+	if err != nil || allocations["database"].ServiceID != replacement.ID {
+		t.Fatal("allocation selected wrong physical generation", err)
+	}
 }

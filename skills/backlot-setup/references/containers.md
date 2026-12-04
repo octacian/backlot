@@ -340,16 +340,24 @@ bounded to 64 KiB. The [manager contract](https://github.com/octacian/backlot/bl
 separates ownership/effect from exit status and requires transient release-only
 force or explicit unsupported failure. Custom execution remains later work.
 
-Shared-server container creates retain unknown submission outcomes across command
-failure and daemon restart. A missing name cannot authorize another create or
-release its storage/network fences. Late effects require the original capability
-and a durable immutable ID before lifecycle actions. Historical unpinned servers
-remain unknown; newly recorded servers distinguish never-submitted requests.
+Shared-server startup retries a bounded number of times using the saved generation
+name, pinned image, storage and configuration. Reconciliation authenticates the
+original capability and commits the immutable container ID before lifecycle actions.
+Foreign collisions remain blockers; missing retained storage is never recreated.
+Earlier ambiguous submissions remain tracked even after a later successful reply.
 
-After externally quiescing the original Engine requests, an operator can settle
-an absent unknown shared create with
-`backlot shared destroy --acknowledge-unknown-container-creates SERVICE_ID`.
-Incorrect acknowledgement risks late survivors and data loss. Restarting Backlot
-or waiting does not establish quiescence. This exact-service authority is separate
-from instance acknowledgement and `--force`; retained allocations, consumers,
-foreign name collisions and provider errors still block deletion.
+`backlot shared destroy SERVICE_ID` checks retained allocations and consumers, then
+atomically retires that physical generation and detaches the logical service.
+Fresh use of the same service gets independent resources and empty SQL state;
+existing allocations never move automatically. Retired generations cannot start.
+List, inspect and destroy expose `retired` and `cleanup_pending`; an empty provider
+inspection alone does not mean cleanup finished.
+
+A joined daemon worker retries retired cleanup on startup and while running,
+authenticating and deleting late containers without requiring old SQL credentials
+or intact topology. It removes unused owned networks independently of create
+uncertainty and removes storage only after ownership and consumer checks. Recreated
+unverified resources and foreign consumers remain untouched. SQL launch secrets are
+discarded at retirement; minimal unresolved cleanup authority can remain indefinitely.
+Background cleanup never inherits an earlier invocation's `--force` authorization.
+Instance create acknowledgement remains a separate unchanged workflow.

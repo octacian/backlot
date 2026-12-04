@@ -128,11 +128,8 @@ func Serve(ctx context.Context, options Options) (resultErr error) {
 	if err := state.recoverRuntime(); err != nil {
 		return err
 	}
-	if recoveryErr := state.stopSharedServices(context.Background(), "daemon_recovery"); recoveryErr != nil {
-		var detail *v1.PlanError
-		if errors.As(recoveryErr, &detail) && detail.Code == "state_corrupt" {
-			return recoveryErr
-		}
+	if err := state.prepareSharedRecovery(); err != nil {
+		return err
 	}
 	if err := state.recoverManaged(); err != nil {
 		return err
@@ -171,6 +168,11 @@ func Serve(ctx context.Context, options Options) (resultErr error) {
 		return problem("permissions", "cannot protect daemon socket")
 	}
 	svc := &service{generation: newID(), diagnosticRecoveryErr: diagnosticRecoveryErr, store: state, lease: options.LeaseDuration, directory: options.Directory, evidence: evidencePolicy{age: options.RetentionAge, attempts: options.RetentionAttempts, bytes: options.RetentionBytes}}
+	cleanupCtx, cleanupCancel := context.WithCancel(context.Background())
+	cleanupDone := make(chan struct{})
+	go func() { defer close(cleanupDone); state.runSharedCleanup(cleanupCtx) }()
+	defer func() { cleanupCancel(); <-cleanupDone }()
+
 	if options.serviceReady != nil {
 		options.serviceReady(svc)
 	}
@@ -202,6 +204,8 @@ loop:
 			}
 		}
 	}
+	cleanupCancel()
+	<-cleanupDone
 	stopErr := svc.stop()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

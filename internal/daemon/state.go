@@ -23,7 +23,7 @@ var stateNineBuckets = []string{"meta", "instances", "checkouts", "paths", "pers
 var sharedBuckets = []string{"shared_projects", "shared_paths", "shared_services", "shared_allocations"}
 var stateElevenBuckets = append(append([]string{}, stateNineBuckets...), sharedBuckets...)
 var stateTwelveBuckets = append(append([]string{}, stateElevenBuckets...), "attempts", "attempt_sequences", "evidence_deletions")
-var bucketNames = append(append([]string{}, stateTwelveBuckets...), bindingBuckets...)
+var bucketNames = append(append(append([]string{}, stateTwelveBuckets...), bindingBuckets...), "shared_active")
 
 type record struct {
 	Instance           v1.Instance         `json:"instance"`
@@ -117,6 +117,9 @@ func openStateVersion(tx *bolt.Tx, target int, steps []stateMigration) error {
 		return statePreflightError(err)
 	}
 	if target == v1.StateVersion {
+		if err := validateSharedSelection(tx); err != nil {
+			return statePreflightError(err)
+		}
 		if err := validateBindings(tx); err != nil {
 			return statePreflightError(err)
 		}

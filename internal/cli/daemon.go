@@ -73,6 +73,11 @@ func output(c *urfave.Command, value any, err error) error {
 			if _, err = fmt.Fprintf(c.Writer, "Shared %s (%s/%s): %s\nAllocations: %d; pending releases: %d\n", service.ID, service.ProjectID, service.Name, service.Status, service.Allocations, service.PendingReleases); err != nil {
 				return err
 			}
+			if service.Retired {
+				if _, err = fmt.Fprintf(c.Writer, "Retired: true; cleanup pending: %t\n", service.CleanupPending); err != nil {
+					return err
+				}
+			}
 			if transition := service.LastTransition; transition != nil {
 				if _, err = fmt.Fprintf(c.Writer, "Transition: %s -> %s (%s at %s)\n", transition.From, transition.To, transition.Cause, transition.At); err != nil {
 					return err

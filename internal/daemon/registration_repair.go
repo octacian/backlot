@@ -250,7 +250,7 @@ func (s *service) rotationPreview(request v1.ReassociationRequest) (p registrati
 				return err
 			}
 			if serviceOwners[service.Project.ID] {
-				r.Services = append(r.Services, v1.SharedStatus{ID: service.ID, ProjectID: service.Project.ID, Name: service.Name, Configuration: service.Configuration, Status: service.Status, LastTransition: service.LastTransition})
+				r.Services = append(r.Services, v1.SharedStatus{ID: service.ID, ProjectID: service.Project.ID, Name: service.Name, Configuration: service.Configuration, Status: service.Status, LastTransition: service.LastTransition, Retired: service.Retired, CleanupPending: service.Retired})
 			}
 			return nil
 		}); err != nil {

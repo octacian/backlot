@@ -61,6 +61,7 @@ func TestRetainedStateSixteen(t *testing.T) {
 	before := stateContents(t, &store{db: db})
 	_ = db.Close()
 	before["meta"]["version"] = strconv.Itoa(v1.StateVersion)
+	expectedSharedGenerations(t, before)
 	for range 2 {
 		state, err := openStore(dir)
 		if err != nil {
@@ -112,6 +113,7 @@ func testRetainedState(t *testing.T, dir string, version int) {
 		t.Fatal("fixture lost its historical record classes")
 	}
 	before["meta"]["version"] = strconv.Itoa(v1.StateVersion)
+	expectedSharedGenerations(t, before)
 	for _, name := range sharedBuckets {
 		before[name] = map[string]string{}
 	}
@@ -306,6 +308,7 @@ func TestRetainedStateTwelveSharedRegistration(t *testing.T) {
 		t.Fatal(err)
 	}
 	before["meta"]["version"] = strconv.Itoa(v1.StateVersion)
+	expectedSharedGenerations(t, before)
 	for range 2 {
 		state, err := openStore(dir)
 		if err != nil {
@@ -463,6 +466,7 @@ func TestRetainedStateSeventeen(t *testing.T) {
 	before := stateContents(t, &store{db: db})
 	_ = db.Close()
 	before["meta"]["version"] = strconv.Itoa(v1.StateVersion)
+	expectedSharedGenerations(t, before)
 	for range 2 {
 		state, err := openStore(dir)
 		if err != nil {
@@ -529,5 +533,71 @@ func TestStateSeventeenRejectsNewCreateAuthorityUnchanged(t *testing.T) {
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("source rejection changed bytes", err)
+	}
+}
+
+func expectedSharedGenerations(t *testing.T, content map[string]map[string]string) {
+	t.Helper()
+	content["shared_active"] = map[string]string{}
+	for id, raw := range content["shared_services"] {
+		var r sharedServiceRecord
+		if err := json.Unmarshal([]byte(raw), &r); err != nil {
+			t.Fatal(err)
+		}
+		r.CreateUncertain = true
+		if r.Destroying {
+			r.Retired = true
+			r.AdminPassword = ""
+			r.ImageID = ""
+			r.EffectiveArgs = nil
+			r.Declaration = v1.SharedService{}
+			r.Port, r.Failure = 0, ""
+		} else {
+			content["shared_active"][hash(r.Project.ID+"/"+r.Name)] = id
+		}
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		content["shared_services"][id] = string(data)
+	}
+}
+
+func TestSharedGenerationMigrationRollback(t *testing.T) {
+	dir := copyStateFixture(t, "testdata/state/v17/state.db")
+	path := filepath.Join(dir, "state.db")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := bolt.Open(path, 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := append([]stateMigration{}, stateMigrations...)
+	for i := range steps {
+		if steps[i].from == 17 {
+			migrate := steps[i].apply
+			steps[i].apply = func(tx *bolt.Tx) error {
+				if err := migrate(tx); err != nil {
+					return err
+				}
+				if tx.Bucket([]byte("shared_active")) == nil {
+					t.Fatal("failure did not reach generation migration")
+				}
+				return problem("state_corrupt", "injected after generation publication")
+			}
+		}
+	}
+	err = db.Update(func(tx *bolt.Tx) error { return openStateVersion(tx, v1.StateVersion, steps) })
+	if err == nil {
+		t.Fatal("injected failure committed")
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("failed migration changed predecessor", err)
 	}
 }

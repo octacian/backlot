@@ -53,11 +53,20 @@ func (f *sharedMariaDBFixture) credential(t *testing.T, id, component string) sh
 func (f *sharedMariaDBFixture) shared(t *testing.T) v1.SharedStatus {
 	t.Helper()
 	result, err := f.h.cli.Shared(context.Background(), "list", v1.SharedRequest{APIVersion: v1.Version})
-	if err != nil || len(result.Services) != 1 {
-		t.Fatal("expected one retained shared server", err)
+	active := make([]v1.SharedStatus, 0, 1)
+	for _, service := range result.Services {
+		if !service.Retired {
+			active = append(active, service)
+		}
 	}
-	if result.Services[0].ID != f.serviceID {
-		t.Fatal("retained service identity differs from immutable fixture project")
+	result.Services = active
+	if err != nil || len(result.Services) != 1 {
+		t.Fatal("expected one active shared server", err)
+	}
+	if f.serviceID == "" {
+		f.serviceID = result.Services[0].ID
+	} else if result.Services[0].ID != f.serviceID {
+		t.Fatal("retained generation changed")
 	}
 	return result.Services[0]
 }
@@ -65,6 +74,9 @@ func (f *sharedMariaDBFixture) server(t *testing.T) (string, int, bool) {
 	t.Helper()
 	// Expected ID is recorded from the fixture identity before effects; do not
 	// wait on a daemon service lock held deliberately by an effect checkpoint.
+	if f.serviceID == "" {
+		f.shared(t)
+	}
 	id := f.serviceID
 	list, err := f.d.ContainerList(context.Background(), client.ContainerListOptions{All: true, Filters: client.Filters{}.Add("label", "io.backlot.shared-service="+id)})
 	if err != nil || len(list.Items) != 1 {

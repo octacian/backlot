@@ -6,7 +6,7 @@ import (
 )
 
 func sharedCreateUnknown() error {
-	return problem("shared_uncertain", "shared server create outcome unknown; obligation retained; quiesce original Engine requests before shared destroy --acknowledge-unknown-container-creates SERVICE_ID (incorrect acknowledgement risks survivors and data loss)")
+	return problem("shared_uncertain", "shared server create outcome unknown; obligation retained; retry shared start or retire the generation with shared destroy")
 }
 
 // pinSharedID commits immutable identity before it can grant lifecycle authority.
@@ -21,8 +21,8 @@ func (s *store) pinSharedID(record *sharedServiceRecord, id, cause string) error
 }
 
 // pinSharedServer authenticates late effects; absence alone never joins a create.
-// The caller holds the shared-service lock, including for explicit acknowledgement.
-func (s *store) pinSharedServer(ctx context.Context, d *dockerEngine, record *sharedServiceRecord, cause string, acknowledge bool) error {
+// The caller holds the exact generation lock.
+func (s *store) pinSharedServer(ctx context.Context, d *dockerEngine, record *sharedServiceRecord, cause string) error {
 	if record.Server.ID != "" || record.Server.Removed {
 		return nil
 	}
@@ -33,16 +33,8 @@ func (s *store) pinSharedServer(ctx context.Context, d *dockerEngine, record *sh
 	if !errdefs.IsNotFound(err) {
 		return sharedProviderError(err)
 	}
-	if record.ServerCreateOutcome == "never_submitted" || record.ServerCreateOutcome == "rejected" || record.ServerCreateOutcome == "operator_acknowledged" {
+	if record.ServerCreateOutcome == "never_submitted" || record.ServerCreateOutcome == "rejected" {
 		return nil
 	}
-	if !acknowledge {
-		return sharedCreateUnknown()
-	}
-	record.ServerCreateOutcome = "operator_acknowledged"
-	if err := s.saveShared(record, cause); err != nil {
-		record.ServerCreateOutcome = ""
-		return err
-	}
-	return nil
+	return sharedCreateUnknown()
 }

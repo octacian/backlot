@@ -15,7 +15,7 @@ type stateMigration struct {
 
 // Retain each real step from v9 onward. Source checks belong to the step,
 // before conversion; current layout/authority checks run only after the chain.
-var stateMigrations = []stateMigration{{9, 10, migrateStateNine}, {10, 11, migrateStateTen}, {11, 12, migrateStateEleven}, {12, 13, migrateStateTwelve}, {13, 14, migrateStateThirteen}, {14, 15, migrateStateFourteen}, {15, 16, migrateStateFifteen}, {16, 17, migrateStateSixteen}}
+var stateMigrations = []stateMigration{{9, 10, migrateStateNine}, {10, 11, migrateStateTen}, {11, 12, migrateStateEleven}, {12, 13, migrateStateTwelve}, {13, 14, migrateStateThirteen}, {14, 15, migrateStateFourteen}, {15, 16, migrateStateFifteen}, {16, 17, migrateStateSixteen}, {17, 18, migrateStateSeventeen}}
 
 // migrateStateSixteen fences readers that discard unknown container creates.
 // Legacy missing-ID intents stay unknown; no provider effects run in migration.
@@ -220,5 +220,54 @@ func migrateStateThirteen(tx *bolt.Tx) error {
 			return problem("state_corrupt", "predecessor state cannot contain dependent task authority")
 		}
 		return nil
+	})
+}
+
+// migrateStateSeventeen fences readers that forget uncertain shared creates.
+// Historical unpinned servers retain unknown outcomes without provider effects.
+func migrateStateSeventeen(tx *bolt.Tx) error {
+	bucket := tx.Bucket([]byte("shared_services"))
+	if bucket == nil {
+		return problem("state_corrupt", "version 17 shared service bucket missing; preserved")
+	}
+	if err := validateSharedAuthority(tx); err != nil {
+		return err
+	}
+	if tx.Bucket([]byte("shared_active")) != nil {
+		return problem("state_corrupt", "version 17 contains generation selection")
+	}
+	active, err := tx.CreateBucket([]byte("shared_active"))
+	if err != nil {
+		return err
+	}
+	return bucket.ForEach(func(key, raw []byte) error {
+		var source map[string]json.RawMessage
+		if json.Unmarshal(raw, &source) != nil || source == nil {
+			return problem("state_corrupt", "invalid version 17 shared service record")
+		}
+		if _, exists := source["server_create_outcome"]; exists {
+			return problem("state_corrupt", "version 17 source contains version 18 shared create authority")
+		}
+		for _, field := range []string{"retired", "create_uncertain", "recovery_pending"} {
+			if _, exists := source[field]; exists {
+				return problem("state_corrupt", "version 17 contains generation authority")
+			}
+		}
+		var r sharedServiceRecord
+		if json.Unmarshal(raw, &r) != nil || r.ID != string(key) || r.ID != hash(r.Project.ID+"/"+r.Name) {
+			return problem("state_corrupt", "invalid historical shared identity")
+		}
+		r.CreateUncertain = true
+		if r.Destroying {
+			r.Retired = true
+			r.AdminPassword = ""
+			r.ImageID = ""
+			r.EffectiveArgs = nil
+			r.Declaration = v1.SharedService{}
+			r.Port, r.Failure = 0, ""
+		} else if err := active.Put([]byte(r.ID), key); err != nil {
+			return err
+		}
+		return put(tx, "shared_services", string(key), r)
 	})
 }

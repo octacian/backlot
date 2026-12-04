@@ -590,6 +590,15 @@ These are distinct recovery decisions, not general cleanup bypasses. Read
 [native recovery](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/daemon.md#native-execution) and [shared force cleanup](containers.md#explicit-operator-force-cleanup)
 before use. Normal cleanup always uses authenticated recorded ownership.
 
+`shared destroy SERVICE_ID` retires the selected physical generation after
+allocation and consumer fences pass. It detaches the logical service for fresh use;
+retired generations cannot start or receive allocations. Results distinguish
+`retired` and `cleanup_pending` from verified `destroyed`. The daemon retries
+pending cleanup across restart; current absence does not settle earlier unknown
+create requests. Background cleanup never inherits `--force` authorization.
+See [shared recovery](containers.md#ownership-and-recovery).
+
+
 ## Declared task invocation
 
 ```sh

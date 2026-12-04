@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	hashpkg "hash"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -208,7 +209,7 @@ func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.Rea
 				return e
 			}
 			if serviceOwners[r.Project.ID] || request.ProjectID == "" && request.CheckoutID == "" {
-				result.Services = append(result.Services, v1.SharedStatus{ID: r.ID, ProjectID: r.Project.ID, Name: r.Name, Configuration: r.Configuration, Status: r.Status, LastTransition: r.LastTransition})
+				result.Services = append(result.Services, v1.SharedStatus{ID: r.ID, ProjectID: r.Project.ID, Name: r.Name, Configuration: r.Configuration, Status: r.Status, LastTransition: r.LastTransition, Retired: r.Retired, CleanupPending: r.Retired})
 				_, _ = freshness.Write(d)
 			}
 			return nil
@@ -651,13 +652,27 @@ func (s *service) validateRepairSelection(source plan.Source, m v1.Manifest, res
 				result.Private.RecordedAssociation = old.PrivateProvenance.Association
 				result.Private.RecordedGenerationPath = old.PrivateProvenance.Path
 			}
-			if e = safeRestart(old, snapshot); e != nil {
+			compatibleOld, compatibleNext := old, snapshot
+			compatibleOld.Plan.SharedServices = maps.Clone(old.Plan.SharedServices)
+			compatibleNext.Plan.SharedServices = maps.Clone(snapshot.Plan.SharedServices)
+			// Retired owners preserve cleanup fences, not their obsolete launch
+			// composition. Active generations still undergo the checks below.
+			for _, service := range result.Services {
+				if service.Retired {
+					delete(compatibleOld.Plan.SharedServices, service.Name)
+					delete(compatibleNext.Plan.SharedServices, service.Name)
+				}
+			}
+			if e = safeRestart(compatibleOld, compatibleNext); e != nil {
 				block("protected resource/input/initializer compatibility changed for " + i.Scene + "; resolved fresh-only executable or nondefault working-directory relocation is unsupported")
 			}
 			for _, service := range result.Services {
 				record, e := s.store.sharedService(service.ID)
 				if e != nil {
 					return e
+				}
+				if record.Retired {
+					continue
 				}
 				declaration, ok := snapshot.Plan.SharedServices[record.Name]
 				if !ok {

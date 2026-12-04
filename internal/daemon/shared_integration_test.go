@@ -19,7 +19,6 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/moby/moby/client"
 	v1 "github.com/octacian/backlot/api/v1"
-	"github.com/octacian/backlot/internal/plan"
 )
 
 type sharedMariaDBFixture struct {
@@ -243,6 +242,7 @@ func newSharedSQLFixture(t *testing.T, freshOnly bool, manager string, endpoints
 		}
 		return out
 	}
+	f := &sharedMariaDBFixture{manager: manager, internalPort: port, h: h, d: d, binary: binary, endpoint: endpoint, configuration: configuration, linked: linked, cli: cli}
 	run := func(scene, path string) v1.InstanceResponse {
 		t.Helper()
 		out := cli("run", scene, "--project", path, "--config", configuration, "--state-dir", h.dir, "--startup-timeout", "90s", "--job-timeout", "30s", "--json")
@@ -253,17 +253,11 @@ func newSharedSQLFixture(t *testing.T, freshOnly bool, manager string, endpoints
 		if response.Instance.Status != v1.RuntimeReady {
 			t.Fatalf("real consumer failed: %s", out)
 		}
+		f.shared(t)
 		return response
 	}
-	source, identityErr := plan.Locate(h.project)
-	if identityErr != nil {
-		t.Fatal(identityErr)
-	}
-	identity, identityErr := identifyShared(source, h.manifest.Project)
-	if identityErr != nil {
-		t.Fatal(identityErr)
-	}
-	return &sharedMariaDBFixture{manager: manager, internalPort: port, h: h, d: d, binary: binary, endpoint: endpoint, configuration: configuration, linked: linked, serviceID: hash(identity.ID + "/sql"), cli: cli, run: run}
+	f.run = run
+	return f
 }
 
 // TestSharedMariaDBGate1 exercises real CLI consumers, isolation and lifecycle routes.

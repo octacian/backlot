@@ -56,7 +56,7 @@ is tracked separately from the existing private-state fixture.
 
 ## State compatibility
 
-The durable state format is version 17; version 9 is the minimum supported baseline. Pre-v9
+The durable state format is version 18; version 9 is the minimum supported baseline. Pre-v9
 formats, including 6 and 8, are rejected unchanged; no migration from those
 preproduction formats is provided. From v9 onward, retain every real Go migration
 so the newest binary can apply the complete path when users skip releases,
@@ -403,6 +403,29 @@ The bundled path validates the provisional private [`backlot.manager/v1` message
 bounded to 64 KiB. The [manager contract](adr/20261019T050443877Z-add-project-scoped-shared-service-allocations.md#decision)
 separates ownership/effect from exit status and requires transient release-only
 force or explicit unsupported failure. Custom execution remains later work.
+
+Shared-server startup retries a bounded number of times using the saved generation
+name, pinned image, storage and configuration. Reconciliation authenticates the
+original capability and commits the immutable container ID before lifecycle actions.
+Foreign collisions remain blockers; missing retained storage is never recreated.
+Earlier ambiguous submissions remain tracked even after a later successful reply.
+
+`backlot shared destroy SERVICE_ID` checks retained allocations and consumers, then
+atomically retires that physical generation and detaches the logical service.
+Fresh use of the same service gets independent resources and empty SQL state;
+existing allocations never move automatically. Retired generations cannot start.
+List, inspect and destroy expose `retired` and `cleanup_pending`; an empty provider
+inspection alone does not mean cleanup finished.
+
+A joined daemon worker retries retired cleanup on startup and while running,
+authenticating and deleting late containers without requiring old SQL credentials
+or intact topology. It removes unused owned networks independently of create
+uncertainty and removes storage only after ownership and consumer checks. Recreated
+unverified resources and foreign consumers remain untouched. SQL launch secrets are
+discarded at retirement; minimal unresolved cleanup authority can remain indefinitely.
+Background cleanup never inherits an earlier invocation's `--force` authorization.
+Instance create acknowledgement remains a separate unchanged workflow.
+
 
 ## Execution-scoped image retention
 

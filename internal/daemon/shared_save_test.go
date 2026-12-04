@@ -89,7 +89,14 @@ func (s *store) saveSharedFixture(record sharedServiceRecord) error {
 			return err
 		}
 	}
-	return s.db.Update(func(tx *bolt.Tx) error { return put(tx, "shared_services", record.ID, record) })
+	return s.db.Update(func(tx *bolt.Tx) error {
+		if !record.Retired {
+			if err := tx.Bucket([]byte("shared_active")).Put([]byte(hash(record.Project.ID+"/"+record.Name)), []byte(record.ID)); err != nil {
+				return err
+			}
+		}
+		return put(tx, "shared_services", record.ID, record)
+	})
 }
 
 func TestSharedTransitionPersistence(t *testing.T) {

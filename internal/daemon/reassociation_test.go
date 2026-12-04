@@ -1033,3 +1033,42 @@ func TestReassociationScopedListsKeepLaunchProvenance(t *testing.T) {
 		t.Fatal("scoped discovery mutated state")
 	}
 }
+
+func TestReassociationRetiredOwnerDoesNotRequireOldComposition(t *testing.T) {
+	f := newRepairFixture(t)
+	f.captureSnapshot(t)
+	var origin sharedProjectIdentity
+	if err := f.s.store.db.View(func(tx *bolt.Tx) error {
+		return json.Unmarshal(tx.Bucket([]byte("shared_projects")).Get([]byte(f.request.ProjectID)), &origin)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	record := sharedLockRecord(hash(origin.ID + "/sql"))
+	record.Project = origin
+	record.Configuration = sharedDigest(record.Declaration, record.Endpoint)
+	if err := f.s.store.saveSharedFixture(record); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.s.store.retireShared(&record, "explicit_shared_destroy"); err != nil {
+		t.Fatal(err)
+	}
+	changed := f.manifest.SharedServices["sql"]
+	changed.Image = "mariadb:different-fresh-composition"
+	f.manifest.SharedServices["sql"] = changed
+	f.write(t)
+	f.move(t, "moved")
+	preview := f.preview(t)
+	if len(preview.Blockers) != 0 || len(preview.Services) != 1 || !preview.Services[0].Retired || !preview.Services[0].CleanupPending {
+		t.Fatal("retired cleanup authority required obsolete composition", preview.Blockers)
+	}
+	if err := f.apply(t, preview); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := f.s.store.sharedService(record.ID)
+	if err != nil || !saved.Retired || saved.Project != origin || saved.Server != record.Server {
+		t.Fatal("repair changed retired resource parent", err)
+	}
+	if _, err = f.s.store.selectedShared(origin.ID, "sql"); err == nil {
+		t.Fatal("repair revived retired selection")
+	}
+}

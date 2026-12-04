@@ -282,8 +282,13 @@ func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, targ
 		}
 		return cancelledExit(result.Instance, code)
 	}
+	previousStatus := ""
 	for {
+		// Retain validated failure evidence before progress output can block observation.
 		recordLifecycleOutcome(ctx, response, nil)
+		if err := observedProgress(c, response.Result.Instance, &previousStatus); err != nil {
+			return err
+		}
 		instance := response.Result.Instance
 		select {
 		case received := <-signals:

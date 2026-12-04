@@ -21,7 +21,13 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 	command := &urfave.Command{
 		Name: "backlot", Usage: "Manage isolated local development and testing scenes",
 		Writer: stdout, ErrWriter: stderr, HideVersion: true,
-		Flags:          []urfave.Flag{&urfave.BoolFlag{Name: "json", Usage: "Emit shared typed JSON (help and licenses remain text)", OnlyOnce: true}},
+		EnableShellCompletion: true,
+		Flags: []urfave.Flag{&urfave.StringFlag{Name: "color", Value: "auto", Usage: "Human color: auto, always or never (auto respects NO_COLOR)", Validator: func(s string) error {
+			if s != "auto" && s != "always" && s != "never" {
+				return fmt.Errorf("expected auto, always or never")
+			}
+			return nil
+		}}, &urfave.BoolFlag{Name: "json", Usage: "Emit shared typed JSON (help and licenses remain text)", OnlyOnce: true}},
 		ExitErrHandler: func(context.Context, *urfave.Command, error) {},
 		Action: func(ctx context.Context, command *urfave.Command) error {
 			if command.Args().Len() != 0 {
@@ -58,6 +64,9 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 
 // configureCommand applies the same framework error policy to leaves and groups.
 func configureCommand(c *urfave.Command) {
+	if c.Name == "plan" || c.Name == "run" || c.Name == "describe" {
+		c.ShellComplete = sceneCompletion
+	}
 	c.OnUsageError = func(_ context.Context, command *urfave.Command, err error, _ bool) error {
 		return output(command, nil, &apiv1.PlanError{Code: "invalid_arguments", Message: usageMessage(err) + "; run " + command.FullName() + " --help"})
 	}
@@ -81,6 +90,22 @@ func configureCommand(c *urfave.Command) {
 				return output(command, nil, &apiv1.PlanError{Code: "invalid_arguments", Message: "unknown subcommand; run " + command.FullName() + " --help"})
 			}
 			return urfave.ShowSubcommandHelp(command)
+		}
+	}
+	// Raw/protocol commands and the private terminal editor own their bytes.
+	if c.Action != nil && c.Name != "licenses" && c.Name != "schema" && c.Name != "mcp" && c.Name != "setup" && c.Name != "install-replace" {
+		action := c.Action
+		c.Action = func(ctx context.Context, command *urfave.Command) error {
+			if command.Bool("json") {
+				return action(ctx, command)
+			}
+			human := *command
+			human.Writer = humanOutputWriter(command, command.Writer)
+			human.ErrWriter = humanOutputWriter(command, command.ErrWriter)
+			if err := action(ctx, &human); err != nil {
+				return humanError{err}
+			}
+			return nil
 		}
 	}
 	for _, child := range c.Commands {

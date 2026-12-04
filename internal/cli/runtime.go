@@ -12,6 +12,7 @@ import (
 	urfave "github.com/urfave/cli/v3"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -229,9 +230,13 @@ func waitExecution(signalCtx context.Context, c *urfave.Command, cli *client.Cli
 	attempt := startupAttempt(response.Instance)
 	manifestDrift, configDrift := response.ManifestDrift, response.ConfigDrift
 	token := response.LeaseToken
+	previousStatus := ""
 	for {
-		// Retain validated failure evidence even while its owner is still settling.
+		// Retain validated failure evidence before progress output can block observation.
 		recordLifecycleOutcome(signalCtx, response, nil)
+		if err := observedProgress(c, response.Instance, &previousStatus); err != nil {
+			return err
+		}
 		if signalCtx.Err() != nil {
 			if signalCtx.Value(lifecycleObservationKey{}) != nil {
 				return observedFailure(c, response, signalCtx.Err())
@@ -350,13 +355,19 @@ func writeLogRecord(c *urfave.Command, record v1.LogRecord) error {
 	if c.Bool("json") {
 		return json.NewEncoder(c.Writer).Encode(record)
 	}
-	_, err := fmt.Fprintf(c.Writer, "%s %s %s %s/%s: %s", record.Time, record.InstanceID, record.Attempt, record.Component, record.Stream, record.Message)
-	if err == nil && record.Data != "" {
-		var data []byte
-		data, err = base64.StdEncoding.DecodeString(record.Data)
-		if err == nil {
-			_, err = c.Writer.Write(data)
+	payload := record.Message
+	if record.Data != "" {
+		data, err := base64.StdEncoding.DecodeString(record.Data)
+		if err != nil {
+			return err
+		}
+		payload = fmt.Sprintf("[binary %d bytes; base64 %s]", len(data), record.Data)
+	}
+	prefix := fmt.Sprintf("%s %s %s %s/%s: ", record.Time, record.InstanceID, record.Attempt, record.Component, record.Stream)
+	for _, line := range strings.Split(strings.TrimSuffix(payload, "\n"), "\n") {
+		if _, err := fmt.Fprintln(c.Writer, terminalText(prefix)+terminalText(line)); err != nil {
+			return err
 		}
 	}
-	return err
+	return nil
 }

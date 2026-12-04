@@ -679,6 +679,31 @@ requires matching-binary recovery. `daemon stop` acknowledges stopping, not proc
 exit or lock release. Output-write failures are nonzero; a closed pipe cannot
 promise a final document or record.
 
+## Terminal presentation and completion
+
+Human output uses `--color auto|always|never` (default `auto`). Auto color
+requires a terminal writer, a non-dumb `TERM`, and no nonempty `NO_COLOR`.
+Explicit `always` overrides `NO_COLOR`; `never` disables color. Color adds emphasis;
+status and failure labels remain readable without it. JSON/NDJSON never receives
+human styling or observed-state progress. Progress reports sampled state changes
+on stderr without claiming that every transition was observed.
+
+Instance lists and component outcomes use aligned columns when they fit and
+labelled rows otherwise. Full IDs, paths and failure details remain available;
+long individual values may wrap at the terminal edge. Human text escapes control
+characters. Human logs repeat timestamp/instance/attempt/component/stream context
+on every chunk line and show binary chunks as byte counts and base64. Chunk
+boundaries are not application line boundaries. Structured log bytes are unchanged.
+Raw schemas, license bytes, MCP protocol and the private setup editor retain their
+own output contracts.
+
+Generate the built-in completion script with `backlot completion bash` (also
+`zsh`, `fish`, `pwsh`); see `backlot completion --help` for installation.
+Scene arguments for `plan`, `run` and `scene describe` complete from offline
+validated declarations, respecting `--project`. Completion does not resolve tools,
+read private inputs, start a daemon or contact providers. Recorded instance IDs
+remain explicit; use `backlot list` to discover them.
+
 ## Installed read contracts and schemas
 
 ```sh

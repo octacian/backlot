@@ -53,6 +53,10 @@ func output(c *urfave.Command, value any, err error) error {
 	if c.Bool("json") {
 		return json.NewEncoder(c.Writer).Encode(value)
 	}
+	human := *c
+	human.Writer = humanOutputWriter(c, c.Writer)
+	human.ErrWriter = humanOutputWriter(c, c.ErrWriter)
+	c = &human
 	switch result := value.(type) {
 	case v1.ActivityResponse:
 		return activityOutput(c.Writer, result)
@@ -105,6 +109,9 @@ func output(c *urfave.Command, value any, err error) error {
 			}
 		}
 		_, err = fmt.Fprintf(c.Writer, "Instance %s: %s\nOperation: %s\n", result.Instance.ID, result.Instance.Status, result.Instance.Operation.ID)
+		if err == nil {
+			_, err = fmt.Fprintf(c.Writer, "Project: %s / %s (%s)\nCheckout: %s\n", result.Instance.Plan.Project, result.Instance.Plan.Scene, result.Instance.Plan.Lifetime, result.Instance.Plan.Checkout)
+		}
 		if err == nil {
 			err = executableOutput(c.Writer, result.Instance.Plan, "recorded selection; original source/context unrecorded")
 		}
@@ -198,11 +205,16 @@ func output(c *urfave.Command, value any, err error) error {
 				return err
 			}
 		}
+		rows := [][]string{}
 		for _, instance := range result.Instances {
-			if _, err = fmt.Fprintf(c.Writer, "%s  %s/%s  %s  %s\n", instance.ID, instance.Project, instance.Scene, instance.Status, instance.Origin); err != nil {
-				break
-			}
+			rows = append(rows, []string{string(instance.Status), instance.Project + "/" + instance.Scene, string(instance.Lifetime), instance.ID, instance.Checkout, instance.CreatedAt, instance.Origin})
 		}
+		if len(rows) == 0 {
+			_, err = fmt.Fprintln(c.Writer, "No recorded instances match this selection.")
+		} else {
+			err = summaryTable(c.Writer, []string{"STATUS", "PROJECT/SCENE", "LIFETIME", "ID", "CHECKOUT", "CREATED", "URL"}, rows)
+		}
+
 		if err == nil && result.NextAfterID != "" {
 			_, err = fmt.Fprintf(c.Writer, "Continue with --after %s\n", result.NextAfterID)
 		}
@@ -407,15 +419,20 @@ func outcomeOutput(w io.Writer, exit *int, components []v1.ComponentResult, fail
 	if _, err := fmt.Fprintln(w, "Terminal exit:", exitText); err != nil {
 		return err
 	}
+	rows := [][]string{}
 	for _, component := range components {
 		code := "unknown"
 		if component.ExitCode != nil {
 			code = fmt.Sprint(*component.ExitCode)
 		}
-		if _, err := fmt.Fprintf(w, "Component %s: %s (exit %s)\n", component.Name, component.Status, code); err != nil {
+		rows = append(rows, []string{component.Name, string(component.Status), code})
+	}
+	if len(rows) > 0 {
+		if err := summaryTable(w, []string{"COMPONENT", "STATUS", "EXIT"}, rows); err != nil {
 			return err
 		}
 	}
+
 	for _, item := range []struct{ label, reason string }{{"Runtime failure", failure}, {"Collection failure", collection}, {"Cleanup failure", cleanup}} {
 		if item.reason != "" {
 			if _, err := fmt.Fprintln(w, item.label+":", item.reason); err != nil {

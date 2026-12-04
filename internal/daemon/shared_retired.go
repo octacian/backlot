@@ -212,9 +212,14 @@ func (s *store) runSharedCleanup(ctx context.Context) {
 							if r.Retired {
 								_ = s.cleanupRetiredShared(call, &r, false, "daemon_recovery")
 							} else if r.RecoveryPending {
-								if err = s.stopShared(call, &r, "daemon_recovery"); err == nil {
-									r.RecoveryPending = false
-									_ = s.saveShared(&r, "daemon_recovery")
+								// Recovery may run after runtime cleanup failed; the shared
+								// locks protect the same consumer fence as foreground stop.
+								dependents, checkErr := s.sharedDependents(id, false)
+								if checkErr == nil && dependents == 0 {
+									if err = s.stopShared(call, &r, "daemon_recovery"); err == nil {
+										r.RecoveryPending = false
+										_ = s.saveShared(&r, "daemon_recovery")
+									}
 								}
 							}
 						}

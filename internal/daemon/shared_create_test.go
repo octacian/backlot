@@ -8,10 +8,87 @@ import (
 	v1 "github.com/octacian/backlot/api/v1"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func TestSharedRecoveryWorkerPreservesConsumerFence(t *testing.T) {
+	svc, instance, _ := exportFixture(t)
+	state := svc.store
+	unsettled := *instance.Execution
+	unsettled.CleanupFailure = "consumer cleanup remains unresolved"
+	if _, err := state.execution(instance.ID, instance.Status, &unsettled); err != nil {
+		t.Fatal(err)
+	}
+	// Sorted generation IDs make the witness prove that the blocked generation
+	// has been considered, without waiting out the worker's retry interval.
+	blocked := sharedLockRecord(strings.Repeat("1", 64))
+	witness := sharedLockRecord(strings.Repeat("e", 64))
+	blocked.Server.Name, witness.Server.Name = "blocked-server", "witness-server"
+	var blockedInspections atomic.Int32
+	var phase atomic.Int32
+	var observed [2]sync.Once
+	seen := [2]chan struct{}{make(chan struct{}), make(chan struct{})}
+	engine := forceEngine(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Error("unexpected provider mutation")
+		}
+		if strings.Contains(r.URL.Path, blocked.Server.Name) {
+			blockedInspections.Add(1)
+		} else if strings.Contains(r.URL.Path, witness.Server.Name) {
+			index := phase.Load()
+			observed[index].Do(func() { close(seen[index]) })
+		}
+		http.Error(w, "absent", http.StatusNotFound)
+	})
+	for _, r := range []*sharedServiceRecord{&blocked, &witness} {
+		r.Endpoint = engine.DaemonHost()
+		r.Configuration = sharedDigest(r.Declaration, r.Endpoint)
+		r.Server.Removed = false
+		r.ServerCreateOutcome = "never_submitted"
+		if err := state.saveSharedFixture(*r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	allocation := sharedAllocation{ServiceID: blocked.ID, Request: v1.ManagerRequest{Version: v1.ManagerProtocolVersion, Operation: "allocate", AllocationID: newID(), Ownership: newID(), Database: "bl" + newID()[:32], Username: "bl" + newID()[:32], Password: newID()}}
+	if err := state.saveSharedAllocations(instance.ID, map[string]sharedAllocation{"db": allocation}); err != nil {
+		t.Fatal(err)
+	}
+	runPass := func(index int32) {
+		t.Helper()
+		phase.Store(index)
+		if err := state.prepareSharedRecovery(); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { defer close(done); state.runSharedCleanup(ctx) }()
+		select {
+		case <-seen[index]:
+			cancel()
+			<-done
+		case <-time.After(20 * time.Second):
+			cancel()
+			<-done
+			t.Fatal("recovery worker did not reach independent witness")
+		}
+	}
+	runPass(0)
+	saved, err := state.sharedService(blocked.ID)
+	if err != nil || !saved.RecoveryPending || blockedInspections.Load() != 0 {
+		t.Fatal("recovery bypassed retained consumer fence", err, saved.RecoveryPending, blockedInspections.Load())
+	}
+	if _, err := state.execution(instance.ID, instance.Status, instance.Execution); err != nil {
+		t.Fatal(err)
+	}
+	runPass(1)
+	saved, err = state.sharedService(blocked.ID)
+	if err != nil || saved.RecoveryPending || blockedInspections.Load() == 0 {
+		t.Fatal("settled consumer still blocked recovery", err, saved.RecoveryPending, blockedInspections.Load())
+	}
+}
 
 func TestSharedCreateObligation(t *testing.T) {
 	for _, scenario := range []string{"unknown", "never_submitted", "rejected", "foreign", "unavailable", "late", "failed-pin"} {

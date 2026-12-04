@@ -26,6 +26,14 @@ import (
 // TestBrowserTrustPlaywright drives the real CLI, daemon, gateway and both pinned
 // browsers. All NSS stores and Firefox profiles belong to this fixture.
 func TestBrowserTrustPlaywright(t *testing.T) {
+	browserTrustPlaywright(t, false)
+}
+
+func TestPerRunBrowserTrustPlaywright(t *testing.T) {
+	browserTrustPlaywright(t, true)
+}
+
+func browserTrustPlaywright(t *testing.T, perRun bool) {
 	project := os.Getenv("BACKLOT_RECIPE_PLAYWRIGHT_PROJECT")
 	caddy := os.Getenv("BACKLOT_CADDY_TEST_BINARY")
 	if project == "" && caddy == "" {
@@ -95,6 +103,18 @@ func TestBrowserTrustPlaywright(t *testing.T) {
 	origin := started.Instance.Execution.Origin
 	if origin == "" {
 		t.Fatal("missing real managed origin")
+	}
+	if perRun {
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "node", "testdata/recipes/per-run-trust.mjs")
+		cmd.Env = append(os.Environ(), "TRUST_HELPER="+filepath.Join(project, "trust-context.mjs"), "BACKLOT="+binary, "BACKLOT_STATE="+h.dir, "EXPECTED_PIN="+status.CA.Fingerprint, "BROWSER_ORIGIN="+origin, "TMPDIR="+t.TempDir())
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("per-run browser trust: %v %s", err, out)
+		} else {
+			t.Log(string(out))
+		}
+		return
 	}
 	module := filepath.Join(project, "node_modules", "playwright", "index.mjs")
 	script := `import { pathToFileURL } from 'node:url';

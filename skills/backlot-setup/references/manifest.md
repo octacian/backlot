@@ -228,8 +228,8 @@ compatibility and snapshot rules. A startup replaced before observed readiness
 conflicts instead of reporting a replacement attempt's summary. Ordinary plans,
 status/follow, inspect, diagnostics, fixture discovery, execution results and
 exports remain redacted. Keep credentials out of labels/identifiers and protect
-startup output as sensitive. See the [seeded example](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/macos-quickstart/README.md#seeded-demo-account)
-and [decision](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261022T195459793Z-authorize-declared-sensitive-startup-details-for-persistent-scenes.md).
+startup output as sensitive. See the [seeded example](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/macos-quickstart/README.md#seeded-demo-account)
+and [decision](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/adr/20261022T195459793Z-authorize-declared-sensitive-startup-details-for-persistent-scenes.md).
 
 `publish` selects an origin `resource`, nonempty `routes`, and an aggregate HTTP
 `probe` referring to that origin. Each route contains a unique absolute `path`,
@@ -424,11 +424,11 @@ manifest/config bytes, lifetime, terminal job, selected components/resources,
 outputs/groups and publication intent. Digests capture drift/provenance, not
 provider health or completed allocations. They should be treated as local
 provenance metadata, not as a way to publish sensitive input files. Shared
-[planning request/result/error types](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/api/v1/plan.go) are the actual offline
+[planning request/result/error types](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/api/v1/plan.go) are the actual offline
 operation contract.
 
-The [adoption fixture](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/adoption/backlot.yaml) shows a small native
-project. The [fullstack fixture](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/fullstack/backlot.yaml) shows shared
+The [adoption fixture](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/adoption/backlot.yaml) shows a small native
+project. The [fullstack fixture](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/fullstack/backlot.yaml) shows shared
 MariaDB/native/frontend definitions across development, production preview,
 backend tests and UI tests. They exercise planning only: application commands
 are illustrative adoption inputs, and providers are not provisioned. Their
@@ -558,7 +558,7 @@ memory. Keep private storage on a local filesystem supporting atomic rename/lock
 Environment sets and literal seed files remain useful when external project
 association and executable overrides are unnecessary. They keep their existing
 ordering and do not change application files. See the
-[private project configuration decision](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261021T001732173Z-register-private-project-configuration.md).
+[private project configuration decision](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/adr/20261021T001732173Z-register-private-project-configuration.md).
 
 
 `BACKLOT_PROJECT_CONFIG_DIR`, when present, selects the direct private registry
@@ -614,7 +614,7 @@ The declaration requires `manager: mariadb` with `port: 3306`, or
 container environments resolve the actual consumer's connection context, described
 in [shared runtime operation](containers.md#project-scoped-shared-services).
 
-The [PostgreSQL example](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/shared-postgresql/README.md) uses `postgres:17`.
+The [PostgreSQL example](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/shared-postgresql/README.md) uses `postgres:17`.
 PostgreSQL application roles can create their own schemas and trusted extensions
 inside their allocation database, without database ownership or server/peer access.
 Image/storage/authentication compatibility is verified, with evidence scoped to the
@@ -633,7 +633,7 @@ sets follow ordinary environment layering; the tag must remain in the effective
 producer environment. Missing producers, wrong owners/fields, dependencies and
 cycles fail validation before effects.
 
-The [runnable example](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/build-images/README.md) builds this checkout
+The [runnable example](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/build-images/README.md) builds this checkout
 using project Docker tooling. The tag is unique to an instance, attempt and image
 name. Successful completion and native join precede inspection at the configured
 local Engine, followed by durable immutable-ID acceptance before consumer creation.
@@ -645,8 +645,8 @@ engine, credentials, shared-input updates, automatic pulls/builds or image clean
 Offline planning preserves symbolic references and selected declarations without
 running commands or looking up images. Valid unselected build-image declarations
 do not contact Docker. Existing literal/input images keep their existing behavior.
-See [retained ID and restart rules](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/containers.md#execution-scoped-image-retention)
-and the [decision](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261025T202510851Z-pin-execution-scoped-build-images-from-native-jobs.md).
+See [retained ID and restart rules](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/containers.md#execution-scoped-image-retention)
+and the [decision](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/adr/20261025T202510851Z-pin-execution-scoped-build-images-from-native-jobs.md).
 
 ## Project MCP endpoints
 

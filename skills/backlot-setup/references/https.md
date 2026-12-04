@@ -176,8 +176,8 @@ try {
 ```
 
 Ordinary `firefox.launch()` creates a fresh profile and does not inherit this
-installation. Per-run trust preparation is tracked separately in
-[#184](https://github.com/octacian/backlot/issues/184). Do not set
+installation. For disposable Linux jobs, use the optional
+[per-run application helper](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/native-playwright/README.md#optional-linux-https-trust-context). Do not set
 `ignoreHTTPSErrors`, change the hostname, or disable certificate checks.
 
 Browser tracking is version 1, separate from OS receipts, at
@@ -331,7 +331,7 @@ settlement; skipped busy/uncertain consumers still need explicit recovery.
 
 A trusted prior boot releases only obsolete process obligations;
 legacy bootless/missing-effect records and closed listeners cannot prove absence.
-See [native ownership and force semantics](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/daemon.md#native-execution).
+See [native ownership and force semantics](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/daemon.md#native-execution).
 
 First retry `gateway stop`. If authority remains unavailable, choose restoration,
 a controlled reboot, or `gateway stop --force` followed by ordinary `gateway start`.
@@ -411,7 +411,7 @@ Pass the agent through the application's supported HTTPS client API; other
 libraries can use different transport configuration. Backlot neither detects
 Node nor rewrites application code/configuration, replaces existing CA settings,
 or disables TLS verification. Node is an optional application dependency, not
-Backlot contributor tooling. The [runnable macOS quickstart](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/macos-quickstart/README.md) supplies
+Backlot contributor tooling. The [runnable macOS quickstart](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/macos-quickstart/README.md) supplies
 frontend/API/SSR and disposable tests using this mapping.
 
 ### Public-root file mounts for containers
@@ -473,7 +473,7 @@ LAN compatibility are outside this support claim. Engine `host-gateway` and Dock
 `host.docker.internal` matched in owned fixtures; Docker's VM gateway name is a
 different address, and equality across other topologies is not assumed.
 
-The [runnable Go/Alpine example](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/container-https/README.md) combines a
+The [runnable Go/Alpine example](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/container-https/README.md) combines a
 native frontend/API with container SSR and a disposable HTTPS client. The same
 manifest declarations work for Node containers by explicitly assigning
 `NODE_EXTRA_CA_CERTS` instead of `SSL_CERT_FILE`; application code that specifies
@@ -547,6 +547,6 @@ concurrency exhaustion, unavailable API and uncertain ownership/effect.
 
 See [state compatibility](containers.md#state-compatibility) for the v9 minimum,
 retained saved configuration/CA guarantees and rejection of pre-v9 state without
-mutation. [Testing](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/testing.md) distinguishes isolated fixtures from targeted
+mutation. [Testing](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/testing.md) distinguishes isolated fixtures from targeted
 managed macOS/browser and external real-domain trust checks. Select manual checks
-for changed guarantees lacking CI coverage under the [release policy](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/preparing-a-release.md).
+for changed guarantees lacking CI coverage under the [release policy](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/preparing-a-release.md).

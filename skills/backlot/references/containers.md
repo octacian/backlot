@@ -40,7 +40,7 @@ unsafe drift fails before effects and preserves the old snapshot.
 
 Preserve unsupported state for diagnosis and its matching binary's lifecycle.
 A different directory does not clean its resources. Backlot never automatically
-deletes incompatible state. See the [migration decision](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261022T201438827Z-retain-cumulative-daemon-state-migrations-from-version-9.md).
+deletes incompatible state. See the [migration decision](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/adr/20261022T201438827Z-retain-cumulative-daemon-state-migrations-from-version-9.md).
 
 ## Generations, jobs and drift
 
@@ -147,7 +147,7 @@ including resolved symlink and case aliases, in running and stopped declarations
 Unknown identity is not proof that a bind is unrelated: an unidentifiable foreign
 alias may consume the directory and lose its backing data during cleanup. Do not
 rely on uncertain foreign binds to retain Backlot-owned data. This intentional
-tradeoff is recorded in the [cleanup policy decision](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261019T023642577Z-authorize-owned-directory-cleanup-despite-unknown-foreign-binds.md).
+tradeoff is recorded in the [cleanup policy decision](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/adr/20261019T023642577Z-authorize-owned-directory-cleanup-despite-unknown-foreign-binds.md).
 
 Docker Desktop can report a VM-prefixed source such as `/host_mnt/private/...`.
 On native macOS, the adapter verifies the configured local Engine reports Docker
@@ -196,8 +196,8 @@ ownership and data. Destroying the last service retains its project identity res
 
 Declare `shared_services` and select `kind: allocation` resources per the
 [manifest guide](manifest.md#shared-service-declarations); follow the runnable
-[MariaDB](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/shared-mariadb/README.md) and
-[PostgreSQL](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/shared-postgresql/README.md) examples for worktrees and lifecycle.
+[MariaDB](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/shared-mariadb/README.md) and
+[PostgreSQL](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/shared-postgresql/README.md) examples for worktrees and lifecycle.
 Root credentials stay in private provisioning state and the owned server's Engine
 configuration, with no public API reference. Application passwords are sensitive:
 inspect through named fixtures and explicit `secret` access, or select persistent
@@ -227,7 +227,7 @@ Unexpected configuration, credentials, privileges or maintenance witnesses prese
 state. Restore the original configuration/authority or follow the explicit
 retirement procedure below; there is no marker-reset command. Release does not
 cascade or terminate SQL sessions. The
-[PostgreSQL decision](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261025T202152388Z-add-bundled-postgresql-shared-allocations.md)
+[PostgreSQL decision](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/adr/20261025T202152388Z-add-bundled-postgresql-shared-allocations.md)
 defines SQL ownership and recovery. Use a matching binary for retained PostgreSQL
 records. PostgreSQL adds no persisted fields or migration; follow the current
 [state compatibility policy](containers.md#state-compatibility).
@@ -258,7 +258,7 @@ Server declarations/endpoint must match retained configuration exactly; use dist
 names for incompatible servers. No automatic upgrades, relinking or external
 adoption occur. Separate daemon state roots do not pool resources.
 
-The [decision](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261019T050443877Z-add-project-scoped-shared-service-allocations.md)
+The [decision](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/adr/20261019T050443877Z-add-project-scoped-shared-service-allocations.md)
 defines durable intent, SQL ownership and recovery. Missing acknowledged allocations
 are never silently recreated; interrupted release cannot reopen as provisioning.
 For uncertain effects/unavailable SQL, restore access and retry explicit reset/destroy.
@@ -335,8 +335,8 @@ PIDs. A fresh state directory requires explicit accounting for old leftovers and
 cannot truthfully mark unknown old obligations released. Never publish credentials,
 capabilities, SQL statements or raw private state in recovery reports.
 
-The bundled path validates the provisional private [`backlot.manager/v1` messages](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/api/v1/manager.go),
-bounded to 64 KiB. The [manager contract](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261019T050443877Z-add-project-scoped-shared-service-allocations.md#decision)
+The bundled path validates the provisional private [`backlot.manager/v1` messages](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/api/v1/manager.go),
+bounded to 64 KiB. The [manager contract](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/adr/20261019T050443877Z-add-project-scoped-shared-service-allocations.md#decision)
 separates ownership/effect from exit status and requires transient release-only
 force or explicit unsupported failure. Custom execution remains later work.
 

@@ -45,7 +45,8 @@ type sharedServiceRecord struct {
 	Destroying      bool                  `json:"destroying"`
 	Failure         string                `json:"failure,omitempty"`
 
-	// Empty outcome retains historical/submitted uncertainty until an ID is pinned.
+	// ServerCreateOutcome describes the latest submission. CreateUncertain is
+	// sticky across subsequent replies, ID pinning and removal of observed effects.
 	ServerCreateOutcome string `json:"server_create_outcome,omitempty"`
 
 	LastTransition *v1.SharedTransition `json:"last_transition,omitempty"`
@@ -64,9 +65,10 @@ type sharedConnection struct {
 	InternalPort int
 }
 
-// lockShared serializes effects and durable updates per service. Callers that
-// mutate allocation maps also hold the existing instance lifecycle ownership.
-// Ordered acquisition avoids cycles when one instance uses multiple services.
+// lockShared serializes logical-selection or physical-generation keys. Acquire
+// logical keys before generation keys, omitting generation keys already held for
+// legacy IDs. Allocation-map writers also hold instance lifecycle ownership.
+// Ordered acquisition within each class avoids cycles across multiple services.
 func (s *store) lockShared(ctx context.Context, ids ...string) (func(), error) {
 	ids = slices.Clone(ids)
 	slices.Sort(ids)

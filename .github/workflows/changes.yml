@@ -2,6 +2,10 @@ name: Changed paths
 
 on:
   workflow_call:
+    inputs:
+      reuse-key:
+        type: string
+        default: ""
     outputs:
       check:
         value: ${{ jobs.paths.outputs.check }}
@@ -14,17 +18,21 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   paths:
     runs-on: ubuntu-24.04
     outputs:
-      check: ${{ steps.filter.outputs.implementation == 'true' || steps.filter.outputs.repository == 'true' || steps.filter.outputs.ci == 'true' }}
-      scenes: ${{ steps.filter.outputs.implementation == 'true' || steps.filter.outputs.actions == 'true' || steps.filter.outputs.scenes == 'true' || steps.filter.outputs.ci == 'true' }}
-      recipes: ${{ steps.filter.outputs.implementation == 'true' || steps.filter.outputs.recipes == 'true' || steps.filter.outputs.ci == 'true' }}
-      project-inputs: ${{ steps.filter.outputs.implementation == 'true' || steps.filter.outputs.actions == 'true' || steps.filter.outputs.project-inputs == 'true' || steps.filter.outputs.ci == 'true' }}
+      check: ${{ steps.reuse.outputs.force == 'true' || (steps.reuse.outputs.reuse != 'true' && (steps.filter.outputs.implementation == 'true' || steps.filter.outputs.repository == 'true' || steps.filter.outputs.ci == 'true')) }}
+      scenes: ${{ steps.reuse.outputs.force == 'true' || (steps.reuse.outputs.reuse != 'true' && (steps.filter.outputs.implementation == 'true' || steps.filter.outputs.actions == 'true' || steps.filter.outputs.scenes == 'true' || steps.filter.outputs.ci == 'true')) }}
+      recipes: ${{ steps.reuse.outputs.force == 'true' || (steps.reuse.outputs.reuse != 'true' && (steps.filter.outputs.implementation == 'true' || steps.filter.outputs.recipes == 'true' || steps.filter.outputs.ci == 'true')) }}
+      project-inputs: ${{ steps.reuse.outputs.force == 'true' || (steps.reuse.outputs.reuse != 'true' && (steps.filter.outputs.implementation == 'true' || steps.filter.outputs.actions == 'true' || steps.filter.outputs.project-inputs == 'true' || steps.filter.outputs.ci == 'true')) }}
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
         with:
@@ -33,6 +41,8 @@ jobs:
           base: ${{ github.event.pull_request.base.sha || github.ref }}
           predicate-quantifier: some-with-excludes
           filters: |
+            selector:
+              - 'cmd/ci-reuse/**'
             implementation:
               - '{api,cmd,internal,schemas}/**'
               - 'install.sh'
@@ -43,7 +53,7 @@ jobs:
               - '{go.mod,go.sum,Makefile,.golangci.yml,.gitattributes,.gitignore,.goreleaser.yaml}'
             repository:
               - 'skills/**'
-              - 'docs/{adoption,cli,platforms,evidence,agent-skills,operations,manifest,daemon,containers,https}.md'
+              - 'docs/{adoption,cli,mcp,platforms,evidence,agent-skills,operations,manifest,daemon,containers,https}.md'
               - 'THIRD_PARTY_NOTICES.md'
               - 'LICENSE'
               - '*.go'
@@ -66,3 +76,18 @@ jobs:
               - 'examples/ci-scenes/report-formats.py'
             ci:
               - '.github/workflows/changes.yml'
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Reuse unchanged successful PR validation
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_REUSE_KEY: ${{ inputs.reuse-key }}
+          CI_PR: ${{ github.event.pull_request.number }}
+          CI_FORCE: ${{ inputs.reuse-key != '' && contains(github.event.pull_request.labels.*.name, 'ci:force') }}
+        run: go run ./cmd/ci-reuse
+      - name: Verify changed validation reuse decisions
+        if: ${{ inputs.reuse-key == 'check' && steps.filter.outputs.selector == 'true' && steps.reuse.outputs.reuse != 'true' }}
+        run: go test ./cmd/ci-reuse -count=1

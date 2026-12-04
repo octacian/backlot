@@ -218,8 +218,10 @@ func TestLifecycleCallerContextEndsOnlyObservation(t *testing.T) {
 }
 
 func TestLifecycleEscapeRetainsIntermediateFailure(t *testing.T) {
-	for _, family := range []string{"run", "scene", "cleanup-failed", "cleanup-unresolved"} {
+	for _, family := range []string{"run", "scene", "run-stderr", "scene-stderr", "cleanup-failed", "cleanup-unresolved"} {
 		t.Run(family, func(t *testing.T) {
+			blockedStderr := strings.HasSuffix(family, "-stderr")
+			family := strings.TrimSuffix(family, "-stderr")
 			id := strings.Repeat("a", 64)
 			attempt := strings.Repeat("c", 64)
 			root := t.TempDir()
@@ -270,6 +272,9 @@ func TestLifecycleEscapeRetainsIntermediateFailure(t *testing.T) {
 			signals := make(chan os.Signal, 2)
 			result, joined := make(chan error, 1), make(chan struct{})
 			command := &urfave.Command{Name: "fixture", Writer: io.Discard, ErrWriter: io.Discard}
+			if blockedStderr {
+				command.ErrWriter = writer
+			}
 			kind := "run"
 			if family == "scene" {
 				kind = "scene/start"
@@ -291,7 +296,7 @@ func TestLifecycleEscapeRetainsIntermediateFailure(t *testing.T) {
 				}, signals)
 			}()
 			boundary := held
-			if kind == "cleanup" {
+			if kind == "cleanup" || blockedStderr {
 				boundary = writer.entered
 			}
 			select {

@@ -1,8 +1,8 @@
 ---
 title: "Reuse successful PR validation for unchanged inputs"
 date: 2026-12-04
-status: proposed
-implementation: in-progress
+status: accepted
+implementation: implemented
 summary: "Reuse actual successful PR gates only for unchanged tested base and relevant merge-tree inputs, with ordinary execution whenever evidence is uncertain."
 tags: [ci, validation]
 supersedes: []

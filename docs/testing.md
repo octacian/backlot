@@ -166,6 +166,10 @@ ordinary selection for other labels. Documentation checks always run on PR code
 updates; main pushes and release packaging do not reuse validation. The policy is
 recorded in the [validation reuse decision](adr/20261204T034309908Z-reuse-successful-pr-validation-for-unchanged-inputs.md).
 
+The table describes ordinary path selection. Eligible PR validation reuse may
+omit the selected heavy jobs; their change-detection summaries link the original
+successful execution.
+
 | Changed files | Jobs that run |
 | --- | --- |
 | Every change, including code-only changes | Docs workflow: Corestack record and local file-link verification |

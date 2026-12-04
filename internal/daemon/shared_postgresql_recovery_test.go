@@ -236,6 +236,11 @@ func TestSharedPostgreSQLAllocationCancellation(t *testing.T) {
 	for _, keep := range []bool{false, true} {
 		t.Run(fmt.Sprint(keep), func(t *testing.T) {
 			f := newSharedSQLFixture(t, true, "postgresql")
+			// Record the physical generation before a paused allocation owns its
+			// service lock; shared list cannot discover it through that lock.
+			initial := f.run("host", f.h.project)
+			f.shared(t)
+			f.destroy(t, initial.Instance.ID)
 			t.Setenv("BACKLOT_SHARED_TEST_NOTIFY", "cancel-effect")
 			terminal := f.h.manifest.Components["native"]
 			terminal.Policy = v1.EachStart

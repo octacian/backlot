@@ -159,6 +159,10 @@ ordinary selected gates. A reused run does not become new executed evidence, so
 consecutive prose updates may require a fresh run. The job summary links the
 original execution when validation is reused.
 
+The dedicated selector regression check runs only in Check's change-detection
+job when `cmd/ci-reuse/` changes and validation is not reused. Other workflow
+callers do not repeat it. The package also remains part of ordinary Go suite runs.
+
 Add the `ci:force` PR label to trigger these workflows and force all their gates;
 remove it before later updates to permit reuse again. Re-running a workflow also
 forces validation. Label events also start

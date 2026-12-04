@@ -41,6 +41,8 @@ jobs:
           base: ${{ github.event.pull_request.base.sha || github.ref }}
           predicate-quantifier: some-with-excludes
           filters: |
+            selector:
+              - 'cmd/ci-reuse/**'
             implementation:
               - '{api,cmd,internal,schemas}/**'
               - 'install.sh'
@@ -78,8 +80,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Verify validation reuse decisions
-        run: go test ./cmd/ci-reuse -count=1
       - name: Reuse unchanged successful PR validation
         id: reuse
         env:
@@ -88,3 +88,6 @@ jobs:
           CI_PR: ${{ github.event.pull_request.number }}
           CI_FORCE: ${{ inputs.reuse-key != '' && contains(github.event.pull_request.labels.*.name, 'ci:force') }}
         run: go run ./cmd/ci-reuse
+      - name: Verify changed validation reuse decisions
+        if: ${{ inputs.reuse-key == 'check' && steps.filter.outputs.selector == 'true' && steps.reuse.outputs.reuse != 'true' }}
+        run: go test ./cmd/ci-reuse -count=1

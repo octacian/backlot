@@ -9,7 +9,7 @@ supersedes: []
 superseded_by: []
 related: [/docs/adr/20261106T230242771Z-recover-device-only-bindings-after-verified-consumer-settlement.md, /docs/adr/20261103T174043965Z-reassociate-retained-projects-through-explicit-current-bindings.md, /docs/adr/20261113T011910349Z-confirm-recorded-checkout-cleanup-before-streaming-destruction.md]
 tracking: [https://github.com/octacian/backlot/issues/126]
-implemented_by: []
+implemented_by: [https://github.com/octacian/backlot/pull/206]
 ---
 
 # Separate bounded recovery diagnosis from reassociation authority

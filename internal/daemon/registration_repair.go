@@ -299,7 +299,7 @@ func (s *service) rotationPreview(request v1.ReassociationRequest) (p registrati
 		if instance.Selected && instance.Status != v1.Destroyed {
 			freshness := hmac.New(sha256.New, key)
 			_, _ = freshness.Write([]byte(registryRevision))
-			if err := s.validateRepairSelection(selected, m, r, freshness); err != nil {
+			if err := s.validateRepairSelection(selected, m, r, freshness, nil); err != nil {
 				return p, err
 			}
 			break

@@ -16,11 +16,14 @@ import (
 
 func projectIdentityCommand(name string) *urfave.Command {
 	flags := append(daemonFlags(false), &urfave.StringFlag{Name: "project", Usage: "Destination project directory or manifest"}, &urfave.StringFlag{Name: "config", Usage: "Machine configuration for selected destination scenes"}, &urfave.StringFlag{Name: "project-id", Usage: "Exact retained shared-project ID"}, &urfave.StringFlag{Name: "checkout-id", Usage: "Exact retained checkout registration ID"})
+	if name == "diagnose" {
+		flags = append(flags, &urfave.StringFlag{Name: "section", Value: "all", Usage: "Bounded detail: all, candidates, blockers, consumers or history"}, &urfave.IntFlag{Name: "limit", Value: 20, Usage: "Maximum entries per page (1–100)"}, &urfave.StringFlag{Name: "cursor", Usage: "Continue an unchanged diagnosis query"})
+	}
 	if name == "reassociate" {
 		flags = append(flags, &urfave.StringFlag{Name: "fresh-identity-at", Usage: "Exact checkout path receiving fresh markers; preview first, then apply with its digest"})
 		flags = append(flags, &urfave.BoolFlag{Name: "apply", Usage: "Explicitly apply the acknowledged preview after consumers stop"}, &urfave.StringFlag{Name: "preview", Usage: "Exact digest from a fresh read-only preview"})
 	}
-	return &urfave.Command{Name: name, ArgsUsage: " ", Usage: "Diagnose retained identity and preview explicit reassociation", Description: "Without --apply, read identities and blockers without mutation. Reassociation preserves service/instance IDs, data, credentials and allocations; all affected consumers must be stopped. Checkout-only repair omits --project-id; retained shared obligations still require it. Use --fresh-identity-at PATH to select the duplicate path receiving fresh IDs. Private setup is a separate prerequisite for starts; marker publication remains staged. Fresh-only executable or nondefault working-directory relocation can block repair.\nExamples:\n  backlot project diagnose --project PATH\n  backlot project reassociate --project PATH --project-id PROJECT_ID --checkout-id CHECKOUT_ID\n  backlot project reassociate --project PATH --project-id PROJECT_ID --checkout-id CHECKOUT_ID --apply --preview DIGEST", Flags: flags, Action: func(ctx context.Context, c *urfave.Command) error {
+	return &urfave.Command{Name: name, ArgsUsage: " ", Usage: "Diagnose retained identity and preview explicit reassociation", Description: "Diagnose returns bounded repair advice; use --section candidates for exact retained IDs and preview commands, --section blockers for remedies, or --section history for settled records. Continue with --cursor and the same selectors. No private state-file inspection is needed. Without --apply, reassociate reads identities and blockers without mutation. Reassociation preserves service/instance IDs, data, credentials and allocations; all affected consumers must be stopped. Checkout-only repair omits --project-id; retained shared obligations still require it. Use --fresh-identity-at PATH to select the duplicate path receiving fresh IDs. Private setup is a separate prerequisite for starts; marker publication remains staged. Fresh-only executable or nondefault working-directory relocation can block repair.\nExamples:\n  backlot project diagnose --project PATH\n  backlot project reassociate --project PATH --project-id PROJECT_ID --checkout-id CHECKOUT_ID\n  backlot project reassociate --project PATH --project-id PROJECT_ID --checkout-id CHECKOUT_ID --apply --preview DIGEST", Flags: flags, Action: func(ctx context.Context, c *urfave.Command) error {
 		if c.Args().Len() != 0 {
 			return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "project identity commands take flags only"})
 		}
@@ -66,6 +69,20 @@ func projectIdentityCommand(name string) *urfave.Command {
 			return output(c, nil, err)
 		}
 		defer client.Close()
+		if name == "diagnose" {
+			q := v1.DiagnosisRequest{Selection: request, Section: c.String("section"), Limit: c.Int("limit"), Cursor: c.String("cursor")}
+			if c.IsSet("limit") && q.Limit == 0 {
+				return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "limit must be from 1 to 100"})
+			}
+			if q.Validate() != nil {
+				return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "use a valid diagnosis section, limit from 1 to 100 and read-only selectors"})
+			}
+			response, err := client.Diagnose(ctx, q)
+			if err != nil || c.Bool("json") {
+				return output(c, response, err)
+			}
+			return diagnosisOutput(c, response)
+		}
 		response, err := client.Reassociate(ctx, request)
 		if err == nil && name == "reassociate" && !request.Apply && request.FreshIdentityAt == "" && !c.Bool("json") && term.IsTerminal(int(os.Stdin.Fd())) && response.Registration != nil && len(response.Registration.Conflicts) > 0 {
 			conflict := response.Registration.Conflicts[0]

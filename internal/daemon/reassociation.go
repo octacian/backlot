@@ -45,6 +45,11 @@ func observation(path string) v1.FilesystemObservation {
 	return out
 }
 func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.ReassociationResponse, previewErr error) {
+	return s.projectPreviewDetails(request, nil)
+}
+
+// projectPreviewDetails shares repair checks with diagnosis without changing the wire preview.
+func (s *service) projectPreviewDetails(request v1.ReassociationRequest, issues *[]recoveryIssue) (result v1.ReassociationResponse, previewErr error) {
 	key := s.repairKeyBytes()
 	currentBoot, _ := native.CurrentBoot()
 	unjoined := s.repairUnjoinedOwners()
@@ -96,7 +101,12 @@ func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.Rea
 	}
 	freshness := hmac.New(sha256.New, key)
 	_, _ = freshness.Write(data)
-	block := func(message string) { result.Blockers = append(result.Blockers, message) }
+	block := func(code, message, instance string) {
+		result.Blockers = append(result.Blockers, message)
+		if issues != nil {
+			*issues = append(*issues, recoveryIssue{Code: code, Message: message, InstanceID: instance, CheckoutID: request.CheckoutID, ProjectID: request.ProjectID})
+		}
+	}
 	var selected projectBinding
 	var selectedOrigin sharedProjectIdentity
 	commonAffected := map[string]bool{}
@@ -112,10 +122,10 @@ func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.Rea
 			}
 		}
 		if tx.Bucket([]byte("shared_projects")).Get([]byte(result.Current.ID)) != nil && result.Current.ID != request.ProjectID || foreignOrigin(tx, "shared_paths", sharedPath(result.Current), request.ProjectID) {
-			block("destination is another retained shared-project origin; ownership remains reserved")
+			block("reserved_project_origin", "destination is another retained shared-project origin; ownership remains reserved", "")
 		}
 		if tx.Bucket([]byte("checkouts")).Get([]byte(result.Checkout.ID)) != nil && result.Checkout.ID != request.CheckoutID || foreignOrigin(tx, "paths", result.Checkout.Path, request.CheckoutID) {
-			block("destination is another retained checkout origin; ownership remains reserved")
+			block("reserved_checkout_origin", "destination is another retained checkout origin; ownership remains reserved", "")
 		}
 		if err := tx.Bucket([]byte("project_bindings")).ForEach(func(k, d []byte) error {
 			b, e := readProjectBinding(tx, string(k))
@@ -132,19 +142,19 @@ func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.Rea
 				selectedOrigin = origin
 			}
 			if string(k) != request.ProjectID && (b.Current.ID == result.Current.ID || sharedPath(b.Current) == sharedPath(result.Current)) {
-				block("destination belongs to another retained shared project")
+				block("project_conflict", "destination belongs to another retained shared project", "")
 			}
 			return nil
 		}); err != nil {
 			return err
 		}
 		if request.ProjectID != "" && selectedOrigin.ID == "" {
-			block("selected retained project not found")
+			block("project_not_found", "selected retained project not found", "")
 		} else if request.ProjectID != "" && (selectedOrigin.Project != result.Current.Project || selectedOrigin.Relative != result.Current.Relative) {
-			block("declared project or relative location differs; repair cannot rename projects")
+			block("project_location_changed", "declared project or relative location differs; repair cannot rename projects", "")
 		}
 		if request.CheckoutID == "" {
-			block("select exact retained checkout registration for repair")
+			block("checkout_required", "select exact retained checkout registration for repair", "")
 		}
 		if request.CheckoutID != "" {
 			if b, e := readCheckoutBinding(tx, request.CheckoutID); e == nil && b.Current.Registration.CommonID != "" && (b.Current.Registration.CommonPath != location.Common || b.Current.Registration.CommonID != result.Checkout.Registration.CommonID) {
@@ -165,7 +175,7 @@ func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.Rea
 				return e
 			}
 			if string(k) != request.CheckoutID && (cb.Current.ID == result.Checkout.ID || cb.Current.Path == result.Checkout.Path) {
-				block("destination belongs to another retained checkout")
+				block("checkout_conflict", "destination belongs to another retained checkout", "")
 			}
 			return nil
 		}); err != nil {
@@ -176,7 +186,7 @@ func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.Rea
 		sharedChange := selectedOrigin.ID != "" && !sameSharedBinding(selected.Current, result.Current)
 		if request.CheckoutID != "" {
 			if err := validateRepairOwners(tx, request.ProjectID, request.CheckoutID); err != nil {
-				block("selected project/checkout/allocation associations are incompatible or unproven; independent retained owners cannot merge")
+				block("owner_incompatible", "selected project/checkout/allocation associations are incompatible or unproven; independent retained owners cannot merge", "")
 			}
 		}
 		if err := tx.Bucket([]byte("instances")).ForEach(func(k, d []byte) error {
@@ -190,7 +200,7 @@ func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.Rea
 			}
 			chosen := checkoutParent(r.Instance) == request.CheckoutID
 			if sharedChange && len(owners) == 0 && len(r.Instance.Plan.SharedServices) > 0 && r.Instance.Plan.Project == selectedOrigin.Project {
-				block("retained consumer shared association is unproven; cannot safely scope repair: " + string(k))
+				block("shared_owner_unproven", "retained consumer shared association is unproven; cannot safely scope repair: "+string(k), string(k))
 				affected[string(k)] = true
 			}
 			if chosen || commonAffected[checkoutParent(r.Instance)] || sharedChange && owners[request.ProjectID] || request.ProjectID == "" && request.CheckoutID == "" {
@@ -264,14 +274,21 @@ func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.Rea
 			result.Instances = append(result.Instances, v1.ReassociationInstance{RecordedFilesystemState: "unrecorded", ID: i.ID, Scene: i.Plan.Scene, Status: i.Status, Recorded: i.Checkout, Association: *i.Association, Selected: chosen})
 			_, _ = freshness.Write(d)
 			if unjoined[i.ID] {
-				block("affected consumer " + i.ID + " must be stopped/joined with verified cleanup")
+				block("consumer_unjoined", "affected consumer "+i.ID+" must be stopped/joined with verified cleanup", i.ID)
 			}
 			blockers, e := repairConsumerBlockers(tx, r, currentBoot)
 			if e != nil {
 				return e
 			}
-			for _, message := range blockers {
-				block(message)
+			result.Blockers = append(result.Blockers, blockers...)
+			if issues != nil && len(blockers) > 0 {
+				full, e := consumerEligibilityFacts(tx, r, currentBoot)
+				if e != nil {
+					return e
+				}
+				for _, b := range full.Blockers {
+					*issues = append(*issues, recoveryIssue{Code: b.Code, Component: b.Component, Message: "Consumer requires verified stop/join and cleanup", InstanceID: b.InstanceID, CheckoutID: checkoutParent(i), ProjectID: request.ProjectID})
+				}
 			}
 			if raw := tx.Bucket([]byte("runtime")).Get(k); raw != nil {
 				_, _ = freshness.Write(raw)
@@ -283,7 +300,7 @@ func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.Rea
 		if request.CheckoutID != "" {
 			cb, e := readCheckoutBinding(tx, request.CheckoutID)
 			if e != nil {
-				block("selected retained checkout not found")
+				block("checkout_not_found", "selected retained checkout not found", "")
 			} else {
 				result.Changes = append(result.Changes, fmt.Sprintf("checkout %s: %s -> %s; per-worktree Git directory %s -> %s", request.CheckoutID, cb.Current.Path, result.Checkout.Path, cb.Current.GitDirectory, result.Checkout.GitDirectory))
 			}
@@ -297,7 +314,7 @@ func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.Rea
 	if err != nil {
 		return result, err
 	}
-	if err := s.validateRepairSelection(source, m, &result, freshness); err != nil {
+	if err := s.validateRepairSelection(source, m, &result, freshness, issues); err != nil {
 		return result, err
 	}
 	s.mu.Lock()
@@ -306,11 +323,11 @@ func (s *service) projectPreview(request v1.ReassociationRequest) (result v1.Rea
 			select {
 			case <-entry.done:
 			default:
-				block("affected execution owner remains unjoined: " + i.ID)
+				block("execution_unjoined", "affected execution owner remains unjoined: "+i.ID, i.ID)
 			}
 		}
 		if s.expiryWorkers[i.ID] != nil {
-			block("affected expiry owner remains unjoined: " + i.ID)
+			block("expiry_unjoined", "affected expiry owner remains unjoined: "+i.ID, i.ID)
 		}
 	}
 	s.mu.Unlock()
@@ -580,29 +597,34 @@ func repairConsumerBlockers(tx *bolt.Tx, r record, boot string) ([]string, error
 }
 
 // validateRepairSelection shares selected retained-scene compatibility outside database transactions.
-func (s *service) validateRepairSelection(source plan.Source, m v1.Manifest, result *v1.ReassociationResponse, freshness hashpkg.Hash) error {
+func (s *service) validateRepairSelection(source plan.Source, m v1.Manifest, result *v1.ReassociationResponse, freshness hashpkg.Hash, issues *[]recoveryIssue) error {
 	request := result.Request
-	block := func(message string) { result.Blockers = append(result.Blockers, message) }
+	block := func(code, message, instance string) {
+		result.Blockers = append(result.Blockers, message)
+		if issues != nil {
+			*issues = append(*issues, recoveryIssue{Code: code, Message: message, InstanceID: instance, CheckoutID: request.CheckoutID, ProjectID: request.ProjectID})
+		}
+	}
 	opRoot, err := projectconfig.RootAt(source.CheckoutPath, request.RegistryRoot)
 	if err != nil {
-		block("operation private registry is unsafe or unavailable")
+		block("registry_unavailable", "operation private registry is unsafe or unavailable", "")
 	}
 	runtimeRoot, rootErr := projectconfig.Root(source.CheckoutPath)
 	if rootErr != nil {
-		block("runtime private registry is unsafe or unavailable")
+		block("runtime_registry_unavailable", "runtime private registry is unsafe or unavailable", "")
 	}
 	if opRoot != "" {
 		result.Request.RegistryRoot = opRoot
 	}
 	if _, e := os.Lstat(opRoot); e == nil {
 		if e := localipc.Directory(opRoot, false); e != nil {
-			block("private registry directory must be owned/private for publication locking")
+			block("registry_permissions", "private registry directory must be owned/private for publication locking", "")
 		}
 	}
 	result.Private.OperationRoot = opRoot
 	result.Private.RuntimeRoot = runtimeRoot
 	if opRoot != runtimeRoot {
-		block("operation and daemon runtime registry roots differ; align daemon selection and take a fresh preview")
+		block("registry_mismatch", "operation and daemon runtime registry roots differ; align daemon selection and take a fresh preview", "")
 	}
 	selection, selectErr := projectconfig.SelectAt(source.ProjectPath, source.CheckoutPath, source.ManifestPath, request.RegistryRoot, false)
 	if selectErr == nil {
@@ -618,12 +640,12 @@ func (s *service) validateRepairSelection(source plan.Source, m v1.Manifest, res
 		result.Private.GenerationPath = ""
 	}
 	if selectErr != nil {
-		block("private association unavailable; use project setup --project " + source.ProjectPath + " --reassociate --from FILE with explicit values, then take a fresh preview")
+		block("private_setup_required", "private association unavailable; use project setup --project "+source.ProjectPath+" --reassociate --from FILE with explicit values, then take a fresh preview", "")
 	}
 	if raw, e := selection.Freshness(); e == nil {
 		_, _ = freshness.Write(raw)
 	} else {
-		block("private source unavailable")
+		block("private_source_unavailable", "private source unavailable", "")
 	}
 	if selectErr == nil && opRoot == runtimeRoot {
 		for _, i := range result.Instances {
@@ -632,14 +654,14 @@ func (s *service) validateRepairSelection(source plan.Source, m v1.Manifest, res
 				return e
 			}
 			if i.Selected && (recorded.Plan.Project != m.Project || filepath.Clean(associatedProject(recorded)) != filepath.Join(recorded.Association.Checkout.Path, result.Current.Relative) || filepath.Base(recorded.Plan.ManifestPath) != filepath.Base(source.ManifestPath)) {
-				block("selected checkout project/manifest association differs; unchanged relative locations required")
+				block("manifest_location_changed", "selected checkout project/manifest association differs; unchanged relative locations required", i.ID)
 			}
 			if !i.Selected || i.Status == v1.Destroyed || recorded.Task != nil {
 				continue
 			}
 			snapshot, e := plan.Prepare(source, v1.PlanRequest{Scene: i.Scene, ProjectPath: source.ProjectPath, ConfigPath: request.ConfigPath})
 			if e != nil {
-				block("destination scene cannot compose safely: " + i.Scene)
+				block("scene_unavailable", "destination scene cannot compose safely: "+i.Scene, i.ID)
 				continue
 			}
 			old, e := s.store.snapshot(i.ID)
@@ -647,7 +669,7 @@ func (s *service) validateRepairSelection(source plan.Source, m v1.Manifest, res
 				return e
 			}
 			if old.PrivateProvenance == nil {
-				block("recorded private provenance unavailable for " + i.Scene)
+				block("private_provenance_unavailable", "recorded private provenance unavailable for "+i.Scene, i.ID)
 			} else {
 				result.Private.RecordedAssociation = old.PrivateProvenance.Association
 				result.Private.RecordedGenerationPath = old.PrivateProvenance.Path
@@ -664,7 +686,7 @@ func (s *service) validateRepairSelection(source plan.Source, m v1.Manifest, res
 				}
 			}
 			if e = safeRestart(compatibleOld, compatibleNext); e != nil {
-				block("protected resource/input/initializer compatibility changed for " + i.Scene + "; resolved fresh-only executable or nondefault working-directory relocation is unsupported")
+				block("protected_compatibility", "protected resource/input/initializer compatibility changed for "+i.Scene+"; resolved fresh-only executable or nondefault working-directory relocation is unsupported", i.ID)
 			}
 			for _, service := range result.Services {
 				record, e := s.store.sharedService(service.ID)
@@ -679,7 +701,7 @@ func (s *service) validateRepairSelection(source plan.Source, m v1.Manifest, res
 					continue
 				} // Unselected peer declarations belong to their recorded branch.
 				if snapshot.Docker == nil || sharedDigest(declaration, snapshot.Docker.Endpoint) != record.Configuration {
-					block("shared declaration/provider differs from retained authority: " + record.Name)
+					block("shared_configuration_changed", "shared declaration/provider differs from retained authority: "+record.Name, i.ID)
 				}
 			}
 			raw, _ := json.Marshal(snapshot)
@@ -691,7 +713,7 @@ func (s *service) validateRepairSelection(source plan.Source, m v1.Manifest, res
 	if request.ConfigPath != "" {
 		raw, e := projectconfig.Read(request.ConfigPath)
 		if e != nil {
-			block("explicit machine source unavailable")
+			block("machine_source_unavailable", "explicit machine source unavailable", "")
 		} else {
 			_, _ = freshness.Write(raw)
 		}

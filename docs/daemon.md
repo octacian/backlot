@@ -617,6 +617,13 @@ requires dependent consumers independently settled too.
 
 ## Infrastructure API
 
+POST `/v1/projects/diagnose` accepts `DiagnosisRequest` and returns a bounded
+`DiagnosisResponse` without mutation. Its candidate and structured blocker pages
+are advice, never reassociation acknowledgements. The separate
+`/v1/projects/reassociate` preview/apply contract retains complete validation and
+locking scope. See [recovery diagnosis](cli.md#reassociate-retained-project-data)
+for paging, freshness, privacy and remedy semantics.
+
 POST `/v1/infra/start|status` uses named `InfraRequest`/`InfraResponse` contracts.
 POST `/v1/infra/stop` requires `infra-shutdown/v2` and a pre-effect reserved daemon
 generation/operation identity, then streams `InfraStopRecord` NDJSON. Cancellation

@@ -2,7 +2,7 @@
 title: "Allow explicit data deletion despite relinquished native survivors"
 date: 2026-12-07
 status: accepted
-implementation: not-started
+implementation: implemented
 summary: "Allow invocation-scoped acknowledgement of abandoned native writers during reset or destroy without claiming process absence."
 tags: [native, recovery, ownership]
 supersedes: [/docs/adr/20261020T001700474Z-recover-absent-native-sessions-without-cleanup-receipts.md, /docs/adr/20261021T002507834Z-allow-cooperative-native-process-groups-within-an-owned-session.md]
@@ -10,7 +10,7 @@ superseded_by: []
 related:
   - /docs/adr/20261201T093314092Z-retain-unacknowledged-docker-container-create-obligations.md
 tracking: ["https://github.com/octacian/backlot/issues/153"]
-implemented_by: []
+implemented_by: ["https://github.com/octacian/backlot/pull/207"]
 ---
 
 # Allow explicit data deletion despite relinquished native survivors

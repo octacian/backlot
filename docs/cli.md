@@ -462,6 +462,8 @@ backlot project reassociate --project /destination --project-id PROJECT_ID --che
 Diagnosis is a separate read-only query (`project-diagnosis/v1`), not repair consent.
 It shows related checkout candidates, match/conflict facts, exact read-only preview
 commands and blockers identifying the affected instance, scene and checkout. It
+offers copied-marker conflicts' exact `--fresh-identity-at` preview choices,
+explaining retained ownership and private setup before any explicit apply. It
 never reads out private input values or credentials. Use these public commands;
 agents should not inspect daemon databases or private registry files to recover.
 A new project with no retained candidates needs normal setup/start, not repair.

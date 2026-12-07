@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -110,6 +111,64 @@ func TestDiagnosisCandidatesAndPublicPreview(t *testing.T) {
 	q.Selection.CheckoutID = checkoutParent(f.instance)
 	_, err := f.s.diagnose(context.Background(), q)
 	code(t, err, "stale_cursor")
+}
+
+func TestDiagnosisCopiedMarkerResolutionPreviews(t *testing.T) {
+	f := newRepairFixture(t)
+	copyPath := filepath.Join(filepath.Dir(f.project), "copy")
+	if out, err := exec.Command("cp", "-R", f.project, copyPath).CombinedOutput(); err != nil {
+		t.Fatalf("copy: %v %s", err, out)
+	}
+	q := diagnosisQuery(f)
+	q.Selection.ProjectPath = copyPath
+	q.Section = "blockers"
+	q.Limit = 100
+	before := stateContents(t, f.s.store)
+	r := diagnosisPage(t, f, q)
+	choices := map[string]bool{}
+	for _, entry := range r.Entries {
+		if entry.Reason.Code != "registration_conflict" {
+			continue
+		}
+		if entry.Reason.Conflict == nil {
+			t.Fatal("registration path choices lost")
+		}
+		for _, action := range entry.Actions {
+			selection := q.Selection
+			for n, arg := range action.Args {
+				switch arg {
+				case "--fresh-identity-at":
+					selection.FreshIdentityAt = action.Args[n+1]
+				case "--checkout-id":
+					selection.CheckoutID = action.Args[n+1]
+				case "--project-id":
+					selection.ProjectID = action.Args[n+1]
+				case "--apply":
+					t.Fatal("diagnosis supplied mutation consent")
+				}
+			}
+			if selection.FreshIdentityAt == "" {
+				t.Fatal("conflict action repeats unresolved ordinary preview")
+			}
+			if selection.FreshIdentityAt == f.project && selection.CheckoutID != checkoutParent(f.instance) {
+				t.Fatal("original choice lost retained owner")
+			}
+			p, err := f.s.reassociate(context.Background(), selection)
+			if err != nil {
+				t.Fatal("returned resolution preview unusable", err)
+			}
+			if p.Applied || p.Request.FreshIdentityAt != selection.FreshIdentityAt {
+				t.Fatal("resolution preview changed selection or applied changes")
+			}
+			choices[selection.FreshIdentityAt] = true
+		}
+	}
+	if !choices[copyPath] || !choices[f.project] {
+		t.Fatal("both identity choices must be discoverable", choices)
+	}
+	if !reflect.DeepEqual(before, stateContents(t, f.s.store)) {
+		t.Fatal("resolution previews mutated retained state")
+	}
 }
 
 func TestDiagnosisNoCandidateAndCrossProjectPrivacy(t *testing.T) {

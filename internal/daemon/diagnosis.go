@@ -80,7 +80,7 @@ func (s *service) diagnose(ctx context.Context, q v1.DiagnosisRequest) (v1.Diagn
 		}
 		previews = append(previews, preview.Preview)
 		for _, conflict := range preview.Registration.Conflicts {
-			issues = append(issues, recoveryIssue{Code: "registration_conflict", Message: "Registration " + conflict.Role + " conflicts with retained path " + conflict.ClaimedPath, CheckoutID: conflict.CheckoutID, ProjectID: selection.ProjectID})
+			issues = append(issues, recoveryIssue{Code: "registration_conflict", Message: "Registration " + conflict.Role + " conflicts with retained path " + conflict.ClaimedPath, CheckoutID: conflict.CheckoutID, ProjectID: selection.ProjectID, Conflict: &conflict})
 		}
 		for _, issue := range issues {
 			issue.PreviewCheckoutID = selection.CheckoutID
@@ -375,7 +375,13 @@ func (s *service) recoveryAction(q v1.ReassociationRequest, purpose string, args
 	return v1.RecoveryAction{Purpose: purpose, Args: args, RegistryRoot: q.RegistryRoot}
 }
 func (s *service) recoveryPreviewAction(q v1.ReassociationRequest) v1.RecoveryAction {
-	args := []string{"project", "reassociate", "--project", q.ProjectPath, "--checkout-id", q.CheckoutID}
+	args := []string{"project", "reassociate", "--project", q.ProjectPath}
+	if q.CheckoutID != "" {
+		args = append(args, "--checkout-id", q.CheckoutID)
+	}
+	if q.FreshIdentityAt != "" {
+		args = append(args, "--fresh-identity-at", q.FreshIdentityAt)
+	}
 	if q.ProjectID != "" {
 		args = append(args, "--project-id", q.ProjectID)
 	}
@@ -386,6 +392,26 @@ func (s *service) recoveryPreviewAction(q v1.ReassociationRequest) v1.RecoveryAc
 }
 func (s *service) recoveryScopeActions(q v1.ReassociationRequest, issue recoveryIssue) []v1.RecoveryAction {
 	switch issue.Code {
+	case "registration_conflict":
+		if issue.Conflict == nil || issue.Conflict.Path == issue.Conflict.ClaimedPath {
+			return []v1.RecoveryAction{s.recoveryPreviewAction(q)}
+		}
+		conflict := issue.Conflict
+		copyChoice := q
+		copyChoice.FreshIdentityAt = conflict.Path
+		copyChoice.CheckoutID, copyChoice.ProjectID = "", ""
+		copyAction := s.recoveryPreviewAction(copyChoice)
+		copyAction.Purpose = "Preview fresh identity at the requesting path " + conflict.Path + "; the original keeps retained owners and private inputs. The copy needs explicit private setup. No change occurs until an explicit apply with this preview's digest."
+		actions := []v1.RecoveryAction{copyAction}
+		if conflict.ClaimedPath != conflict.Path {
+			originalChoice := q
+			originalChoice.FreshIdentityAt = conflict.ClaimedPath
+			originalChoice.CheckoutID = conflict.CheckoutID
+			originalAction := s.recoveryPreviewAction(originalChoice)
+			originalAction.Purpose = "Alternatively preview fresh identity at the retained path " + conflict.ClaimedPath + "; retained owners stay there, affected consumers must stop/join, and private setup must be reconciled afterward. The copy gets fresh owners and explicit private setup. Restore unavailable original metadata first; apply still requires explicit preview consent."
+			actions = append(actions, originalAction)
+		}
+		return actions
 	case "scene_unavailable", "manifest_location_changed", "shared_configuration_changed", "machine_source_unavailable", "registry_unavailable", "runtime_registry_unavailable", "registry_permissions", "registry_mismatch":
 		args := []string{"config", "show", "--project", q.ProjectPath}
 		if q.ConfigPath != "" {

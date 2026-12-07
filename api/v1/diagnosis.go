@@ -81,6 +81,8 @@ type RecoveryConsumer struct {
 
 // RecoveryReason is a controlled explanation from the repair checks.
 type RecoveryReason struct {
+	// Conflict preserves the exact registration role and path choices when applicable.
+	Conflict *RegistrationConflict `json:"conflict,omitempty"`
 	// PreviewCheckoutID identifies the candidate whose hypothetical repair produced this reason.
 	PreviewCheckoutID string `json:"preview_checkout_id,omitempty"`
 	// PreviewProjectID identifies that preview's shared owner when applicable.
@@ -182,6 +184,12 @@ func (r DiagnosisResponse) Validate() error {
 			}
 			for _, id := range []string{b.InstanceID, b.CheckoutID, b.ProjectID, b.PreviewCheckoutID, b.PreviewProjectID} {
 				if id != "" && !buildImageHex(id) {
+					return bad()
+				}
+			}
+			if b.Conflict != nil {
+				registration := RegistrationResult{State: "conflict", Conflicts: []RegistrationConflict{*b.Conflict}}
+				if b.Code != "registration_conflict" || registration.Validate() != nil {
 					return bad()
 				}
 			}

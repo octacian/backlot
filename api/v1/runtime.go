@@ -35,6 +35,35 @@ type NativeOwnershipWarning struct {
 	Message    string `json:"message"`
 }
 
+// NativeSurvivorAcknowledgement accepts data deletion despite the selected abandoned writers.
+// History is the complete observed warning snapshot, never process-absence evidence.
+type NativeSurvivorAcknowledgement struct {
+	// Attempt is the selected current attempt, preventing consent from moving to replacement work.
+	Attempt string `json:"attempt"`
+	// InstanceID names the exact recorded instance.
+	InstanceID string `json:"instance_id"`
+	// History is the complete native-ownership warning snapshot observed before deletion.
+	History []NativeOwnershipWarning `json:"history"`
+}
+
+// Validate checks that acknowledgement names a recorded instance and nonempty history.
+func (a *NativeSurvivorAcknowledgement) Validate() error {
+	if a == nil {
+		return nil
+	}
+	attempt, attemptErr := hex.DecodeString(a.Attempt)
+	decoded, err := hex.DecodeString(a.InstanceID)
+	if err != nil || len(decoded) != 32 || strings.ToLower(a.InstanceID) != a.InstanceID || attemptErr != nil || len(attempt) != 32 || strings.ToLower(a.Attempt) != a.Attempt || len(a.History) == 0 {
+		return &PlanError{Code: "invalid_request", Message: "native survivor acknowledgement requires an instance and observed abandonment history"}
+	}
+	for _, h := range a.History {
+		if h.RecordedAt == "" || h.Message == "" {
+			return &PlanError{Code: "invalid_request", Message: "native survivor acknowledgement history is incomplete"}
+		}
+	}
+	return nil
+}
+
 // ExecutionOptions contains Go durations; omitted fields use documented defaults.
 // Zero execution deadlines are unlimited; zero stop grace escalates immediately.
 type ExecutionOptions struct {
@@ -46,6 +75,8 @@ type ExecutionOptions struct {
 
 // RunRequest starts or explicitly restarts a validated scene.
 type RunRequest struct {
+	// AcknowledgeNativeSurvivors authorizes only explicit reset data deletion.
+	AcknowledgeNativeSurvivors *NativeSurvivorAcknowledgement `json:"acknowledge_native_survivors,omitempty"`
 	// Control binds explicit command intent independently of its HTTP observer.
 	Control *LifecycleIdentity `json:"control,omitempty"`
 	// Target selects a recorded named scene for restart/reset only.

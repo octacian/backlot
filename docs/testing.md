@@ -227,6 +227,13 @@ builds and executes a separate CLI/guardian binary; changes to that subprocess's
 private helper code may leave the parent test binary unchanged, so cached results
 cannot validate the current runtime. `make check` and CI execute this suite fresh.
 
+`TestNativeSurvivorAcknowledgementRuntime` exercises the real CLI, daemon and
+native guardian-loss path: ordinary deletion refusal, explicit reset, stale consent
+rejection and fresh acknowledged destroy. It protects destructive authorization
+and replacement-work isolation; store tests alone cannot prove request capture and
+propagation. Its focused run takes roughly 20 seconds including the race-built CLI.
+It uses only private owned fixtures and requires no provider opt-in.
+
 Crash fixtures must retain cleanup before fault injection. Signals may target
 unreaped direct children through their retained process handles, or an
 individually authenticated live fixture may signal itself or its own supervised

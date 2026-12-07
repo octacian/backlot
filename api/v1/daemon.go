@@ -88,6 +88,8 @@ type Instance struct {
 // InstanceResponse returns redacted metadata and explicit snapshot drift.
 // LeaseToken appears only on initial disposable preparation, never inspection.
 type InstanceResponse struct {
+	// NativeSurvivorsAcknowledged reports invocation consent, never verified absence or a reusable grant.
+	NativeSurvivorsAcknowledged bool `json:"native_survivors_acknowledged,omitempty"`
 	// Error marks CLI presentation of a last observed snapshot, never durable state.
 	Error          *PlanError      `json:"error,omitempty"`
 	Attachment     *Attachment     `json:"attachment,omitempty"`
@@ -142,6 +144,8 @@ const DestroyContract = "erase-attempt-history/v1"
 // DestroyRequest acknowledges erasure and authorizes explicit cleanup.
 // Force waives shared-resource ownership proof only for this invocation.
 type DestroyRequest struct {
+	// AcknowledgeNativeSurvivors accepts abandoned-writer data risk for this invocation only.
+	AcknowledgeNativeSurvivors *NativeSurvivorAcknowledgement `json:"acknowledge_native_survivors,omitempty"`
 	// Control binds explicit intent to this destructive lifecycle command.
 	Control *LifecycleIdentity `json:"control,omitempty"`
 	// AcknowledgeUnknownContainerCreates asserts original Engine requests were externally quiesced; an incorrect assertion risks survivors and data loss.

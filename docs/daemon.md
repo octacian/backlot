@@ -570,7 +570,12 @@ ordinary restart. Force attempts normal cleanup, then relinquishes only the sele
 native claims: **unknown survivors may still run/write**. The CLI selects the current
 attempt; API callers retain its `expected_attempt` through retries. Stale requests
 fail before cleanup. Force is limited to stop; non-native fences and independent
-absence proof before later data removal still apply. Private history and safe warnings survive replacement; see
+absence proof before later data removal still apply by default. For deliberate
+recovery without reboot, reset/destroy accept invocation-scoped
+`--acknowledge-native-survivors` after explicit relinquishment. This accepts
+surviving-writer data risk without establishing absence or successful cleanup;
+see the [deletion acknowledgement contract](cli.md#native-survivor-data-recovery).
+Private history and safe warnings survive replacement; see
 [evidence semantics](evidence.md#investigation-and-destruction),
 [gateway recovery](https.md#managed-gateway-recovery) and the
 [decision rationale](adr/20261020T001700474Z-recover-absent-native-sessions-without-cleanup-receipts.md).

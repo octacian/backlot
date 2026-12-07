@@ -583,9 +583,34 @@ This option applies only to exact-ID destroy, never stop, named scenes or batch
 cleanup. Ordinary cleanup retains unresolved obligations for later retry, including
 after daemon restart. Existing `--force` does not grant this authority.
 
+<a id="native-survivor-data-recovery"></a>
+
+`reset --acknowledge-native-survivors ID` and
+`destroy --acknowledge-native-survivors ID` accept data deletion despite previously
+relinquished native writers. Named `scene reset` and `scene destroy` also accept
+this flag. First use explicit native force-stop; the deletion flag does not
+relinquish active native ownership. **Surviving writers may corrupt deleted or
+replacement data.** Backlot does not verify that you stopped them. The flag is the
+acknowledgement, with no second prompt.
+
+The CLI captures the selected instance, current attempt and complete abandonment
+warning history once. The daemon checks them under the instance mutation lock;
+stale consent returns `conflict` without refreshing it. API callers supply the
+same snapshot in `acknowledge_native_survivors` on `RunRequest` (reset only) or
+`DestroyRequest`. Empty history is `invalid_request`. Consent applies only to
+that invocation: partial cleanup or another reset/destroy needs fresh consent.
+Reset starts replacement work without carrying deletion authority into it.
+Successful responses report `native_survivors_acknowledged: true`, meaning accepted
+risk, never verified process absence. Ordinary status does not report a reusable
+grant. Native warnings and original cleanup/collection observations remain;
+successful destroy still erases history. Independent container, dependency,
+shared-resource and ownership checks remain enforced. Unresolved failures return
+nonzero and retain remaining resources; cancellation does not undo completed deletion.
+
 `stop --force ID` and `gateway stop --force` can relinquish unresolved native
 claims with survivor risk. `destroy --force ID` and `shared destroy --force SERVICE_ID`
-waive shared ownership proof only; consumer/native/private-resource fences remain.
+waive shared ownership proof only; consumer/native/private-resource fences remain
+unless separately authorized by their dedicated acknowledgement.
 These are distinct recovery decisions, not general cleanup bypasses. Read
 [native recovery](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/daemon.md#native-execution) and [shared force cleanup](containers.md#explicit-operator-force-cleanup)
 before use. Normal cleanup always uses authenticated recorded ownership.

@@ -96,6 +96,11 @@ func output(c *urfave.Command, value any, err error) error {
 	case v1.DaemonStatusResponse:
 		_, err = fmt.Fprintf(c.Writer, "Daemon %s (API %s, state %d, PID %d)\n", result.Status, result.APIVersion, result.StateVersion, result.PID)
 	case v1.InstanceResponse:
+		if result.NativeSurvivorsAcknowledged {
+			if _, err = fmt.Fprintln(c.ErrWriter, "Warning: Data deletion accepted despite abandoned native writers; process absence and cleanup were not verified."); err != nil {
+				return err
+			}
+		}
 		if result.Error != nil {
 			if _, err = fmt.Fprintln(c.ErrWriter, result.Error); err != nil {
 				return err

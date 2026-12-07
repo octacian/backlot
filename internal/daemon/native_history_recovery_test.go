@@ -473,7 +473,7 @@ func TestNativeRecoveryRetainsObservations(t *testing.T) {
 			}
 			assertDoctorCheck(t, doctor, "consumer_settlement", v1.DoctorOK)
 			assertDoctorCheck(t, doctor, "native_cleanup", v1.DoctorFailed)
-			exported, err := h.cli.Export(context.Background(), v1.ExportRequest{APIVersion: v1.Version, InstanceID: id, Output: filepath.Join(t.TempDir(), "bundle"), AllowPartial: true})
+			exported, err := h.cli.Export(context.Background(), v1.ExportRequest{APIVersion: v1.Version, InstanceID: id, Output: filepath.Join(privateExportParent(t), "bundle"), AllowPartial: true})
 			if err != nil || !exported.Published || exported.Result.Settlement == nil || exported.Result.Settlement.State != v1.ConsumerSettled || len(exported.Result.NativeCleanup) != 1 || exported.Result.NativeCleanup[0] != observation {
 				t.Fatal("strict export lost independent release/history", err)
 			}

@@ -388,7 +388,8 @@ func (s *store) recoverExecutionContext(ctx context.Context, id string, cause v1
 		}
 	}
 	currentContainers := slices.ContainsFunc(g.Containers, func(c ownedResource) bool { return c.Attempt == result.Attempt })
-	proofMissing := r.Attempt != result.Attempt || (!released && !emptyVerified && !r.NativeNotStarted && !pendingAbsent && !r.GatewayOnlyCleanup && len(r.Groups) == 0 && !currentContainers)
+	abandoned := relinquishedAttempt(ctx, instance, r)
+	proofMissing := !abandoned && (r.Attempt != result.Attempt || (!released && !emptyVerified && !r.NativeNotStarted && !pendingAbsent && !r.GatewayOnlyCleanup && len(r.Groups) == 0 && !currentContainers))
 	if proofMissing {
 		cleanup = errors.Join(cleanup, problem("cleanup_failed", "native guardian ownership effect is absent or mismatched; preserve uncertain processes and inspect private state"))
 	}
@@ -474,7 +475,8 @@ func (s *store) recoverExecutionContext(ctx context.Context, id string, cause v1
 	if err := s.saveRuntime(id, r); err != nil {
 		return err
 	}
-	if cleanup == nil && nativeReleased && consumerProof && !released {
+	// authz: deletion consent cannot manufacture a durable verified-release receipt.
+	if cleanup == nil && nativeReleased && consumerProof && !released && !nativeDeletionAcknowledged(ctx, id) {
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		cleanup = s.recordConsumerRelease(ctx, id, r, cause, pendingAbsent || emptyVerified)
 		cancel()

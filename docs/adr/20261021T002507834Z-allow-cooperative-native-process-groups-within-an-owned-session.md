@@ -6,7 +6,7 @@ implementation: implemented
 summary: 'Allow ordinary native watchers to create process groups inside a live guardian-owned session, with bounded identity-safe cleanup and explicit residual-process risk.'
 tags: [native, lifecycle, ownership, watchers, macos, linux]
 supersedes: [/docs/adr/20261021T001732173Z-register-private-project-configuration.md]
-superseded_by: [/docs/adr/20261022T195459793Z-authorize-declared-sensitive-startup-details-for-persistent-scenes.md, /docs/adr/20261022T201438827Z-retain-cumulative-daemon-state-migrations-from-version-9.md]
+superseded_by: [/docs/adr/20261022T195459793Z-authorize-declared-sensitive-startup-details-for-persistent-scenes.md, /docs/adr/20261022T201438827Z-retain-cumulative-daemon-state-migrations-from-version-9.md, /docs/adr/20261207T214531116Z-allow-explicit-data-deletion-despite-relinquished-native-survivors.md]
 related: []
 tracking: ["https://github.com/octacian/backlot/issues/49"]
 implemented_by: ["https://github.com/octacian/backlot/commit/b041400c864a237b30e2d6e34435b615acd031bb"]
@@ -68,3 +68,7 @@ need a new containment/recovery decision.
 
 [Native execution](/docs/daemon.md#native-execution),
 [kernel identity adapters](/internal/native/procidentity/identity.go).
+
+The [explicit native-survivor deletion decision](/docs/adr/20261207T214531116Z-allow-explicit-data-deletion-despite-relinquished-native-survivors.md)
+replaces mandatory independent absence proof only for explicitly acknowledged
+reset/destroy. Other supervision, recovery and waiver guarantees remain in force.

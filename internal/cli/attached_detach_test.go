@@ -86,6 +86,7 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 			var stops, releases, logs, releaseStage atomic.Int32
 			signals := make(chan os.Signal, 2)
 			cancelReplied := make(chan struct{})
+			readyLogs, startupReaderStopped := make(chan struct{}), make(chan struct{})
 			var out detachFaultWriter
 			listener, err := net.Listen("unix", daemon.SocketPath(root))
 			if err != nil {
@@ -118,6 +119,12 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 					releases.Add(1)
 					releaseStage.Store(1)
 					if fault == "split-stderr-backpressure" {
+						select {
+						case <-startupReaderStopped:
+						default:
+							t.Error("saturation raced the startup reader")
+							return
+						}
 						if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
 							t.Error(err)
 							return
@@ -171,6 +178,16 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 					}
 					n := logs.Add(1)
 					if n == 2 {
+						if fault == "split-stderr-backpressure" {
+							// This request follows validated ready publication. Do not
+							// inject d until the sole startup reader has finished.
+							close(readyLogs)
+							select {
+							case <-startupReaderStopped:
+							case <-r.Context().Done():
+								return
+							}
+						}
 						key := "d"
 						if fault == "input-eof" {
 							key = "\x04"
@@ -181,7 +198,7 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 						}
 					}
 					page := v1.LogsResponse{APIVersion: v1.Version, NextOffset: query.Offset, Records: []v1.LogRecord{}}
-					if n <= 2 {
+					if n <= 2 && (fault != "split-stderr-backpressure" || n != 2) {
 						page.NextOffset++
 						page.Records = []v1.LogRecord{{InstanceID: id, Attempt: attempt, Component: "server", Stream: "stdout", Time: time.Now().UTC().Format(time.RFC3339Nano), Message: "owned log"}}
 					}
@@ -211,12 +228,65 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 				defer func() { os.Stdin = original }()
 				command.Writer = slave
 				result := make(chan error, 1)
+				guard := time.NewTimer(10 * time.Second)
+				defer guard.Stop()
 				go func() { result <- command.Run(context.Background(), []string{"attached", "--attached"}) }()
-				blocked := false
-				select {
-				case err = <-result:
-				case <-time.After(10 * time.Second):
-					blocked = true
+				finished := false
+				// Startup output may exceed Darwin's PTY queue. The second Logs
+				// handler waits at a ready boundary while this synchronous reader
+				// empties startup output, then permanently relinquishes the master.
+				startupErr := func() error {
+					var startup bytes.Buffer
+					ready := false
+					for {
+						select {
+						case <-guard.C:
+							return errors.New("startup did not reach validated ready boundary")
+						case err = <-result:
+							finished = true
+							return errors.New("command ended before validated ready boundary")
+						default:
+						}
+						select {
+						case <-readyLogs:
+							ready = true
+						default:
+						}
+						poll := []unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}
+						if _, pollErr := unix.Poll(poll, 50); pollErr != nil {
+							if errors.Is(pollErr, unix.EINTR) {
+								continue
+							}
+							return pollErr
+						}
+						if poll[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
+							return io.EOF
+						}
+						if poll[0].Revents&unix.POLLIN != 0 {
+							var data [8192]byte
+							n, readErr := unix.Read(int(master.Fd()), data[:])
+							if readErr != nil {
+								return readErr
+							}
+							_, _ = startup.Write(data[:n])
+						} else if ready {
+							if !strings.Contains(strings.ReplaceAll(startup.String(), "\r", ""), "Instance "+id+": ready\n") {
+								return errors.New("validated ready output omitted accepted instance")
+							}
+							return nil
+						}
+					}
+				}()
+				close(startupReaderStopped)
+				blocked := startupErr != nil && !finished
+				if !blocked && !finished {
+					select {
+					case err = <-result:
+					case <-guard.C:
+						blocked = true
+					}
+				}
+				if blocked {
 					// Capture the blocked path before draining can hide it. Stage:
 					// 1 entered release, 2 saturated, 3 flags restored, 4 encoded reply.
 					var stacks [64 << 10]byte
@@ -253,6 +323,9 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 				if stateErr != nil || flagErr != nil || !reflect.DeepEqual(before, after) || afterFlags != flags {
 					t.Fatal("split terminal input/descriptor state not restored", stateErr, flagErr, flags, afterFlags)
 				}
+				if startupErr != nil {
+					t.Fatal("split terminal startup failed before release", startupErr)
+				}
 				if blocked {
 					t.Fatal("acknowledged detach blocked on split terminal summary until output was drained")
 				}
@@ -275,8 +348,11 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 			if fault == "summary-output" && !errors.Is(err, io.ErrClosedPipe) {
 				t.Fatal("lost output failure", err)
 			}
-			if fault == "split-stderr-backpressure" && !errors.Is(err, unix.EAGAIN) {
-				t.Fatal("full terminal did not report bounded output failure", err)
+			if fault == "split-stderr-backpressure" {
+				var released *releasedOutputError
+				if !errors.As(err, &released) || !errors.Is(err, unix.EAGAIN) || releaseStage.Load() != 4 {
+					t.Fatal("full terminal did not report acknowledged bounded output failure", releaseStage.Load(), err)
+				}
 			}
 			if fault == "known-failure" {
 				var exit *ExitError

@@ -3,7 +3,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
 	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/daemon"
@@ -40,9 +39,9 @@ func sceneDiscoveryCommands() []*urfave.Command {
 				for _, s := range r.Scenes {
 					var err error
 					if c.Bool("verbose") {
-						_, err = fmt.Fprintf(c.Writer, "%s  %s  %d components  terminal=%s  publication=%t\n", s.Name, s.Lifetime, s.ComponentCount, s.TerminalJob, s.Publication)
+						_, err = humanPrintf(c.Writer, "%s  %s  %d components  terminal=%s  publication=%t\n", s.Name, s.Lifetime, s.ComponentCount, s.TerminalJob, s.Publication)
 					} else {
-						_, err = fmt.Fprintf(c.Writer, "%s  %s  terminal=%s\n", s.Name, s.Lifetime, s.TerminalJob)
+						_, err = humanPrintf(c.Writer, "%s  %s  terminal=%s\n", s.Name, s.Lifetime, s.TerminalJob)
 					}
 					if err != nil {
 						return err

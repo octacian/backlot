@@ -51,9 +51,6 @@ func (w humanWriter) Write(p []byte) (int, error) {
 		lines[i] = terminalText(line)
 	}
 	text := strings.Join(lines, "\n")
-	if w.color && (strings.HasPrefix(text, "Instance ") || strings.HasPrefix(text, "STATUS ") || strings.HasPrefix(text, "COMPONENT ")) {
-		text = "\x1b[1m" + text + "\x1b[0m"
-	}
 	n, err := io.WriteString(w.writer, text)
 	if err == nil && n != len(text) {
 		err = io.ErrShortWrite
@@ -80,9 +77,8 @@ func terminalWidth(w io.Writer) int {
 }
 func humanOutputWriter(c *urfave.Command, w io.Writer) io.Writer {
 	if l, ok := w.(lifecycleWriter); ok {
-		if _, wrapped := l.writer.(humanWriter); wrapped {
-			return w
-		}
+		l.writer = humanOutputWriter(c, l.writer)
+		return l
 	}
 	if _, ok := w.(humanWriter); ok {
 		return w
@@ -113,7 +109,7 @@ func cellWidth(s string) int {
 }
 
 // summaryTable falls back to labelled rows rather than cutting identities or failures.
-func summaryTable(w io.Writer, headers []string, rows [][]string) error {
+func summaryTable(w io.Writer, headers []string, rows [][]humanSpan) error {
 	widths := make([]int, len(headers))
 	total := 0
 	for i, h := range headers {
@@ -121,7 +117,7 @@ func summaryTable(w io.Writer, headers []string, rows [][]string) error {
 	}
 	for _, row := range rows {
 		for i, s := range row {
-			widths[i] = max(widths[i], cellWidth(s))
+			widths[i] = max(widths[i], cellWidth(s.Text))
 		}
 	}
 	for _, n := range widths {
@@ -130,23 +126,27 @@ func summaryTable(w io.Writer, headers []string, rows [][]string) error {
 	if total > terminalWidth(w) {
 		for _, row := range rows {
 			for i, s := range row {
-				if _, err := fmt.Fprintf(w, "%s: %s\n", headers[i], s); err != nil {
+				if _, err := humanPrintf(w, "%s: %s\n", hLabel(headers[i]), s); err != nil {
 					return err
 				}
 			}
-			if _, err := fmt.Fprintln(w); err != nil {
+			if _, err := humanPrintln(w); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	for _, row := range append([][]string{headers}, rows...) {
+	heading := make([]humanSpan, len(headers))
+	for i, text := range headers {
+		heading[i] = hLabel(text)
+	}
+	for _, row := range append([][]humanSpan{heading}, rows...) {
 		for i, s := range row {
-			if _, err := fmt.Fprintf(w, "%s%s", s, strings.Repeat(" ", widths[i]-cellWidth(s)+2)); err != nil {
+			if _, err := humanPrintf(w, "%s%s", s, strings.Repeat(" ", widths[i]-cellWidth(s.Text)+2)); err != nil {
 				return err
 			}
 		}
-		if _, err := fmt.Fprintln(w); err != nil {
+		if _, err := humanPrintln(w); err != nil {
 			return err
 		}
 	}
@@ -178,9 +178,9 @@ func observedProgress(c *urfave.Command, instance v1.Instance, previous *string)
 	}
 	*previous = state
 	if !c.Bool("verbose") {
-		_, err := fmt.Fprintf(humanOutputWriter(c, c.ErrWriter), "Observed %s: %s\n", instance.ID, state)
+		_, err := humanPrintf(humanOutputWriter(c, c.ErrWriter), "Observed %s: %s\n", hID(instance.ID), hStatus(instance.Status))
 		return err
 	}
-	_, err := fmt.Fprintf(humanOutputWriter(c, c.ErrWriter), "Observed %s: %s (attempt %s)\n", instance.ID, state, startupAttempt(instance))
+	_, err := humanPrintf(humanOutputWriter(c, c.ErrWriter), "Observed %s: %s (attempt %s)\n", hID(instance.ID), hStatus(instance.Status), hID(startupAttempt(instance)))
 	return err
 }

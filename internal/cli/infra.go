@@ -114,11 +114,11 @@ func infraOutput(c *urfave.Command, r v1.InfraResponse) error {
 	if c.Bool("json") {
 		return json.NewEncoder(c.Writer).Encode(r)
 	}
-	if _, err := fmt.Fprintf(c.Writer, "Infrastructure %q: ready %t\nDaemon: %s (compatible API probe when running)\n", r.Directory, r.Ready, r.Daemon); err != nil {
+	if _, err := humanPrintf(c.Writer, "%s %q: ready %t\n%s %s (compatible API probe when running)\n", hLabel("Infrastructure"), r.Directory, r.Ready, hLabel("Daemon:"), r.Daemon); err != nil {
 		return err
 	}
 	if g := r.Gateway; g != nil {
-		if _, err := fmt.Fprintln(c.Writer, "Gateway observation: managed status probes listeners; external readiness unknown"); err != nil {
+		if _, err := humanPrintln(c.Writer, "Gateway observation: managed status probes listeners; external readiness unknown"); err != nil {
 			return err
 		}
 		if err := output(c, *g, nil); err != nil {
@@ -131,11 +131,11 @@ func infraOutput(c *urfave.Command, r v1.InfraResponse) error {
 		}
 	}
 	if r.Error != nil {
-		if _, err := fmt.Fprintln(c.Writer, r.Error); err != nil {
+		if _, err := humanPrintln(c.Writer, hFailure(r.Error)); err != nil {
 			return err
 		}
 	}
-	_, err := fmt.Fprintln(c.Writer, r.Guidance)
+	_, err := humanPrintln(c.Writer, r.Guidance)
 	return err
 }
 func infraStopOutput(c *urfave.Command, r v1.InfraStopRecord) error {
@@ -144,30 +144,33 @@ func infraStopOutput(c *urfave.Command, r v1.InfraStopRecord) error {
 	}
 	switch r.Type {
 	case "control", "observation":
-		_, err := fmt.Fprintf(c.Writer, "Cancellation %s; completion %s\n", r.Observation.Cancellation, r.Observation.Completion)
+		_, err := humanPrintf(c.Writer, "%s %s; completion %s\n", hLabel("Cancellation"), hStatus(r.Observation.Cancellation), hStatus(r.Observation.Completion))
 		return err
 	case "accepted":
-		_, err := fmt.Fprintf(c.Writer, "Infrastructure shutdown accepted (%s); cleanup continues if observation ends\n", r.OperationID)
+		_, err := humanPrintf(c.Writer, "%s shutdown accepted (%s); cleanup continues if observation ends\n", hLabel("Infrastructure"), hID(r.OperationID))
 		return err
 	case "phase":
-		_, err := fmt.Fprintf(c.Writer, "Shutdown %s: %s%s\n", r.Phase, r.State, infraFailureCode(r.Error))
+		_, err := humanPrintf(c.Writer, "%s %s: %s%s\n", hLabel("Shutdown"), r.Phase, hStatus(r.State), infraFailureCode(r.Error))
 		return err
 	case "target":
-		_, err := fmt.Fprintf(c.Writer, "Workload %s: %s%s\n", r.Target.ID, r.Target.Outcome, infraFailureCode(r.Target.Error))
+		_, err := humanPrintf(c.Writer, "%s %s: %s%s\n", hLabel("Workload"), hID(r.Target.ID), hStatus(r.Target.Outcome), infraFailureCode(r.Target.Error))
 		return err
 	case "cleanup":
-		state := "succeeded; waiting for ownership release"
+		state := humanSpan{Role: humanSuccess, Text: "succeeded"}
+		detail := "; waiting for ownership release"
 		if r.Cancelled {
-			state = "cancelled; administration retained"
+			state = hWarning("cancelled")
+			detail = "; administration retained"
 		} else if r.Error != nil {
-			state = "failed; ownership completion not claimed"
+			state = hFailure("failed")
+			detail = "; ownership completion not claimed"
 		}
-		_, err := fmt.Fprintln(c.Writer, "Cleanup:", state)
+		_, err := humanPrintf(c.Writer, "%s %s%s\n", hLabel("Cleanup:"), state, detail)
 		return err
 	case "completion":
-		_, err := fmt.Fprintf(c.Writer, "Infrastructure %q: %s\n", r.Directory, r.State)
+		_, err := humanPrintf(c.Writer, "%s %q: %s\n", hLabel("Infrastructure"), r.Directory, hStatus(r.State))
 		if err == nil && r.Error != nil {
-			_, err = fmt.Fprintln(c.Writer, r.Error)
+			_, err = humanPrintln(c.Writer, hFailure(r.Error))
 		}
 		return err
 	}

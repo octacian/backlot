@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 
 	v1 "github.com/octacian/backlot/api/v1"
@@ -19,18 +18,18 @@ func planCommand() *urfave.Command {
 		if err != nil || c.Bool("json") {
 			return output(c, result, err)
 		}
-		if _, err := fmt.Fprintf(c.Writer, "Plan %s/%s (%s)\nNo work executed; allocation values remain symbolic and secrets are redacted.\n", result.Project, result.Scene, result.Lifetime); err != nil {
+		if _, err := humanPrintf(c.Writer, "%s %s/%s (%s)\nNo work executed; allocation values remain symbolic and secrets are redacted.\n", hLabel("Plan"), result.Project, result.Scene, result.Lifetime); err != nil {
 			return err
 		}
 		for _, component := range result.Components {
-			if _, err := fmt.Fprintf(c.Writer, "  %s: %s %s\n", component.Name, component.Runtime, component.Kind); err != nil {
+			if _, err := humanPrintf(c.Writer, "  %s: %s %s\n", hLabel(component.Name), component.Runtime, component.Kind); err != nil {
 				return err
 			}
 		}
 		if !c.Bool("verbose") {
 			return nil
 		}
-		if _, err := fmt.Fprintln(c.Writer, "Checkout:", result.Checkout); err != nil {
+		if _, err := humanPrintln(c.Writer, hLabel("Checkout:"), result.Checkout); err != nil {
 			return err
 		}
 		return executableOutput(c.Writer, result, "caller/offline selection")
@@ -47,11 +46,11 @@ func executableOutput(w io.Writer, result v1.PlanResponse, context string) error
 			if selection.path == "" {
 				continue
 			}
-			if _, err := fmt.Fprintf(w, "  %s %s (%s): %q\n", component.Name, selection.role, context, selection.path); err != nil {
+			if _, err := humanPrintf(w, "  %s %s (%s): %q\n", hLabel(component.Name), selection.role, context, selection.path); err != nil {
 				return err
 			}
 			if selection.directory != "" {
-				if _, err := fmt.Fprintf(w, "    working directory: %q\n", selection.directory); err != nil {
+				if _, err := humanPrintf(w, "    working directory: %q\n", selection.directory); err != nil {
 					return err
 				}
 			}

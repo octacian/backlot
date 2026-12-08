@@ -67,89 +67,89 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 		return activityOutput(c, result)
 	case v1.GatewayResponse:
 		for _, warning := range result.NativeOwnershipWarnings {
-			if _, e := fmt.Fprintln(c.ErrWriter, "Warning:", warning.Message); e != nil {
+			if _, e := humanPrintln(c.ErrWriter, hWarning("Warning:"), warning.Message); e != nil {
 				return e
 			}
 		}
-		_, err = fmt.Fprintf(c.Writer, "Gateway %s (%s, HTTPS port %d)\n%s\n", result.Status, result.Mode, result.HTTPSPort, result.Message)
+		_, err = humanPrintf(c.Writer, "%s %s (%s, HTTPS port %d)\n%s\n", hLabel("Gateway"), hStatus(result.Status), result.Mode, result.HTTPSPort, result.Message)
 		if err == nil && result.HostTrust != nil {
-			_, err = fmt.Fprintf(c.Writer, "Root SHA-256: %s\nHost trust: %s (%s)\n%s\n%s\n", result.RootFingerprint, result.HostTrust.Status, result.HostTrust.Store, result.HostTrust.Message, result.TrustCommand)
+			_, err = humanPrintf(c.Writer, "%s %s\n%s %s (%s)\n%s\n%s\n", hLabel("Root SHA-256:"), hID(result.RootFingerprint), hLabel("Host trust:"), hStatus(result.HostTrust.Status), result.HostTrust.Store, result.HostTrust.Message, hCommand(result.TrustCommand))
 		}
 	case v1.GatewayTrustResult:
 		return gatewayTrustOutput(c.Writer, result, c.Bool("verbose"))
 	case v1.SharedResponse:
 		for _, service := range result.Services {
-			if _, err = fmt.Fprintf(c.Writer, "Shared %s (%s/%s): %s\nAllocations: %d; pending releases: %d\n", service.ID, service.ProjectID, service.Name, service.Status, service.Allocations, service.PendingReleases); err != nil {
+			if _, err = humanPrintf(c.Writer, "%s %s (%s/%s): %s\n%s %d; pending releases: %d\n", hLabel("Shared"), hID(service.ID), hID(service.ProjectID), service.Name, hStatus(service.Status), hLabel("Allocations:"), service.Allocations, service.PendingReleases); err != nil {
 				return err
 			}
 			if service.Retired {
-				if _, err = fmt.Fprintf(c.Writer, "Retired: true; cleanup pending: %t\n", service.CleanupPending); err != nil {
+				if _, err = humanPrintf(c.Writer, "%s true; cleanup pending: %t\n", hLabel("Retired:"), service.CleanupPending); err != nil {
 					return err
 				}
 			}
 			if transition := service.LastTransition; c.Bool("verbose") && transition != nil {
-				if _, err = fmt.Fprintf(c.Writer, "Transition: %s -> %s (%s at %s)\n", transition.From, transition.To, transition.Cause, transition.At); err != nil {
+				if _, err = humanPrintf(c.Writer, "%s %s -> %s (%s at %s)\n", hLabel("Transition:"), transition.From, transition.To, transition.Cause, transition.At); err != nil {
 					return err
 				}
 			}
 			if service.Failure != "" {
-				if _, err = fmt.Fprintln(c.Writer, "Failure:", service.Failure); err != nil {
+				if _, err = humanPrintln(c.Writer, hFailure("Failure:"), hFailure(service.Failure)); err != nil {
 					return err
 				}
 			}
 		}
 	case v1.DaemonStatusResponse:
 		if c.Bool("verbose") {
-			_, err = fmt.Fprintf(c.Writer, "Daemon %s (API %s, state %d, PID %d)\n", result.Status, result.APIVersion, result.StateVersion, result.PID)
+			_, err = humanPrintf(c.Writer, "%s %s (API %s, state %d, PID %d)\n", hLabel("Daemon"), hStatus(result.Status), result.APIVersion, result.StateVersion, result.PID)
 		} else {
-			_, err = fmt.Fprintln(c.Writer, "Daemon:", result.Status)
+			_, err = humanPrintln(c.Writer, hLabel("Daemon:"), hStatus(result.Status))
 		}
 	case v1.InstanceResponse:
 		if result.NativeSurvivorsAcknowledged {
-			if _, err = fmt.Fprintln(c.ErrWriter, "Warning: Data deletion accepted despite abandoned native writers; process absence and cleanup were not verified."); err != nil {
+			if _, err = humanPrintln(c.ErrWriter, hWarning("Warning: Data deletion accepted despite abandoned native writers; process absence and cleanup were not verified.")); err != nil {
 				return err
 			}
 		}
 		if result.Error != nil {
-			if _, err = fmt.Fprintln(c.ErrWriter, result.Error); err != nil {
+			if _, err = humanPrintln(c.ErrWriter, hFailure(result.Error)); err != nil {
 				return err
 			}
 		}
 		if result.Instance.Execution != nil {
 			for _, warning := range result.Instance.Execution.ImageChangeWarnings {
-				if _, e := fmt.Fprintln(c.ErrWriter, "Warning:", warning.Message); e != nil {
+				if _, e := humanPrintln(c.ErrWriter, hWarning("Warning:"), warning.Message); e != nil {
 					return e
 				}
 			}
 		}
 		for _, warning := range result.Instance.NativeOwnershipWarnings {
-			if _, e := fmt.Fprintln(c.ErrWriter, "Warning:", warning.Message); e != nil {
+			if _, e := humanPrintln(c.ErrWriter, hWarning("Warning:"), warning.Message); e != nil {
 				return e
 			}
 		}
-		_, err = fmt.Fprintf(c.Writer, "Instance %s: %s\n", result.Instance.ID, result.Instance.Status)
+		_, err = humanPrintf(c.Writer, "%s %s: %s\n", hLabel("Instance"), hID(result.Instance.ID), hStatus(result.Instance.Status))
 		if err == nil && result.Instance.Plan.Scene != "" && !c.Bool("verbose") {
-			_, err = fmt.Fprintf(c.Writer, "Scene: %s/%s\n", result.Instance.Plan.Project, result.Instance.Plan.Scene)
+			_, err = humanPrintf(c.Writer, "%s %s/%s\n", hLabel("Scene:"), result.Instance.Plan.Project, result.Instance.Plan.Scene)
 		}
 		if err == nil && c.Bool("verbose") {
-			if _, err = fmt.Fprintln(c.Writer, "Operation:", result.Instance.Operation.ID); err != nil {
+			if _, err = humanPrintln(c.Writer, hLabel("Operation:"), hID(result.Instance.Operation.ID)); err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(c.Writer, "Project: %s / %s (%s)\nCheckout: %s\n", result.Instance.Plan.Project, result.Instance.Plan.Scene, result.Instance.Plan.Lifetime, result.Instance.Plan.Checkout)
+			_, err = humanPrintf(c.Writer, "%s %s / %s (%s)\n%s %s\n", hLabel("Project:"), result.Instance.Plan.Project, result.Instance.Plan.Scene, result.Instance.Plan.Lifetime, hLabel("Checkout:"), result.Instance.Plan.Checkout)
 		}
 		if err == nil && c.Bool("verbose") {
 			err = executableOutput(c.Writer, result.Instance.Plan, "recorded selection; original source/context unrecorded")
 		}
 		if err == nil && result.Instance.Execution != nil && result.Instance.Execution.Origin != "" {
-			_, err = fmt.Fprintf(c.Writer, "URL: %s\n", result.Instance.Execution.Origin)
+			_, err = humanPrintf(c.Writer, "%s %s\n", hLabel("URL:"), hURL(result.Instance.Execution.Origin))
 		}
 		if result.Instance.Execution != nil && err == nil {
 			for _, r := range result.Instance.Execution.NativeCleanup {
-				if _, err = fmt.Fprintf(c.Writer, "Native cleanup %s: %s (%s)\n%s\n", r.Component, r.Confidence, r.Reason, r.Detail); err != nil {
+				if _, err = humanPrintf(c.Writer, "%s %s: %s (%s)\n%s\n", hLabel("Native cleanup"), r.Component, hStatus(r.Confidence), r.Reason, r.Detail); err != nil {
 					break
 				}
 				if r.ResourceRelease != "" {
-					_, err = fmt.Fprintf(c.Writer, "Native resource release: %s (historical confidence and collection unchanged)\n", r.ResourceRelease)
+					_, err = humanPrintf(c.Writer, "%s %s (historical confidence and collection unchanged)\n", hLabel("Native resource release:"), r.ResourceRelease)
 					if err != nil {
 						break
 					}
@@ -163,11 +163,11 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 				outcome = "unknown"
 			}
 			if c.Bool("verbose") || result.Instance.Status != v1.RuntimeReady && execution.Outcome != v1.Succeeded {
-				if _, err = fmt.Fprintln(c.Writer, "Attempt:", execution.Attempt); err != nil {
+				if _, err = humanPrintln(c.Writer, hLabel("Attempt:"), hID(execution.Attempt)); err != nil {
 					return err
 				}
 			}
-			if _, err = fmt.Fprintln(c.Writer, "Outcome:", outcome); err != nil {
+			if _, err = humanPrintln(c.Writer, hLabel("Outcome:"), hStatus(outcome)); err != nil {
 				return err
 			}
 			for _, fact := range []struct {
@@ -175,33 +175,33 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 				value bool
 			}{{"Cancelled", execution.Cancelled}, {"Kept resources", execution.Kept}, {"Evidence expired", execution.EvidenceExpired}} {
 				if fact.value || c.Bool("verbose") {
-					if _, err = fmt.Fprintf(c.Writer, "%s: %t\n", fact.label, fact.value); err != nil {
+					if _, err = humanPrintf(c.Writer, "%s: %t\n", hLabel(fact.label), fact.value); err != nil {
 						return err
 					}
 				}
 			}
 			if settlement := execution.Settlement; settlement != nil {
-				if _, err = fmt.Fprintf(c.Writer, "Consumers: %s (%s)\n", settlement.State, settlement.Cause); err != nil {
+				if _, err = humanPrintf(c.Writer, "%s %s (%s)\n", hLabel("Consumers:"), hStatus(settlement.State), settlement.Cause); err != nil {
 					return err
 				}
 				if c.Bool("verbose") && settlement.ObservedAt != "" {
-					if _, err = fmt.Fprintln(c.Writer, "Release observed:", settlement.ObservedAt); err != nil {
+					if _, err = humanPrintln(c.Writer, hLabel("Release observed:"), settlement.ObservedAt); err != nil {
 						return err
 					}
 				}
 				for _, blocker := range settlement.Blockers {
-					if _, err = fmt.Fprintf(c.Writer, "Consumer fence [%s]: %s %s\n", blocker.Code, blocker.InstanceID, blocker.Component); err != nil {
+					if _, err = humanPrintf(c.Writer, "%s fence [%s]: %s %s\n", hLabel("Consumer"), blocker.Code, hID(blocker.InstanceID), blocker.Component); err != nil {
 						return err
 					}
 				}
 				if settlement.OmittedBlockers > 0 {
-					if _, err = fmt.Fprintln(c.Writer, "Further consumer fences:", settlement.OmittedBlockers); err != nil {
+					if _, err = humanPrintln(c.Writer, hLabel("Further consumer fences:"), settlement.OmittedBlockers); err != nil {
 						return err
 					}
 				}
 			}
 			if len(execution.NativeCleanup) > 0 {
-				if _, err = fmt.Fprintln(c.Writer, "Native cleanup is bounded observation, not universal descendant absence."); err != nil {
+				if _, err = humanPrintln(c.Writer, "Native cleanup is bounded observation, not universal descendant absence."); err != nil {
 					return err
 				}
 			}
@@ -209,12 +209,12 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 				return err
 			}
 			if execution.FailureDetail != nil {
-				if _, err = fmt.Fprintf(c.Writer, "Failure detail [%s]: %s\n", execution.FailureDetail.Code, execution.FailureDetail); err != nil {
+				if _, err = humanPrintf(c.Writer, "Failure detail [%s]: %s\n", execution.FailureDetail.Code, hFailure(execution.FailureDetail)); err != nil {
 					return err
 				}
 			}
 			for _, detail := range execution.CleanupDetails {
-				if _, err = fmt.Fprintf(c.Writer, "Cleanup detail [%s]: %s\n", detail.Code, &detail); err != nil {
+				if _, err = humanPrintf(c.Writer, "%s detail [%s]: %s\n", hLabel("Cleanup"), detail.Code, hFailure(&detail)); err != nil {
 					return err
 				}
 			}
@@ -231,15 +231,15 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 					// The returned identity also pins --last-completed against later starts.
 					return base + " --attempt " + commandArgument(historicalAttempt) + " " + commandArgument(id)
 				}
-				if _, err = fmt.Fprintf(c.Writer, "Inspect: %s\nLogs: %s\nExport: %s --output NEW_DIRECTORY\n", command("inspect"), command("logs"), command("export")); err != nil {
+				if _, err = humanPrintf(c.Writer, "%s %s\n%s %s\n%s %s\n", hLabel("Inspect:"), hCommand(command("inspect")), hLabel("Logs:"), hCommand(command("logs")), hLabel("Export:"), hCommand(command("export")+" --output NEW_DIRECTORY")); err != nil {
 					return err
 				}
 			}
 			if execution.Kept || execution.CleanupFailure != "" {
 				if historicalAttempt != "" {
-					_, err = fmt.Fprintln(c.Writer, "Historical cleanup facts do not establish current ownership; inspect the current instance before lifecycle actions.")
+					_, err = humanPrintln(c.Writer, "Historical cleanup facts do not establish current ownership; inspect the current instance before lifecycle actions.")
 				} else {
-					_, err = fmt.Fprintf(c.Writer, "Cleanup: inspect ownership, then %s or %s for explicit data removal\n", scopedCommand(c, "stop", result.Instance.ID), scopedCommand(c, "destroy", result.Instance.ID))
+					_, err = humanPrintf(c.Writer, "%s inspect ownership, then %s or %s for explicit data removal\n", hLabel("Cleanup:"), hCommand(scopedCommand(c, "stop", result.Instance.ID)), hCommand(scopedCommand(c, "destroy", result.Instance.ID)))
 				}
 				if err != nil {
 					return err
@@ -247,33 +247,33 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 			}
 		}
 		if result.Instance.Execution == nil && err == nil {
-			_, err = fmt.Fprintln(c.Writer, "Metadata only; no application work executed or readiness observed.")
+			_, err = humanPrintln(c.Writer, "Metadata only; no application work executed or readiness observed.")
 		}
 		if err == nil && (result.ManifestDrift || result.ConfigDrift) {
-			_, err = fmt.Fprintln(c.Writer, "Manifest/config drift detected; the original snapshot is preserved.")
+			_, err = humanPrintln(c.Writer, "Manifest/config drift detected; the original snapshot is preserved.")
 		}
 		if err == nil && result.Instance.Operation.Reason != "" {
-			_, err = fmt.Fprintln(c.Writer, "Operation reason:", result.Instance.Operation.Reason)
+			_, err = humanPrintln(c.Writer, hLabel("Operation reason:"), result.Instance.Operation.Reason)
 		}
 		if err == nil && result.LeaseToken != "" {
-			_, err = fmt.Fprintf(c.Writer, "Disposable lease expires %s; renew using the private token returned by JSON preparation.\n", result.Instance.LeaseExpiresAt)
+			_, err = humanPrintf(c.Writer, "Disposable lease expires %s; renew using the private token returned by JSON preparation.\n", result.Instance.LeaseExpiresAt)
 		}
 	case v1.ListResponse:
 		if result.Checkout != nil {
-			if _, err = fmt.Fprintln(c.Writer, "Checkout:", result.Checkout.Path); err != nil {
+			if _, err = humanPrintln(c.Writer, hLabel("Checkout:"), result.Checkout.Path); err != nil {
 				return err
 			}
 		}
-		rows := [][]string{}
+		rows := [][]humanSpan{}
 		for _, instance := range result.Instances {
-			row := []string{string(instance.Status), instance.Project + "/" + instance.Scene, instance.ID, instance.Origin}
+			row := []humanSpan{hStatus(instance.Status), {Text: instance.Project + "/" + instance.Scene}, hID(instance.ID), hURL(instance.Origin)}
 			if c.Bool("verbose") {
-				row = append(row, string(instance.Lifetime), instance.Checkout, instance.CreatedAt)
+				row = append(row, humanSpan{Text: string(instance.Lifetime)}, humanSpan{Text: instance.Checkout}, humanSpan{Text: instance.CreatedAt})
 			}
 			rows = append(rows, row)
 		}
 		if len(rows) == 0 {
-			_, err = fmt.Fprintln(c.Writer, "No recorded instances match this selection.")
+			_, err = humanPrintln(c.Writer, "No recorded instances match this selection.")
 		} else {
 			headers := []string{"STATUS", "PROJECT/SCENE", "ID", "URL"}
 			if c.Bool("verbose") {
@@ -283,18 +283,18 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 		}
 
 		if err == nil && result.NextAfterID != "" {
-			_, err = fmt.Fprintf(c.Writer, "Continue with --after %s\n", result.NextAfterID)
+			_, err = humanPrintf(c.Writer, "Continue with --after %s\n", result.NextAfterID)
 		}
 	case v1.DoctorResponse:
 		for _, path := range result.Paths {
 			if !c.Bool("verbose") && path.State == "present" {
 				continue
 			}
-			if _, err = fmt.Fprintf(c.Writer, "%s: %q (%s)\n", path.Name, path.Path, path.State); err != nil {
+			if _, err = humanPrintf(c.Writer, "%s: %q (%s)\n", hLabel(path.Name), path.Path, hStatus(path.State)); err != nil {
 				return err
 			}
 		}
-		if _, err = fmt.Fprintf(c.Writer, "Doctor: healthy=%t; %d checks observed\n", result.Healthy, len(result.Checks)); err != nil {
+		if _, err = humanPrintf(c.Writer, "%s healthy=%t; %d checks observed\n", hLabel("Doctor:"), result.Healthy, len(result.Checks)); err != nil {
 			return err
 		}
 		for _, check := range result.Checks {
@@ -302,7 +302,7 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 			if !c.Bool("verbose") && check.Status == "ok" && check.Name != "native_cleanup" {
 				continue
 			}
-			if _, err = fmt.Fprintf(c.Writer, "%s [%s]: %s — %s\n", check.Name, check.Context, check.Status, check.Message); err != nil {
+			if _, err = humanPrintf(c.Writer, "%s [%s]: %s \u2014 %s\n", hLabel(check.Name), check.Context, hStatus(check.Status), check.Message); err != nil {
 				break
 			}
 		}
@@ -372,7 +372,7 @@ func daemonStartupProgress(c *urfave.Command) func(time.Duration) error {
 		return nil
 	}
 	return func(elapsed time.Duration) error {
-		_, err := fmt.Fprintf(c.ErrWriter, "Waiting for daemon recovery and compatible access (%s elapsed)\n", elapsed.Truncate(time.Second))
+		_, err := humanPrintf(c.ErrWriter, "Waiting for daemon recovery and compatible access (%s elapsed)\n", elapsed.Truncate(time.Second))
 		return err
 	}
 }
@@ -493,16 +493,16 @@ func outcomeOutput(w io.Writer, exit *int, components []v1.ComponentResult, fail
 	if exit != nil {
 		exitText = fmt.Sprint(*exit)
 	}
-	if _, err := fmt.Fprintln(w, "Terminal exit:", exitText); err != nil {
+	if _, err := humanPrintln(w, hLabel("Terminal exit:"), hExit(exit, exitText)); err != nil {
 		return err
 	}
-	rows := [][]string{}
+	rows := [][]humanSpan{}
 	for _, component := range components {
 		code := "unknown"
 		if component.ExitCode != nil {
 			code = fmt.Sprint(*component.ExitCode)
 		}
-		rows = append(rows, []string{component.Name, string(component.Status), code})
+		rows = append(rows, []humanSpan{hLabel(component.Name), hStatus(component.Status), hExit(component.ExitCode, code)})
 	}
 	if len(rows) > 0 {
 		if err := summaryTable(w, []string{"COMPONENT", "STATUS", "EXIT"}, rows); err != nil {
@@ -512,7 +512,7 @@ func outcomeOutput(w io.Writer, exit *int, components []v1.ComponentResult, fail
 
 	for _, item := range []struct{ label, reason string }{{"Runtime failure", failure}, {"Collection failure", collection}, {"Cleanup failure", cleanup}} {
 		if item.reason != "" {
-			if _, err := fmt.Fprintln(w, item.label+":", item.reason); err != nil {
+			if _, err := humanPrintln(w, hFailure(item.label+":"), hFailure(item.reason)); err != nil {
 				return err
 			}
 		}

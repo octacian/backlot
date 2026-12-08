@@ -10,45 +10,49 @@ import (
 func diagnosisOutput(c *urfave.Command, r v1.DiagnosisResponse) error {
 	// Existing terminal sanitization also covers paths and command argument presentation.
 	w := humanOutputWriter(c, c.Writer)
-	if _, err := fmt.Fprintf(w, "Recovery: %d candidates; %d blockers across candidate repair previews (%d from alternative candidates; use --section blockers). %d affected consumers; %d settled records summarized (use --section history).\n", r.Candidates, r.Blockers, r.AlternativeBlockers, r.Consumers, r.History); err != nil {
+	if _, err := humanPrintf(w, "%s %d candidates; %d blockers across candidate repair previews (%d from alternative candidates; use --section blockers). %d affected consumers; %d settled records summarized (use --section history).\n", hLabel("Recovery:"), r.Candidates, r.Blockers, r.AlternativeBlockers, r.Consumers, r.History); err != nil {
 		return err
 	}
 	for _, e := range r.Entries {
 		switch e.Kind {
 		case "candidate":
 			candidate := e.Candidate
-			if _, err := fmt.Fprintf(w, "Checkout %s; project %s\n  Origin: %s\n  Current: %s\n", candidate.CheckoutID, candidate.ProjectID, candidate.Origin.Path, candidate.Current.Path); err != nil {
+			if _, err := humanPrintf(w, "%s %s; project %s\n%s %s\n%s %s\n", hLabel("Checkout"), hID(candidate.CheckoutID), hID(candidate.ProjectID), hLabel("  Origin:"), candidate.Origin.Path, hLabel("  Current:"), candidate.Current.Path); err != nil {
 				return err
 			}
 			for _, fact := range candidate.Facts {
 				if !c.Bool("verbose") {
 					continue
 				}
-				if _, err := fmt.Fprintln(w, "  "+fact); err != nil {
+				if _, err := humanPrintln(w, "  "+fact); err != nil {
 					return err
 				}
 			}
 		case "blocker", "notice":
 			b := e.Reason
-			if _, err := fmt.Fprintf(w, "%s [%s] preview checkout=%s project=%s; affected checkout=%s instance=%s scene=%s component=%s: %s\n", e.Kind, b.Code, b.PreviewCheckoutID, b.PreviewProjectID, b.CheckoutID, b.InstanceID, b.Scene, b.Component, b.Message); err != nil {
+			kind := humanSpan{Role: humanInfo, Text: e.Kind}
+			if e.Kind == "blocker" {
+				kind.Role = humanWarning
+			}
+			if _, err := humanPrintf(w, "%s [%s] preview checkout=%s project=%s; affected checkout=%s instance=%s scene=%s component=%s: %s\n", kind, b.Code, hID(b.PreviewCheckoutID), hID(b.PreviewProjectID), hID(b.CheckoutID), hID(b.InstanceID), b.Scene, b.Component, b.Message); err != nil {
 				return err
 			}
 		case "consumer":
 			i := e.Consumer
-			if _, err := fmt.Fprintf(w, "Consumer %s (%s, %s); checkout %s; launched at %s; current %s\n", i.InstanceID, i.Scene, i.Status, i.CheckoutID, i.RecordedPath, i.CurrentPath); err != nil {
+			if _, err := humanPrintf(w, "%s %s (%s, %s); checkout %s; launched at %s; current %s\n", hLabel("Consumer"), hID(i.InstanceID), i.Scene, hStatus(i.Status), hID(i.CheckoutID), i.RecordedPath, i.CurrentPath); err != nil {
 				return err
 			}
 		}
 		for _, action := range e.Actions {
-			if _, err := fmt.Fprintln(w, "  "+action.Purpose); err != nil {
+			if _, err := humanPrintln(w, "  "+action.Purpose); err != nil {
 				return err
 			}
 			if len(action.CallerInputs) > 0 {
-				if _, err := fmt.Fprintln(w, "  Replace caller-supplied values:", strings.Join(action.CallerInputs, ", ")); err != nil {
+				if _, err := humanPrintln(w, hLabel("  Replace caller-supplied values:"), strings.Join(action.CallerInputs, ", ")); err != nil {
 					return err
 				}
 			}
-			if _, err := fmt.Fprintln(w, "  "+recoveryCommand(action)); err != nil {
+			if _, err := humanPrintln(w, hCommand("  "+recoveryCommand(action))); err != nil {
 				return err
 			}
 		}
@@ -61,7 +65,7 @@ func diagnosisOutput(c *urfave.Command, r v1.DiagnosisResponse) error {
 				args = append(args, v[0], v[1])
 			}
 		}
-		if _, err := fmt.Fprintln(w, "Continue:", recoveryCommand(v1.RecoveryAction{Args: append([]string{"backlot"}, args...), RegistryRoot: q.RegistryRoot})); err != nil {
+		if _, err := humanPrintln(w, hLabel("Continue:"), hCommand(recoveryCommand(v1.RecoveryAction{Args: append([]string{"backlot"}, args...), RegistryRoot: q.RegistryRoot}))); err != nil {
 			return err
 		}
 	}

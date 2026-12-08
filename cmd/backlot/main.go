@@ -5,7 +5,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"runtime/debug"
 
@@ -45,7 +44,7 @@ func main() {
 		if errors.As(err, &exit) {
 			os.Exit(exit.Code)
 		}
-		fmt.Fprintln(os.Stderr, err)
+		_ = cli.WriteDiagnostic(command, err)
 		os.Exit(1)
 	}
 }

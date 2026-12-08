@@ -40,12 +40,13 @@ func installCommand() *urfave.Command {
 			}
 			reader := bufio.NewReader(terminalInput{ctx: ctx, fd: int(tty.Fd())})
 			running, unresolved, preparing := installCounts(pages)
-			if _, err := fmt.Fprintf(tty, "Warning: selected daemon is running; %d running/kept instances; %d unsettled/unknown workloads; up to %d preparing admissions observed. Shutdown stops its resources. Counts are changing observations.\n", running, unresolved, preparing); err != nil {
+			if _, err := humanPrintf(humanOutputWriter(c, tty), "%s selected daemon is running; %d running/kept instances; %d unsettled/unknown workloads; up to %d preparing admissions observed. Shutdown stops its resources. Counts are changing observations.\n", hWarning("Warning:"), running, unresolved, preparing); err != nil {
 				return err
 			}
+
 			choices := "y/n/l"
 			for {
-				if _, err := fmt.Fprintf(tty, "Stop daemon and install? [%s] ", choices); err != nil {
+				if _, err := humanPrintf(humanOutputWriter(c, tty), "%s [%s] ", hLabel("Stop daemon and install?"), choices); err != nil {
 					return err
 				}
 				answer, err := reader.ReadString('\n')
@@ -61,7 +62,7 @@ func installCommand() *urfave.Command {
 					if choices == "y/n/l" {
 						for _, page := range pages {
 							detail := *c
-							detail.Writer = tty
+							detail.Writer = humanOutputWriter(c, tty)
 							if err := activityOutput(&detail, page); err != nil {
 								return err
 							}

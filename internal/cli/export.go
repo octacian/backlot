@@ -56,11 +56,11 @@ func exportCommand() *urfave.Command {
 					return output(c, nil, err)
 				}
 				operationErr := err
-				if _, err := fmt.Fprintf(c.Writer, "Export instance %s: %s; published=%t\n", response.Result.InstanceID, response.Result.Status, response.Published); err != nil {
+				if _, err := humanPrintf(c.Writer, "%s %s: %s; published=%t\n", hLabel("Export instance"), hID(response.Result.InstanceID), hStatus(response.Result.Status), response.Published); err != nil {
 					return err
 				}
 				if c.Bool("verbose") {
-					if _, err := fmt.Fprintln(c.Writer, "Attempt:", response.Result.Attempt); err != nil {
+					if _, err := humanPrintln(c.Writer, hLabel("Attempt:"), hID(response.Result.Attempt)); err != nil {
 						return err
 					}
 				}
@@ -68,14 +68,14 @@ func exportCommand() *urfave.Command {
 					return err
 				}
 				for _, warning := range response.Result.NativeOwnershipWarnings {
-					if _, err := fmt.Fprintln(c.ErrWriter, "Warning:", warning.Message); err != nil {
+					if _, err := humanPrintln(c.ErrWriter, hWarning("Warning:"), warning.Message); err != nil {
 						return err
 					}
 				}
 				if operationErr != nil {
 					return operationErr
 				}
-				_, err = fmt.Fprintf(c.Writer, "Exported %s\nOpen %s\nEvidence complete: %t\n", response.Output, filepath.Join(response.Output, response.HTML), response.Complete)
+				_, err = humanPrintf(c.Writer, "Exported %s\nOpen %s\n%s %t\n", response.Output, filepath.Join(response.Output, response.HTML), hLabel("Evidence complete:"), response.Complete)
 				return err
 			})
 		}}

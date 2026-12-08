@@ -821,7 +821,9 @@ to the same observed facts; detailed read views may use indented, safe JSON.
 
 Human output uses `--color auto|always|never` (default `auto`). Auto color
 requires a terminal writer, a non-dumb `TERM`, and no nonempty `NO_COLOR`.
-Explicit `always` overrides `NO_COLOR`; `never` disables color. Color adds emphasis;
+Explicit `always` forces color even for pipes, dumb terminals and nonempty
+`NO_COLOR`; `never` disables color. Shared semantic styles distinguish labels,
+URLs, recommended commands, identities, informational states and outcomes;
 status and failure labels remain readable without it. JSON/NDJSON never receives
 human styling or observed-state progress. Progress reports sampled state changes
 on stderr without claiming that every transition was observed.

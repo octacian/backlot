@@ -99,7 +99,7 @@ func cleanupOutputTerminal(w io.Writer) bool {
 	return ok && term.IsTerminal(int(f.Fd()))
 }
 func confirmCleanup(ctx context.Context, reader *os.File, writer io.Writer) (bool, error) {
-	if _, err := fmt.Fprint(writer, "Apply this cleanup? [y/N] "); err != nil {
+	if _, err := humanPrintf(writer, "%s", hLabel("Apply this cleanup? [y/N] ")); err != nil {
 		return false, err
 	}
 	input := bufio.NewReader(terminalInput{ctx: ctx, fd: int(reader.Fd())})
@@ -119,16 +119,16 @@ func cleanupRecord(c *urfave.Command, r v1.CleanupRecord) error {
 	switch r.Type {
 	case "preview_target":
 		t := r.Target
-		if _, err := fmt.Fprintf(c.Writer, "%s: %s/%s (%s); checkout %s at %q; missing path: %t\n", t.ID, t.Project, t.Scene, t.Status, t.CheckoutID, t.CheckoutPath, t.MissingPath); err != nil {
+		if _, err := humanPrintf(c.Writer, "%s: %s/%s (%s); checkout %s at %q; missing path: %t\n", hID(t.ID), t.Project, t.Scene, hStatus(t.Status), hID(t.CheckoutID), t.CheckoutPath, t.MissingPath); err != nil {
 			return err
 		}
 		for _, b := range t.Blockers {
-			if _, err := fmt.Fprintf(c.Writer, "  Blocked: %s; inspect: backlot inspect %s\n", b, t.ID); err != nil {
+			if _, err := humanPrintf(c.Writer, "%s %s; inspect: %s\n", hWarning("  Blocked:"), b, hCommand("backlot inspect "+t.ID)); err != nil {
 				return err
 			}
 		}
 		for _, resource := range t.Resources {
-			if _, err := fmt.Fprintf(c.Writer, "  Permanently remove %s: %s\n", resource.Kind, resource.Name); err != nil {
+			if _, err := humanPrintf(c.Writer, "  Permanently remove %s: %s\n", resource.Kind, resource.Name); err != nil {
 				return err
 			}
 		}
@@ -140,10 +140,10 @@ func cleanupRecord(c *urfave.Command, r v1.CleanupRecord) error {
 		if c.String("state-dir") != "" {
 			state = " --state-dir " + cleanupShellQuote(c.String("state-dir"))
 		}
-		_, err := fmt.Fprintf(c.Writer, "  Export first: backlot export%s%s --output BUNDLE %s (stop/join active producers first)\n", state, partial, t.ID)
+		_, err := humanPrintf(c.Writer, "%s %s (stop/join active producers first)\n", hLabel("  Export first:"), hCommand(fmt.Sprintf("backlot export%s%s --output BUNDLE %s", state, partial, t.ID)))
 		return err
 	case "preview":
-		if _, err := fmt.Fprintln(c.Writer, "Preserved: shared servers, caller-owned exports and unowned external data."); err != nil {
+		if _, err := humanPrintln(c.Writer, "Preserved: shared servers, caller-owned exports and unowned external data."); err != nil {
 			return err
 		}
 		command := "backlot checkout destroy"
@@ -157,23 +157,23 @@ func cleanupRecord(c *urfave.Command, r v1.CleanupRecord) error {
 		if c.String("state-dir") != "" {
 			command += " --state-dir " + cleanupShellQuote(c.String("state-dir"))
 		}
-		_, err := fmt.Fprintf(c.Writer, "%d reviewed targets. Apply: %s --apply-preview %s\n", r.Summary.Targets, command, r.Summary.Preview)
+		_, err := humanPrintf(c.Writer, "%d reviewed targets. Apply: %s\n", r.Summary.Targets, hCommand(command+" --apply-preview "+r.Summary.Preview))
 		return err
 	case "accepted":
-		_, err := fmt.Fprintf(c.Writer, "Cleanup %s accepted (daemon %s)\n", r.OperationID, r.DaemonGeneration)
+		_, err := humanPrintf(c.Writer, "%s %s accepted (daemon %s)\n", hLabel("Cleanup"), hID(r.OperationID), hID(r.DaemonGeneration))
 		return err
 	case "progress":
-		_, err := fmt.Fprintf(c.Writer, "%s: stopping and joining consumers\n", r.InstanceID)
+		_, err := humanPrintf(c.Writer, "%s: stopping and joining consumers\n", hID(r.InstanceID))
 		return err
 	case "resource":
-		_, err := fmt.Fprintf(c.Writer, "%s: %s %s %s\n", r.InstanceID, r.Resource.Kind, r.Resource.Name, r.Resource.Outcome)
+		_, err := humanPrintf(c.Writer, "%s: %s %s %s\n", hID(r.InstanceID), r.Resource.Kind, r.Resource.Name, hStatus(r.Resource.Outcome))
 		return err
 	case "target":
-		_, err := fmt.Fprintf(c.Writer, "%s: %s %s\n", r.InstanceID, r.Outcome, r.Reason)
+		_, err := humanPrintf(c.Writer, "%s: %s %s\n", hID(r.InstanceID), hStatus(r.Outcome), r.Reason)
 		return err
 	case "summary":
 		s := r.Summary
-		_, err := fmt.Fprintf(c.Writer, "%d done, %d failed, %d unresolved, %d unattempted; cancelled: %t\n", s.Done, s.Failed, s.Unresolved, s.Unattempted, s.Cancelled)
+		_, err := humanPrintf(c.Writer, "%d done, %d failed, %d unresolved, %d unattempted; cancelled: %t\n", s.Done, s.Failed, s.Unresolved, s.Unattempted, s.Cancelled)
 		return err
 	}
 	return nil

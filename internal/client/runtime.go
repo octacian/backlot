@@ -9,6 +9,9 @@ import (
 
 // Run accepts daemon-owned native startup and returns its durable identity.
 func (c *Client) Run(ctx context.Context, request v1.RunRequest) (v1.InstanceResponse, error) {
+	if request.AcknowledgeNativeSurvivors != nil {
+		return v1.InstanceResponse{}, &v1.PlanError{Code: "invalid_request", Message: "native survivor acknowledgement requires reset"}
+	}
 	var response v1.InstanceResponse
 	err := c.call(ctx, http.MethodPost, "/v1/run", request, &response)
 	if err == nil {
@@ -19,6 +22,9 @@ func (c *Client) Run(ctx context.Context, request v1.RunRequest) (v1.InstanceRes
 
 // Restart reconciles compatible drift after verified persistent runtime stop.
 func (c *Client) Restart(ctx context.Context, request v1.RunRequest) (v1.InstanceResponse, error) {
+	if request.AcknowledgeNativeSurvivors != nil {
+		return v1.InstanceResponse{}, &v1.PlanError{Code: "invalid_request", Message: "native survivor acknowledgement requires reset"}
+	}
 	var response v1.InstanceResponse
 	if err := v1.ValidateMutationTarget(request.InstanceID, request.Target); request.Target != nil && err != nil {
 		return response, err
@@ -59,6 +65,9 @@ func (c *Client) Logs(ctx context.Context, request v1.LogsRequest) (v1.LogsRespo
 
 // Reset replaces retained state after stopping all verified owned consumers.
 func (c *Client) Reset(ctx context.Context, request v1.RunRequest) (v1.InstanceResponse, error) {
+	if err := request.AcknowledgeNativeSurvivors.Validate(); err != nil {
+		return v1.InstanceResponse{}, err
+	}
 	var response v1.InstanceResponse
 	if err := v1.ValidateMutationTarget(request.InstanceID, request.Target); request.Target != nil && err != nil {
 		return response, err
@@ -81,6 +90,9 @@ func (c *Client) DestroyWithRequest(ctx context.Context, request v1.DestroyReque
 	}
 	if request.AcknowledgeUnknownContainerCreates && request.Target != nil || request.APIVersion != v1.Version || invalidTarget || request.Contract != "" && request.Contract != v1.DestroyContract {
 		return response, &v1.PlanError{Code: "invalid_request", Message: "recorded instance_id and compatible API version required"}
+	}
+	if err := request.AcknowledgeNativeSurvivors.Validate(); err != nil {
+		return response, err
 	}
 	request.Contract = v1.DestroyContract
 	err := c.call(ctx, http.MethodPost, "/v1/destroy", request, &response)

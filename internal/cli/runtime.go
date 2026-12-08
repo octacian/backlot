@@ -29,6 +29,7 @@ func runtimeCommands() []*urfave.Command {
 				flags = append(flags, &urfave.BoolFlag{Name: "allow-image-change", Usage: "Accept changed build-image IDs with retained-data compatibility risk"})
 			} else {
 				usage = "Stop and replace a recorded persistent instance's data, then start fresh"
+				flags = append(flags, nativeSurvivorFlag())
 			}
 		}
 		commands = append(commands, &urfave.Command{Name: name, Usage: usage, ArgsUsage: args, Description: map[string]string{"run": "Persistent runs return at readiness and remain running; disposable runs wait, collect evidence and clean up. SIGINT/SIGTERM cancels initiated work before acceptance or at safe checkpoints; a joined persistent start only stops observing. Clean interruption uses 130/143; failures or unknown outcomes use 1. Second Ctrl-C leaves observation while cleanup may continue. --attached owns a persistent attempt and stops it on client loss.\nExample: backlot run test -- -run TestExample", "restart": "Example: backlot restart INSTANCE_ID\nInterruption stops later independent steps, including replacement startup; current cleanup settles. Second Ctrl-C leaves observation.", "reset": "Example: backlot reset INSTANCE_ID\nInterruption stops later independent steps, including replacement startup; completed data deletion is not undone. Second Ctrl-C leaves observation."}[name], Flags: flags, Action: runNative})
@@ -61,7 +62,7 @@ func runtimeCommands() []*urfave.Command {
 			return lifecycleOutput(ctx, c, response, err)
 		})
 	}})
-	commands = append(commands, &urfave.Command{Name: "destroy", ArgsUsage: "<instance-id>", Description: "Successful destroy irreversibly erases attempt results, logs and artifacts; export first.\nExample: backlot destroy INSTANCE_ID", Usage: "Remove runtime/data; --force waives shared ownership proof only, retaining consumer/native/private-resource fences", Flags: append(daemonFlags(false), &urfave.BoolFlag{Name: "acknowledge-unknown-container-creates", Usage: "Assert original Engine requests were externally quiesced; incorrect acknowledgement risks late survivors and data loss"}, &urfave.BoolFlag{Name: "force", Usage: "Waive shared ownership proof only; consumer, native and private-resource fences still apply"}), Action: func(ctx context.Context, c *urfave.Command) error {
+	commands = append(commands, &urfave.Command{Name: "destroy", ArgsUsage: "<instance-id>", Description: "Successful destroy irreversibly erases attempt results, logs and artifacts; export first.\nExample: backlot destroy INSTANCE_ID", Usage: "Remove runtime/data; --force waives shared ownership proof only, retaining consumer/native/private-resource fences", Flags: append(daemonFlags(false), nativeSurvivorFlag(), &urfave.BoolFlag{Name: "acknowledge-unknown-container-creates", Usage: "Assert original Engine requests were externally quiesced; incorrect acknowledgement risks late survivors and data loss"}, &urfave.BoolFlag{Name: "force", Usage: "Waive shared ownership proof only; consumer, native and private-resource fences still apply"}), Action: func(ctx context.Context, c *urfave.Command) error {
 		if c.Args().Len() != 1 {
 			return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "destroy requires one recorded instance ID"})
 		}
@@ -77,6 +78,12 @@ func runtimeCommands() []*urfave.Command {
 		request := v1.DestroyRequest{Contract: v1.DestroyContract, APIVersion: v1.Version, InstanceID: c.Args().First(), Target: target, Force: c.Bool("force"), AcknowledgeUnknownContainerCreates: c.Bool("acknowledge-unknown-container-creates")}
 		if target != nil {
 			request.InstanceID = ""
+		}
+		if c.Bool("acknowledge-native-survivors") {
+			request.AcknowledgeNativeSurvivors, err = nativeSurvivorAcknowledgement(ctx, cli, request.InstanceID, target)
+			if err != nil {
+				return output(c, nil, err)
+			}
 		}
 		return observeLifecycle(ctx, c, cli, "destroy", func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
 			request.Control = id
@@ -195,6 +202,12 @@ func runNative(ctx context.Context, c *urfave.Command) error {
 		}
 		request.Plan = v1.PlanRequest{Scene: args[0], ProjectPath: project, TerminalArgs: terminal}
 	}
+	if c.Bool("acknowledge-native-survivors") {
+		request.AcknowledgeNativeSurvivors, err = nativeSurvivorAcknowledgement(ctx, cli, request.InstanceID, target)
+		if err != nil {
+			return output(c, nil, err)
+		}
+	}
 	if c.String("config") != "" {
 		request.Plan.ConfigPath, err = filepath.Abs(c.String("config"))
 		if err != nil {
@@ -230,8 +243,10 @@ func waitExecution(signalCtx context.Context, c *urfave.Command, cli *client.Cli
 	attempt := startupAttempt(response.Instance)
 	manifestDrift, configDrift := response.ManifestDrift, response.ConfigDrift
 	token := response.LeaseToken
+	nativeAcknowledged := response.NativeSurvivorsAcknowledged
 	previousStatus := ""
 	for {
+		response.NativeSurvivorsAcknowledged = nativeAcknowledged
 		// Retain validated failure evidence before progress output can block observation.
 		recordLifecycleOutcome(signalCtx, response, nil)
 		if err := observedProgress(c, response.Instance, &previousStatus); err != nil {
@@ -370,4 +385,34 @@ func writeLogRecord(c *urfave.Command, record v1.LogRecord) error {
 		}
 	}
 	return nil
+}
+
+func nativeSurvivorFlag() *urfave.BoolFlag {
+	return &urfave.BoolFlag{Name: "acknowledge-native-survivors", OnlyOnce: true, Usage: "Accept data deletion despite previously relinquished native writers; survivors may corrupt deleted or replacement data"}
+}
+
+// Capture consent once; a stale acknowledgement must never be refreshed automatically.
+func nativeSurvivorAcknowledgement(ctx context.Context, cli *client.Client, id string, target *v1.SceneTarget) (*v1.NativeSurvivorAcknowledgement, error) {
+	var instance v1.Instance
+	if target != nil {
+		response, err := cli.SceneStatus(ctx, v1.SceneRequest{APIVersion: v1.Version, Target: *target})
+		if err != nil {
+			return nil, err
+		}
+		if response.Result == nil {
+			return nil, &v1.PlanError{Code: "not_found", Message: "recorded scene is unavailable for native survivor acknowledgement"}
+		}
+		instance = response.Result.Instance
+	} else {
+		response, err := cli.Inspect(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		instance = response.Instance
+	}
+	ack := &v1.NativeSurvivorAcknowledgement{InstanceID: instance.ID, Attempt: startupAttempt(instance), History: instance.NativeOwnershipWarnings}
+	if err := ack.Validate(); err != nil {
+		return nil, err
+	}
+	return ack, nil
 }

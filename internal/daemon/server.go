@@ -673,13 +673,13 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 				return
 			}
 			defer finish(true)
-			instance, err := s.destroyAcknowledged(ctx, request.InstanceID, request.Force, request.Target, request.AcknowledgeUnknownContainerCreates)
+			instance, err := s.destroyAcknowledged(ctx, request.InstanceID, request.Force, request.Target, request.AcknowledgeUnknownContainerCreates, request.AcknowledgeNativeSurvivors)
 			finish()
 			if err != nil {
 				writeError(w, err)
 				return
 			}
-			writeJSON(w, v1.InstanceResponse{APIVersion: v1.Version, Instance: instance})
+			writeJSON(w, v1.InstanceResponse{APIVersion: v1.Version, Instance: instance, NativeSurvivorsAcknowledged: request.AcknowledgeNativeSurvivors != nil})
 		case "/v1/fixtures", "/v1/fixtures/secret":
 			var request v1.FixturesRequest
 			if !decode(w, r, &request) || !compatible(w, request.APIVersion) {

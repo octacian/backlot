@@ -94,6 +94,14 @@ func (s *service) run(ctx context.Context, request v1.RunRequest) (v1.InstanceRe
 	return s.runMode(ctx, request, false)
 }
 func (s *service) runMode(ctx context.Context, request v1.RunRequest, reset bool) (v1.InstanceResponse, error) {
+	if request.AcknowledgeNativeSurvivors != nil {
+		if !reset || request.InstanceID == "" && request.Target == nil {
+			return v1.InstanceResponse{}, problem("invalid_request", "native survivor acknowledgement requires explicit reset")
+		}
+		if err := request.AcknowledgeNativeSurvivors.Validate(); err != nil {
+			return v1.InstanceResponse{}, err
+		}
+	}
 	if request.AllowImageChange && (request.InstanceID == "" && request.Target == nil || reset || request.Attached) {
 		return v1.InstanceResponse{}, problem("invalid_request", "allow_image_change is only supported by explicit restart")
 	}
@@ -236,6 +244,10 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 			return empty, err
 		}
 	}
+	ctx, err = s.store.acknowledgeNativeDeletion(ctx, id, request.AcknowledgeNativeSurvivors)
+	if err != nil {
+		return empty, err
+	}
 	var acceptanceSnapshot *plan.Snapshot
 	ordinaryPersistent := request.InstanceID == "" && snapshot.Plan.Lifetime == v1.Persistent
 	if ordinaryPersistent {
@@ -274,7 +286,7 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 		if err := s.checkWorkload(ctx); err != nil {
 			return empty, err
 		}
-		if _, err := s.stopExecution(id, lifecycleStopCheckpoints(ctx)...); err != nil {
+		if _, err := s.stopExecutionContext(ctx, id, lifecycleStopCheckpoints(ctx)...); err != nil {
 			err = lifecycleCheckpointError(ctx, err)
 			var typed *v1.PlanError
 			if !errors.As(err, &typed) || typed.Code != "collection_failed" {
@@ -330,7 +342,7 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 		if err := s.checkWorkload(ctx); err != nil {
 			return empty, err
 		}
-		if _, err := s.stopExecution(id, lifecycleStopCheckpoints(ctx)...); err != nil {
+		if _, err := s.stopExecutionContext(ctx, id, lifecycleStopCheckpoints(ctx)...); err != nil {
 			err = lifecycleCheckpointError(ctx, err)
 			var typed *v1.PlanError
 			if !errors.As(err, &typed) || typed.Code != "collection_failed" {
@@ -342,7 +354,7 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 		if err := s.checkWorkload(ctx); err != nil {
 			return empty, err
 		}
-		cleanup, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 		cleanupErr := s.store.removeResources(bulkStopContext(cleanup, lifecycleStopCheckpoints(ctx)), id)
 		cancel()
 		if cleanupErr != nil {
@@ -352,6 +364,9 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 			return empty, problem("cleanup_failed", s.store.recordCleanupFailure(id, cleanupErr).Error())
 		}
 	}
+	response.NativeSurvivorsAcknowledged = request.AcknowledgeNativeSurvivors != nil
+	// authz: replacement startup and its background cleanup inherit no deletion consent.
+	ctx = context.WithValue(ctx, nativeDeletionKey{}, (*v1.NativeSurvivorAcknowledgement)(nil))
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.workloadAllowed(ctx); err != nil {
@@ -445,6 +460,12 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 	return response, nil
 }
 func (s *service) stopExecution(id string, checkpoints ...func() bool) (v1.Instance, error) {
+	return s.stopExecutionContext(context.Background(), id, checkpoints...)
+}
+
+func (s *service) stopExecutionContext(ctx context.Context, id string, checkpoints ...func() bool) (v1.Instance, error) {
+	// Cleanup keeps its existing bounded budgets; explicit cancellation uses checkpoints.
+	ctx = context.WithoutCancel(ctx)
 	if !stopCheckpoint(checkpoints) {
 		return v1.Instance{}, context.Canceled
 	}
@@ -509,7 +530,7 @@ func (s *service) stopExecution(id string, checkpoints ...func() bool) (v1.Insta
 		if !stopCheckpoint(checkpoints) {
 			return instance, context.Canceled
 		}
-		if recoveryErr := s.store.recoverExecutionCause(id, v1.SettlementExplicitStop, emptyVerified, checkpoints...); recoveryErr != nil {
+		if recoveryErr := s.store.recoverExecutionContext(ctx, id, v1.SettlementExplicitStop, emptyVerified, checkpoints...); recoveryErr != nil {
 			return instance, recoveryErr
 		}
 		instance, err = s.store.inspect(id)
@@ -521,7 +542,7 @@ func (s *service) stopExecution(id string, checkpoints ...func() bool) (v1.Insta
 		}
 	}
 	if err == nil && !active(instance.Status) && (instance.Execution == nil || !instance.Execution.Kept) {
-		err = s.stopInstanceNetworks(&instance, checkpoints...)
+		err = s.stopInstanceNetworksContext(ctx, &instance, checkpoints...)
 	}
 	if err == nil && instance.Execution != nil && (instance.Execution.Settlement == nil || instance.Execution.Settlement.State != v1.ConsumerSettled) {
 		// A repeated acknowledged force-stop is idempotent, but its unknown native
@@ -537,6 +558,7 @@ func (s *service) stopExecution(id string, checkpoints ...func() bool) (v1.Insta
 		} else {
 			waived = false
 		}
+		waived = waived || s.store.acknowledgedNativeStop(ctx, instance)
 		if !waived {
 			err = problem("cleanup_failed", "consumer release remains unverified; inspect current settlement and restore recorded ownership before retrying stop")
 		}
@@ -545,7 +567,7 @@ func (s *service) stopExecution(id string, checkpoints ...func() bool) (v1.Insta
 }
 
 // Explicit stop also retires networks from older, already-stopped records.
-func (s *service) stopInstanceNetworks(instance *v1.Instance, checkpoints ...func() bool) error {
+func (s *service) stopInstanceNetworksContext(ctx context.Context, instance *v1.Instance, checkpoints ...func() bool) error {
 	g, err := s.store.resources(instance.ID)
 	if err != nil {
 		return err
@@ -572,7 +594,7 @@ func (s *service) stopInstanceNetworks(instance *v1.Instance, checkpoints ...fun
 	if _, err = s.store.execution(instance.ID, v1.Stopping, instance.Execution); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	if err = s.store.removeNetworks(bulkStopContext(ctx, checkpoints), instance.ID, &g, nil); err != nil {
 		result := *instance.Execution

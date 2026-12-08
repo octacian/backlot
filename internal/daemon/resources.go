@@ -437,7 +437,7 @@ func (s *store) removeNetworks(ctx context.Context, id string, g *resourceGenera
 	if len(networks.Resources) == 0 {
 		return nil
 	}
-	if err := s.guardAbandonedData(id); err != nil {
+	if err := s.guardAbandonedDataContext(ctx, id); err != nil {
 		return err
 	}
 	for _, r := range g.Containers {
@@ -499,7 +499,7 @@ func (s *store) removeResourcesWithForce(ctx context.Context, id string, force b
 	if err := s.guardDependentTasks(id); err != nil {
 		return err
 	}
-	if err := s.guardAbandonedData(id); err != nil {
+	if err := s.guardAbandonedDataContext(ctx, id); err != nil {
 		return err
 	}
 	g, err := s.resources(id)
@@ -590,7 +590,7 @@ func (s *service) destroySelected(ctx context.Context, id string, force bool, ta
 	return s.destroyAcknowledged(ctx, id, force, target, false)
 }
 
-func (s *service) destroyAcknowledged(ctx context.Context, id string, force bool, target *v1.SceneTarget, acknowledge bool) (v1.Instance, error) {
+func (s *service) destroyAcknowledged(ctx context.Context, id string, force bool, target *v1.SceneTarget, acknowledge bool, nativeAck ...*v1.NativeSurvivorAcknowledgement) (v1.Instance, error) {
 	if acknowledge && target != nil {
 		return v1.Instance{}, problem("invalid_request", "unknown container create acknowledgement requires an exact instance ID")
 	}
@@ -619,6 +619,13 @@ func (s *service) destroyAcknowledged(ctx context.Context, id string, force bool
 	defer unlock()
 	if target != nil {
 		if err := s.revalidateMutation(selected); err != nil {
+			return v1.Instance{}, err
+		}
+	}
+	if len(nativeAck) > 0 {
+		var err error
+		ctx, err = s.store.acknowledgeNativeDeletion(ctx, id, nativeAck[0])
+		if err != nil {
 			return v1.Instance{}, err
 		}
 	}
@@ -667,7 +674,7 @@ func (s *service) destroyLockedAcknowledged(ctx context.Context, id string, forc
 		}
 		return instance, err
 	}
-	instance, err = s.stopExecution(id, stopContextCheckpoints(ctx)...)
+	instance, err = s.stopExecutionContext(ctx, id, stopContextCheckpoints(ctx)...)
 	var keptStopErr error
 	// Cancellation may create a kept owner while the finite executor joins.
 	// Destroy must join that retained owner before removing its consumers' data.
@@ -723,7 +730,7 @@ func (s *service) destroyLockedAcknowledged(ctx context.Context, id string, forc
 			entry.resources = &generation
 			entry.mu.Unlock()
 		}
-		instance, err = s.stopExecution(id, stopContextCheckpoints(ctx)...)
+		instance, err = s.stopExecutionContext(ctx, id, stopContextCheckpoints(ctx)...)
 		if instance.Execution != nil && instance.Execution.Kept && entry != nil {
 			instance, err = s.stopKept(id, entry, stopContextCheckpoints(ctx)...)
 		}

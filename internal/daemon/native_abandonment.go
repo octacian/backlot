@@ -47,12 +47,19 @@ func (a nativeAbandonment) previousBoot() bool {
 	return err == nil && previous
 }
 
-// guardAbandonedData requires independent resource proof, never waiver itself,
-// before deleting data an unknown survivor might still consume. History is kept.
+// guardAbandonedData requires independent resource proof without explicit deletion consent.
+// Force-stop alone never authorizes data deletion. History is kept.
 func (s *store) guardAbandonedData(id string) error {
+	return s.guardAbandonedDataContext(context.Background(), id)
+}
+
+func (s *store) guardAbandonedDataContext(ctx context.Context, id string) error {
 	var history []nativeAbandonment
 	if err := s.db.View(func(tx *bolt.Tx) error { r, err := load(tx, id); history = r.NativeAbandonments; return err }); err != nil {
 		return err
+	}
+	if ack, _ := ctx.Value(nativeDeletionKey{}).(*v1.NativeSurvivorAcknowledgement); ack != nil && ack.InstanceID == id {
+		return matchNativeAcknowledgement(ack, id, history)
 	}
 	for _, a := range history {
 		if a.previousBoot() {
@@ -68,6 +75,61 @@ func (s *store) guardAbandonedData(id string) error {
 		}
 	}
 	return nil
+}
+
+// nativeDeletionKey carries invocation authority only through explicit deletion paths.
+type nativeDeletionKey struct{}
+
+func matchNativeAcknowledgement(ack *v1.NativeSurvivorAcknowledgement, id string, history []nativeAbandonment) error {
+	if err := ack.Validate(); err != nil {
+		return err
+	}
+	if ack.InstanceID != id || !reflect.DeepEqual(ack.History, abandonmentWarnings(history)) {
+		return problem("conflict", "native abandonment history changed; inspect and explicitly acknowledge again")
+	}
+	return nil
+}
+
+// acknowledgeNativeDeletion requires the selected instance's mutation lock.
+func (s *store) acknowledgeNativeDeletion(ctx context.Context, id string, ack *v1.NativeSurvivorAcknowledgement) (context.Context, error) {
+	if ack == nil {
+		return ctx, nil
+	}
+	if err := ack.Validate(); err != nil {
+		return ctx, err
+	}
+	err := s.db.View(func(tx *bolt.Tx) error {
+		r, err := load(tx, id)
+		if err != nil {
+			return err
+		}
+		if executionAttempt(r.Instance) != ack.Attempt {
+			return problem("conflict", "native acknowledgement target attempt changed; inspect and explicitly acknowledge again")
+		}
+		return matchNativeAcknowledgement(ack, id, r.NativeAbandonments)
+	})
+	if err != nil {
+		return ctx, err
+	}
+	return context.WithValue(ctx, nativeDeletionKey{}, ack), nil
+}
+
+func nativeDeletionAcknowledged(ctx context.Context, id string) bool {
+	ack, _ := ctx.Value(nativeDeletionKey{}).(*v1.NativeSurvivorAcknowledgement)
+	return ack != nil && ack.InstanceID == id
+}
+
+// relinquishedAttempt recognizes only an explicitly abandoned, cleared launch journal.
+func relinquishedAttempt(ctx context.Context, i v1.Instance, j runtimeRecord) bool {
+	if !nativeDeletionAcknowledged(ctx, i.ID) || i.Execution == nil || j.Attempt != i.Execution.Attempt || len(j.Groups) != 0 || j.LaunchPending {
+		return false
+	}
+	for _, warning := range i.NativeOwnershipWarnings {
+		if warning.Attempt == j.Attempt {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *service) stopRuntimeRequest(ctx context.Context, request v1.StopRequest) (v1.Instance, error) {
@@ -352,4 +414,25 @@ func (s *store) abandonManaged(ctx context.Context, r *managedRecord, expected m
 	}
 	*r = next
 	return nil
+}
+
+// acknowledgedNativeStop permits only native uncertainty already covered by consent.
+// Current, non-abandoned launches still require authenticated cleanup, never a census.
+func (s *store) acknowledgedNativeStop(ctx context.Context, i v1.Instance) bool {
+	if !nativeDeletionAcknowledged(ctx, i.ID) || i.Execution == nil || i.Execution.Settlement == nil {
+		return false
+	}
+	if err := s.guardAbandonedDataContext(ctx, i.ID); err != nil {
+		return false
+	}
+	for _, b := range i.Execution.Settlement.Blockers {
+		if b.InstanceID != i.ID || b.Code != "native_abandoned" && b.Code != "no_release_evidence" && b.Code != "native_unproven" {
+			return false
+		}
+	}
+	j, err := s.runtime(i.ID)
+	if err != nil {
+		return false
+	}
+	return relinquishedAttempt(ctx, i, j) || verifyNativeRelease(j, i.Execution) == nil && (j.NativeNotStarted || j.GatewayOnlyCleanup || len(j.Groups) > 0)
 }

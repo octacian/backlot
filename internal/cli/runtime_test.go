@@ -65,3 +65,15 @@ func TestUnknownCreateAcknowledgementOnlyExactDestroy(t *testing.T) {
 		}
 	}
 }
+
+func TestNativeSurvivorAcknowledgementOnlyDestructiveActions(t *testing.T) {
+	for _, action := range []string{"run", "restart", "stop", "scene start", "scene restart", "scene stop", "checkout destroy", "orphan cleanup"} {
+		var stdout, stderr bytes.Buffer
+		command := NewCommand(v1.VersionResponse{APIVersion: v1.Version}, &stdout, &stderr)
+		args := append([]string{"backlot"}, strings.Fields(action)...)
+		args = append(args, "--acknowledge-native-survivors")
+		if err := command.Run(context.Background(), args); err == nil || !strings.Contains(err.Error(), "unknown option") {
+			t.Fatal("unsupported native acknowledgement accepted", action, err)
+		}
+	}
+}

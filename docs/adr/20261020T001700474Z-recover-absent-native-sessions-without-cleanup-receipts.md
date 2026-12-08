@@ -6,7 +6,7 @@ implementation: implemented
 summary: 'Use boot-scoped native launch records and explicit force-stop waivers while keeping ownership, collection and original exits independent.'
 tags: [native, gateway, recovery, ownership]
 supersedes: [/docs/adr/20261008T004039730Z-supervise-cooperative-native-process-groups-with-durable-guardian-identity.md, /docs/adr/20261016T201500000Z-support-explicit-linux-managed-https-reachability.md]
-superseded_by: [/docs/adr/20261028T234801079Z-retain-bounded-attempt-history-and-erase-it-on-successful-destroy.md, /docs/adr/20261021T001732173Z-register-private-project-configuration.md]
+superseded_by: [/docs/adr/20261028T234801079Z-retain-bounded-attempt-history-and-erase-it-on-successful-destroy.md, /docs/adr/20261021T001732173Z-register-private-project-configuration.md, /docs/adr/20261207T214531116Z-allow-explicit-data-deletion-despite-relinquished-native-survivors.md]
 related: []
 tracking: []
 implemented_by: ["https://github.com/octacian/backlot/commit/a17f9c907c5f2f912ac6a75d66d7b38edc75e874"]
@@ -64,3 +64,7 @@ no periodic scanner, public rescue service or automatic restart is added.
 ## More Information
 
 [Recovery operations](/docs/https.md), [native authority](/internal/native/authority.go).
+
+The [explicit native-survivor deletion decision](/docs/adr/20261207T214531116Z-allow-explicit-data-deletion-despite-relinquished-native-survivors.md)
+replaces mandatory independent absence proof only for explicitly acknowledged
+reset/destroy. Other supervision, recovery and waiver guarantees remain in force.

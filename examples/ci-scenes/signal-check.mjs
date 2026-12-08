@@ -70,7 +70,8 @@ try {
     assert.equal(result.signal, null, stderr);
     assert.equal(result.code, expected, stderr || stdout);
     const joined = events.filter(e => e.checkpoint === 'interrupted run client');
-    assert.deepEqual(joined.map(e => e.id).sort(), [...checkpoint.ids].sort(), 'every retained CLI must join');
+    assert.deepEqual(joined.map(e => e.id).sort(), [...checkpoint.ids].sort(),
+      `every retained CLI must join with its accepted identity: ${JSON.stringify({ joined, stdout, stderr })}`);
     for (const client of joined) {
       assert.equal(client.cli_exit, expected, JSON.stringify(client));
       assert.equal(client.client_signal, null, 'CLI handled cancellation rather than being killed');

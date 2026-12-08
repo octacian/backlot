@@ -121,7 +121,10 @@ and log records (`starting`, `ready`, `stopping`, `stopped`, `failure`, `log`, a
 explicit gap/warning records). The ready result includes declared
 [startup details](manifest.md#components-and-scenes); private attachment authority
 is never command output.
-Default starts still return at readiness and leave runtime running. Disposable
+Human interactive `scene start` selects attachment by default; `--detached` / `-d`
+selects readiness-return behavior. Machine, pipe and dumb-terminal defaults, `run`
+defaults and API defaults remain detached. See [CLI attachment controls](cli.md#commands-and-defaults)
+for terminal selection, the ready-only `d` key and unknown release outcomes. Disposable
 scenes, terminal arguments, `--keep-on-failure`, restart and reset reject attached mode.
 
 An attached start refuses existing runtime rather than adopting it. Ordinary

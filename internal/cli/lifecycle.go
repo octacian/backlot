@@ -18,10 +18,25 @@ import (
 )
 
 type lifecycleObservationKey struct{}
+
+// releasedOutputError carries only the closed output owner to main. Unwrap keeps
+// the original classification; it grants no runtime or cancellation authority.
+type releasedOutputError struct {
+	cause error
+	owner *attachedPresentation
+}
+
+// Error retains the original diagnostic text without exposing the owner.
+func (e *releasedOutputError) Error() string { return e.cause.Error() }
+
+// Unwrap retains the original exit and error classification.
+func (e *releasedOutputError) Unwrap() error { return e.cause }
+
 type lifecycleObservation struct {
 	mu               sync.Mutex
 	failed, complete bool
 	attached         bool
+	detached         *v1.InstanceResponse
 }
 type lifecycleWriter struct {
 	mu     *sync.Mutex
@@ -94,6 +109,32 @@ func lifecycleInterruption(err error) bool {
 // observeLifecycle only owns signal intent and observation. Domain adapters retain
 // their existing requests, output and lease/attachment rules; no effects are retried.
 func observeLifecycle(ctx context.Context, c *urfave.Command, cli *client.Client, kind string, run func(context.Context, *urfave.Command, *v1.LifecycleIdentity) error, provided ...<-chan os.Signal) (resultErr error) {
+	var state *lifecycleObservation
+	var presentation *attachedPresentation
+	summaryCommand := c
+	// Registered first: input and screen restoration precede the final detached
+	// summary. Once acknowledged, output failure cannot reacquire cleanup authority.
+	defer func() {
+		if state == nil {
+			return
+		}
+		state.mu.Lock()
+		detached := state.detached
+		state.mu.Unlock()
+		if detached != nil {
+			text := formatHuman(humanColor(summaryCommand.Writer), "Detached %s; scene remains running.\nStop: %s\n", hID(detached.Instance.ID), hCommand(scopedCommand(summaryCommand, "stop", detached.Instance.ID)))
+			var err error
+			if presentation != nil {
+				err = presentation.finalSummary(text)
+			} else {
+				_, err = writeHuman(summaryCommand.Writer, text)
+			}
+			resultErr = errors.Join(resultErr, err)
+			if resultErr != nil && presentation != nil {
+				resultErr = &releasedOutputError{cause: resultErr, owner: presentation}
+			}
+		}
+	}()
 	var signals <-chan os.Signal
 	if len(provided) > 0 {
 		signals = provided[0]
@@ -127,21 +168,30 @@ func observeLifecycle(ctx context.Context, c *urfave.Command, cli *client.Client
 		}
 		return &ExitError{Code: 130}
 	}
-	var presentation *attachedPresentation
-	if c.Bool("attached") && !c.Bool("json") {
+	attached := attachedMode(c)
+	interactive := interactiveAttachment(c)
+	if attached && !c.Bool("json") {
 		presentation = newAttachedPresentation(c)
+		defer closeAttachedPresentation(presentation, &resultErr)
 		if presentation.sink != nil {
-			defer closeAttachedPresentation(presentation, &resultErr)
 			ctx = context.WithValue(ctx, attachedPresentationKey{}, presentation)
 			c = presentation.outputCommand()
 		}
+	}
+	if attached && interactive {
+		input, err := newAttachedInput()
+		if err != nil {
+			return output(c, nil, fmt.Errorf("configure attached terminal input: %w", err))
+		}
+		defer func() { resultErr = errors.Join(resultErr, input.Close()) }()
+		ctx = context.WithValue(ctx, attachedInputKey{}, input)
 	}
 	observation, stop := context.WithCancel(ctx)
 	defer stop()
 	if presentation != nil {
 		presentation.outputContext = observation
 	}
-	state := &lifecycleObservation{attached: c.Bool("attached")}
+	state = &lifecycleObservation{attached: attached}
 	observation = context.WithValue(observation, lifecycleObservationKey{}, state)
 	var outputMu sync.Mutex
 	worker := *c
@@ -155,7 +205,18 @@ func observeLifecycle(ctx context.Context, c *urfave.Command, cli *client.Client
 	code := 130
 	var result error
 	for {
-		if settled && (!interrupted || controlDone) {
+		state.mu.Lock()
+		released, failed := state.detached != nil, state.failed
+		state.mu.Unlock()
+		if settled && (!interrupted || controlDone || released) {
+			// A validated release retires initiating cancellation authority even
+			// when its ordinary transient handle has already become unavailable.
+			if released {
+				if result == nil && failed {
+					return &ExitError{Code: 1}
+				}
+				return result
+			}
 			if interrupted && (status == "unknown" || status == "rejected") {
 				return &v1.PlanError{Code: "result_unknown", Message: "cancellation not acknowledged; inspect known targets before explicit recovery"}
 			}

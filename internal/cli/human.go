@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -136,10 +137,16 @@ func humanPrintln(w io.Writer, args ...any) (int, error) {
 
 // WriteDiagnostic emits the single main-owned diagnostic without changing its
 // classification or exit status. Machine diagnostics retain their original bytes.
+// Post-detach failures retain bounded output through the closed terminal owner.
 func WriteDiagnostic(c *urfave.Command, err error) error {
 	if c.Bool("json") {
 		_, writeErr := fmt.Fprintln(c.ErrWriter, err)
 		return writeErr
+	}
+	var released *releasedOutputError
+	if errors.As(err, &released) && released.owner != nil {
+		writer := humanOutputWriter(c, c.ErrWriter)
+		return released.owner.finalOutput(writer, formatHuman(humanColor(writer), "%s\n", hFailure(err)))
 	}
 	_, writeErr := humanPrintln(humanOutputWriter(c, c.ErrWriter), hFailure(err))
 	return writeErr

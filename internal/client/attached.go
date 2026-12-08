@@ -42,3 +42,20 @@ func (c *Client) Attached(ctx context.Context, request v1.AttachedRequest, cance
 	}
 	return response, mutationError(path, request, err)
 }
+
+// DetachAttached releases the exact attachment and initiating cancellation authority.
+// An unusable reply leaves release unknown; callers must not retry automatically.
+func (c *Client) DetachAttached(ctx context.Context, request v1.AttachedRequest) (v1.AttachedDetachResponse, error) {
+	const path = "/v1/attached/detach"
+	var response v1.AttachedDetachResponse
+	err := c.call(ctx, http.MethodPost, path, request, &response)
+	if err != nil {
+		return response, err
+	}
+	scene := v1.SceneResponse{APIVersion: response.APIVersion, DaemonGeneration: response.DaemonGeneration, Outcome: v1.SceneFound, Result: &response.Result}
+	err = validateScene(scene, v1.SceneTarget{InstanceID: request.InstanceID}, true)
+	if err == nil && (!response.Detached || response.DaemonGeneration != request.Owner.DaemonGeneration || response.Result.Attachment != nil || response.Result.Instance.Status != v1.RuntimeReady || response.Result.Instance.Execution == nil || response.Result.Instance.Execution.Attempt != request.Owner.Attempt) {
+		err = responseError()
+	}
+	return response, mutationError(path, request, err)
+}

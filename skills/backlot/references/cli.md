@@ -30,7 +30,7 @@ accept `--state-dir PATH` and operate only in that daemon's scope.
 | `prepare SCENE [--project PATH] [--config PATH]` | Daemon records metadata only; returns disposable lease when applicable |
 | `run SCENE [--project PATH] [--config PATH] [-- ARGS...]` | Execute; persistent returns at readiness, disposable after collection/cleanup |
 | `task run TASK --scene SCENE [--project PATH] [-- ARGS...]` / `task run TASK --instance ID [-- ARGS...]` | Explicit finite native task against an already-ready persistent parent; returns its independent leased execution result |
-| `scene start SCENE [--project PATH] [--config PATH]` | Ensure a named persistent scene is running in the selected checkout |
+| `scene start SCENE [--detached/-d] [--project PATH] [--config PATH]` | Human interactive terminals own a new persistent attempt; detached/machine mode ensures readiness in the selected checkout |
 | `restart ID [--config PATH]` / `scene restart SCENE [--project PATH] [--config PATH]` | Persistent only; read current recorded project/config sources and apply compatible drift, retaining data |
 | `reset ID [--config PATH]` / `scene reset SCENE [--project PATH] [--config PATH]` | Persistent only; stop, remove old owned generation, then start fresh; destructive |
 | `stop ID` / `scene stop SCENE [--project PATH]` | Stop selected runtime/routes, release verified-unused instance networks and retain data; named stop uses recorded selection |
@@ -609,21 +609,42 @@ cleanup remains available independently of current sources.
 `--job-timeout 30m`, `--stop-grace 10s`. Execution budgets accept `0s` for unlimited;
 other applicable finite budgets and leases still apply. Stop grace is finite and
 nonnegative. `run --keep-on-failure` is disposable only; success still cleans up.
-`run --attached` and `scene start --attached` own a new persistent attempt until
-client cancellation/loss; no tails or keep-on-failure. On a usable terminal shared
+`scene start` defaults to attached when stdin and the actual stdout destination
+are terminals, `TERM` is not `dumb`, and JSON is off. `--detached` / `-d` returns
+at readiness and leaves runtime running. JSON, pipes and dumb terminals retain
+the detached default. `--attached` remains explicit opt-in, including typed
+NDJSON with `--json`; it conflicts with `--detached` before effects.
+`run` retains its existing detached default and explicit `--attached` option;
+restart, reset and task defaults are unchanged.
+
+Attached starts own a new persistent attempt until client cancellation/loss;
+no tails or keep-on-failure. They refuse existing runtime instead of adopting it:
+use `scene start --detached` to ensure existing work, or status/logs to observe it.
+On a usable terminal shared
 by stdout and stderr, attached output keeps the full instance ID, public scene
-URL when available, all authorized startup details and a Ctrl+C legend pinned
+URL when available, all authorized startup details and a controls legend pinned
 below scrolling logs. The footer wraps and reflows on resize. If it cannot fit
 alongside log output, an explicit terminal-too-small notice precedes complete
 plain details; enlarging the terminal restores pinning. Redirected, split,
 unknown-size and dumb destinations retain append-only output; JSON/NDJSON is
-unchanged. Input is not captured. Ctrl+C still stops the owned attempt.
+unchanged. Interactive input preserves Ctrl+C signal handling. Once the exact
+attempt is observed ready, lowercase `d` without Enter explicitly releases its
+attachment and initiating cancellation authority, then restores the terminal and
+prints its ID and scoped stop command. Other keys do not detach; Ctrl+D/input EOF
+is client loss, not release. Ctrl+C/SIGTERM still stop and join the owned attempt.
+Noninteractive attachment consumes no input.
+
+Only an acknowledged release exits 0 as detached. A missing/unusable reply exits
+nonzero with release unknown; runtime may be detached or may still stop on lease
+expiry. Inspect the recorded ID before explicit recovery. No automatic retry or
+fallback stop follows that unknown release. Output failure after acknowledged
+release remains nonzero without cancelling the detached scene.
 
 `restart --allow-image-change` explicitly accepts changed build-image compatibility
 risk. See
 [lifecycle/drift](daemon.md#identity-and-lifecycle) before restart/reset.
 
-Persistent `run` and `scene start` wait for starting work or return an already-ready
+Persistent `run` and detached `scene start` wait for starting work or return an already-ready
 scene, reporting unapplied configuration changes. After preparation, stop, failure,
 cancellation or interruption, they can start one new attempt once prior work and
 cleanup finish. Identity, data and paired credentials survive. New attempts use

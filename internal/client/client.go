@@ -311,6 +311,8 @@ func (c *Client) Doctor(ctx context.Context, request v1.DoctorRequest) (v1.Docto
 
 func mutationPath(path string) bool {
 	switch path {
+	case "/v1/attached/detach":
+		return true
 	case "/v1/infra/start", "/v1/runtime/stop-all", "/v1/tasks/run", "/v1/projects/reassociate", "/v1/attempts/prune", "/v1/export", "/v1/prepare", "/v1/run", "/v1/restart", "/v1/reset", "/v1/runtime/stop", "/v1/destroy", "/v1/stop", "/v1/cancel", "/v1/renew", "/v1/scenes/start", "/v1/scenes/stop", "/v1/attached/renew", "/v1/attached/cancel", "/v1/gateway/start", "/v1/gateway/stop", "/v1/gateway/restart", "/v1/shared/start", "/v1/shared/stop", "/v1/shared/restart", "/v1/shared/destroy":
 		return true
 	}

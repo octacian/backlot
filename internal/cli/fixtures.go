@@ -35,22 +35,23 @@ func fixtureCommands() []*urfave.Command {
 			if err != nil || c.Bool("json") {
 				return output(c, response, err)
 			}
+			rows := [][]humanSpan{}
 			for _, fixture := range response.Fixtures {
 				value := fixture.Value
 				if fixture.Sensitive && !secret {
 					value = "[redacted]"
 				}
-				var writeErr error
+				row := []humanSpan{hLabel(fixture.Component + "/" + fixture.Name), plain(value)}
 				if secret || c.Bool("verbose") {
-					_, writeErr = humanPrintf(c.Writer, "%s/%s: %s (%s)\n", fixture.Component, fixture.Name, value, fixture.Description)
-				} else {
-					_, writeErr = humanPrintf(c.Writer, "%s/%s: %s\n", fixture.Component, fixture.Name, value)
+					row = append(row, plain(fixture.Description))
 				}
-				if writeErr != nil {
-					return writeErr
-				}
+				rows = append(rows, row)
 			}
-			return nil
+			headers := []string{"Fixture", "Value"}
+			if secret || c.Bool("verbose") {
+				headers = append(headers, "Description")
+			}
+			return summaryTable(c.Writer, headers, rows)
 		}})
 	}
 	return commands

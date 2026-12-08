@@ -2,7 +2,7 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
+	"fmt"
 
 	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/daemon"
@@ -36,18 +36,19 @@ func sceneDiscoveryCommands() []*urfave.Command {
 				if c.Bool("json") {
 					return output(c, r, nil)
 				}
-				for _, s := range r.Scenes {
-					var err error
-					if c.Bool("verbose") {
-						_, err = humanPrintf(c.Writer, "%s  %s  %d components  terminal=%s  publication=%t\n", s.Name, s.Lifetime, s.ComponentCount, s.TerminalJob, s.Publication)
-					} else {
-						_, err = humanPrintf(c.Writer, "%s  %s  terminal=%s\n", s.Name, s.Lifetime, s.TerminalJob)
-					}
-					if err != nil {
-						return err
-					}
+				headers := []string{"Scene", "Lifetime", "Terminal"}
+				rows := make([][]humanSpan, 0, len(r.Scenes))
+				if c.Bool("verbose") {
+					headers = append(headers, "Components", "Publication")
 				}
-				return nil
+				for _, scene := range r.Scenes {
+					row := []humanSpan{hLabel(scene.Name), {Text: string(scene.Lifetime)}, hLabel(scene.TerminalJob)}
+					if c.Bool("verbose") {
+						row = append(row, humanSpan{Text: fmt.Sprint(scene.ComponentCount)}, humanSpan{Text: fmt.Sprint(scene.Publication)})
+					}
+					rows = append(rows, row)
+				}
+				return summaryTable(c.Writer, headers, rows)
 			}
 			r, err := plan.DescribeScene(c.String("project"), c.Args().First())
 			return discoveryOutput(c, r, err)
@@ -61,15 +62,10 @@ func discoveryOutput(c *urfave.Command, value any, err error) error {
 	if err != nil || c.Bool("json") {
 		return output(c, value, err)
 	}
-	_, logPage := value.(v1.LogPageResponse)
-	if !c.Bool("verbose") || logPage {
-		if handled, err := conciseDiscovery(c, value); handled {
-			return err
-		}
+	if handled, err := conciseDiscovery(c, value); handled {
+		return err
 	}
-	encoder := json.NewEncoder(humanOutputWriter(c, c.Writer))
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(value)
+	return fmt.Errorf("unsupported human discovery result %T", value)
 }
 
 func configCommand() *urfave.Command {

@@ -1,8 +1,9 @@
 package cli
 
 import (
-	"encoding/json"
+	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	v1 "github.com/octacian/backlot/api/v1"
@@ -14,38 +15,55 @@ import (
 func conciseDiscovery(c *urfave.Command, value any) (bool, error) {
 	w := humanOutputWriter(c, c.Writer)
 	switch r := value.(type) {
+	case v1.VersionResponse:
+		return true, humanFields(w, humanField{"Version", plain(r.Version)}, humanField{"API", plain(r.APIVersion)}, humanField{"State version", plain(r.StateVersion)}, humanField{"Commit", hID(r.Commit)}, humanField{"Build time", plain(r.BuildTime)})
 	case v1.SceneDescriptionResponse:
-		if _, err := humanPrintf(w, "%s %s/%s (%s); terminal=%s\n", hLabel("Scene"), r.Project, r.Scene.Name, r.Scene.Lifetime, r.Scene.TerminalJob); err != nil {
-			return true, err
-		}
-		for _, component := range r.Components {
-			if _, err := humanPrintf(w, "%s: %s %s\n", hLabel(component.Name), component.Runtime, component.Kind); err != nil {
-				return true, err
-			}
-		}
-		_, err := humanPrintf(w, "Prerequisites (not checked): tools=%s; inputs=%s; seeds=%s; required=%s; pass-through=%s; Docker=%t; Caddy=%t\n", strings.Join(r.Prerequisites.Tools, ", "), inputNames(r.Prerequisites.Inputs), strings.Join(r.Prerequisites.Seeds, ", "), strings.Join(r.Prerequisites.Required, ", "), strings.Join(r.Prerequisites.PassThrough, ", "), r.Prerequisites.Docker, r.Prerequisites.Caddy)
-		return true, err
+		return true, sceneDescriptionOutput(c, r)
 	case v1.ConfigurationResponse:
 		if _, err := humanPrintf(w, "%s\n%s %s\n%s %s (present=%t)\n%s %s (present=%t; association=%s)\n%s %s\n", r.Context, hLabel("Manifest:"), terminalText(r.ManifestPath), hLabel("Machine:"), terminalText(r.MachinePath), r.MachinePresent, hLabel("Private:"), terminalText(r.PrivatePath), r.PrivatePresent, hStatus(r.Association), hLabel("Prospective daemon:"), terminalText(r.DaemonDirectory)); err != nil {
 			return true, err
 		}
+		if c.Bool("verbose") {
+			if err := humanFields(w, humanField{"Default machine", humanSpan{Text: r.DefaultMachinePath}}, humanField{"Prospective socket", humanSpan{Text: r.DaemonSocket}}); err != nil {
+				return true, err
+			}
+		}
+		rows := [][]humanSpan{}
 		for _, input := range r.Inputs {
-			if _, err := humanPrintf(w, "%s %s: configured=%t\n", hLabel("Input"), hLabel(input.Name), input.Configured); err != nil {
-				return true, err
+			row := []humanSpan{hLabel(input.Name), {Text: fmt.Sprint(input.Configured)}}
+			if c.Bool("verbose") {
+				row = append(row, humanSpan{Text: input.Description}, humanSpan{Text: fmt.Sprint(input.Secret)}, humanSpan{Text: input.Generate})
 			}
+			rows = append(rows, row)
 		}
+		headers := []string{"Input", "Configured"}
+		if c.Bool("verbose") {
+			headers = append(headers, "Description", "Secret", "Generate")
+		}
+		if err := summaryTable(w, headers, rows); err != nil {
+			return true, err
+		}
+		rows = nil
 		for _, tool := range r.Tools {
-			if _, err := humanPrintf(w, "%s %s: %s (%s: %s)\n", hLabel("Tool"), hLabel(tool.Name), terminalText(tool.Candidate), tool.SourceLayer, terminalText(tool.SourcePath)); err != nil {
-				return true, err
-			}
+			rows = append(rows, []humanSpan{hLabel(tool.Name), {Text: tool.Candidate}, {Text: tool.SourceLayer}, {Text: tool.SourcePath}})
 		}
-		// Provider settings are effective configuration, not optional provenance.
-		return true, configurationSettings(w, r)
+		if err := summaryTable(w, []string{"Tool", "Candidate", "Source layer", "Source path"}, rows); err != nil {
+			return true, err
+		}
+		return true, configurationSettings(w, r, c.Bool("verbose"))
+
 	case v1.DaemonConfigurationResponse:
-		_, err := humanPrintf(w, "%s\n%s %s\n%s %s; retention: %d attempts, %s, %d bytes\n", r.Context, hLabel("Directory:"), terminalText(r.Directory), hLabel("Lease:"), r.LeaseDuration, r.RetentionAttempts, r.RetentionAge, r.RetentionBytes)
-		return true, err
+		if _, err := humanPrintln(w, r.Context); err != nil {
+			return true, err
+		}
+		fields := []humanField{{"Directory", humanSpan{Text: r.Directory}}, {"Lease", humanSpan{Text: r.LeaseDuration}}, {"Retention attempts", humanSpan{Text: fmt.Sprint(r.RetentionAttempts)}}, {"Retention age", humanSpan{Text: r.RetentionAge}}, {"Retention bytes", humanSpan{Text: fmt.Sprint(r.RetentionBytes)}}}
+		if c.Bool("verbose") {
+			fields = append(fields, humanField{"API", humanSpan{Text: r.APIVersion}}, humanField{"State version", humanSpan{Text: fmt.Sprint(r.StateVersion)}}, humanField{"Daemon generation", hID(r.DaemonGeneration)}, humanField{"Socket", humanSpan{Text: r.Socket}})
+		}
+		return true, humanFields(w, fields...)
+
 	case v1.ContractsResponse:
-		if _, err := humanPrintf(w, "%s (API %s, state %d)\n%s %s\n", r.Context, r.APIVersion, r.StateVersion, hLabel("Schemas:"), strings.Join(r.Schemas, ", ")); err != nil {
+		if _, err := humanPrintf(w, "%s (API %s, state %d)\n", r.Context, r.APIVersion, r.StateVersion); err != nil {
 			return true, err
 		}
 		if r.Executable != nil {
@@ -58,21 +76,40 @@ func conciseDiscovery(c *urfave.Command, value any) (bool, error) {
 				return true, err
 			}
 		}
-		for _, contract := range r.Contracts {
-			if _, err := humanPrintf(w, "%s: %s\n", hID(contract.ID), contract.Mode); err != nil {
+		if err := humanList(w, "Schemas", r.Schemas); err != nil {
+			return true, err
+		}
+		if c.Bool("verbose") && r.Executable != nil {
+			if err := humanFields(w, humanField{"Executable API", humanSpan{Text: r.Executable.APIVersion}}, humanField{"Executable state version", humanSpan{Text: fmt.Sprint(r.Executable.StateVersion)}}, humanField{"Commit", hID(r.Executable.Commit)}, humanField{"Build time", humanSpan{Text: r.Executable.BuildTime}}); err != nil {
 				return true, err
 			}
 		}
-		return true, nil
+		rows := [][]humanSpan{}
+		for _, contract := range r.Contracts {
+			rows = append(rows, []humanSpan{hID(contract.ID), {Text: contract.Mode}})
+		}
+		return true, summaryTable(w, []string{"Contract", "Mode"}, rows)
+
 	case v1.HistoryResponse:
 		if _, err := humanPrintln(w, hLabel("Instance:"), hID(r.InstanceID)); err != nil {
 			return true, err
 		}
-		for _, a := range r.Attempts {
-			if _, err := humanPrintf(w, "%s: %s; completed=%s; evidence expired=%t; protected=%t\n", hID(a.Attempt), hStatus(a.Status), a.CompletedAt, a.EvidenceExpired, a.Protected); err != nil {
-				return true, err
-			}
+		rows := [][]humanSpan{}
+		headers := []string{"Attempt", "Status", "Completed", "Evidence expired", "Protected"}
+		if c.Bool("verbose") {
+			headers = append(headers, "Provenance", "Sequence")
 		}
+		for _, a := range r.Attempts {
+			row := []humanSpan{hID(a.Attempt), hStatus(a.Status), {Text: a.CompletedAt}, {Text: fmt.Sprint(a.EvidenceExpired)}, {Text: fmt.Sprint(a.Protected)}}
+			if c.Bool("verbose") {
+				row = append(row, humanSpan{Text: a.Provenance}, humanSpan{Text: fmt.Sprint(a.Sequence)})
+			}
+			rows = append(rows, row)
+		}
+		if err := summaryTable(w, headers, rows); err != nil {
+			return true, err
+		}
+
 		if r.Continuation != "" {
 			_, err := humanPrintln(w, "Continue with --after", r.Continuation)
 			return true, err
@@ -80,26 +117,58 @@ func conciseDiscovery(c *urfave.Command, value any) (bool, error) {
 		return true, nil
 	case v1.HistoryPruneResponse:
 		protected := 0
+		rows := [][]humanSpan{}
+		headers := []string{"Attempt", "Protected", "Protection"}
+		if c.Bool("verbose") {
+			headers = append(headers, "Bytes")
+		}
 		for _, a := range r.Attempts {
 			if a.Protected {
 				protected++
-				if _, err := humanPrintf(w, "%s %s: %s\n", hLabel("Protected"), hID(a.Attempt), terminalText(a.Protection)); err != nil {
+			}
+			row := []humanSpan{hID(a.Attempt), {Text: fmt.Sprint(a.Protected)}, {Text: a.Protection}}
+			if c.Bool("verbose") {
+				row = append(row, humanSpan{Text: fmt.Sprint(a.Bytes)})
+			}
+			rows = append(rows, row)
+		}
+		if err := summaryTable(w, headers, rows); err != nil {
+			return true, err
+		}
+		if c.Bool("verbose") {
+			for _, a := range r.Attempts {
+				if err := humanList(w, "Reasons for "+a.Attempt, a.Reasons); err != nil {
 					return true, err
 				}
-			} else if _, err := humanPrintln(w, hLabel("Selected attempt:"), hID(a.Attempt)); err != nil {
-				return true, err
 			}
 		}
 		_, err := humanPrintf(w, "%s %s: dry-run=%t; %d removable, %d protected\n", hLabel("Instance"), hID(r.InstanceID), r.DryRun, len(r.Attempts)-protected, protected)
 		return true, err
+
 	case v1.AttemptResponse:
 		a := r.Attempt
 		response := v1.InstanceResponse{Instance: v1.Instance{ID: a.InstanceID, Status: a.Status, Execution: &a.Result, NativeOwnershipWarnings: a.NativeOwnershipWarnings}}
 		if _, err := humanPrintf(w, "%s %s (provenance: %s)\n", hLabel("Historical attempt"), hID(a.Result.Attempt), a.Provenance); err != nil {
 			return true, err
 		}
-		return true, outputWithAttempt(c, response, nil, a.Result.Attempt)
+		if c.Bool("verbose") {
+			if err := humanFields(w, humanField{"Sequence", humanSpan{Text: fmt.Sprint(a.Sequence)}}, humanField{"Created", humanSpan{Text: a.CreatedAt}}, humanField{"Started", humanSpan{Text: a.StartedAt}}, humanField{"Source project", plain(a.Source.Project)}, humanField{"Source scene", plain(a.Source.Scene)}, humanField{"Source lifetime", plain(a.Source.Lifetime)}, humanField{"Source checkout ID", hID(a.Source.CheckoutID)}, humanField{"Source Git head", hID(a.Source.GitHead)}, humanField{"Manifest digest", hID(a.Source.ManifestDigest)}, humanField{"Config digest", hID(a.Source.ConfigDigest)}, humanField{"Effective config digest", hID(a.Source.EffectiveConfigDigest)}); err != nil {
+				return true, err
+			}
+		}
+		if err := outputWithAttempt(c, response, nil, a.Result.Attempt); err != nil {
+			return true, err
+		}
+		if c.Bool("verbose") {
+			return true, historicalMetadataOutput(w, a)
+		}
+		return true, nil
 	case v1.LogPageResponse:
+		if len(r.Records) == 0 {
+			if _, err := humanPrintln(w, "No log records in this page."); err != nil {
+				return true, err
+			}
+		}
 		for _, record := range r.Records {
 			if err := writeLogRecord(c, record); err != nil {
 				return true, err
@@ -121,34 +190,42 @@ func conciseDiscovery(c *urfave.Command, value any) (bool, error) {
 	return false, nil
 }
 
-func inputNames(inputs []v1.DeclaredInput) string {
-	names := make([]string, 0, len(inputs))
-	for _, input := range inputs {
-		names = append(names, input.Name)
+// configurationSettings renders only already allowlisted effective settings.
+func configurationSettings(w io.Writer, r v1.ConfigurationResponse, verbose bool) error {
+	if d := r.Docker; d != nil {
+		if err := humanBlock(w, hLabel("Docker"), humanSpan{Text: "endpoint: " + d.Endpoint}, humanSpan{Text: "host_address: " + d.HostAddress}, humanSpan{Text: "publish_address: " + d.PublishAddress}); err != nil {
+			return err
+		}
 	}
-	return strings.Join(names, ", ")
+	if d := r.Caddy; d != nil {
+		port := "default"
+		if d.HTTPSPort != nil {
+			port = fmt.Sprint(*d.HTTPSPort)
+		}
+		if err := humanBlock(w, hLabel("Caddy"), humanSpan{Text: "mode: " + d.Mode}, humanSpan{Text: "executable: " + d.Executable}, humanSpan{Text: "https_bind_address: " + d.HTTPSBindAddress}, humanSpan{Text: "https_port: " + port}, humanSpan{Text: "endpoint: " + d.Endpoint}, humanSpan{Text: "scope: " + d.Scope}, humanSpan{Text: "domain_suffix: " + d.DomainSuffix}, humanSpan{Text: "host_address: " + d.HostAddress}); err != nil {
+			return err
+		}
+	}
+	if d := r.DeclaredStorage; d != nil {
+		if err := humanBlock(w, hLabel("Declared storage intent"), humanSpan{Text: "directory: " + d.Directory}, humanSpan{Text: "retention_age: " + d.RetentionAge}, humanSpan{Text: fmt.Sprintf("retention_bytes: %d", d.RetentionBytes)}); err != nil {
+			return err
+		}
+	}
+	if !verbose {
+		return nil
+	}
+	d := r.Defaults
+	return humanBlock(w, hLabel("Prospective defaults"), humanSpan{Text: "startup_timeout: " + d.Execution.StartupTimeout}, humanSpan{Text: "job_timeout: " + d.Execution.JobTimeout}, humanSpan{Text: "stop_grace: " + d.Execution.StopGrace}, humanSpan{Text: fmt.Sprintf("keep_on_failure: %t", d.Execution.KeepOnFailure)}, humanSpan{Text: "lease_duration: " + d.LeaseDuration}, humanSpan{Text: fmt.Sprintf("retention_attempts: %d", d.RetentionAttempts)}, humanSpan{Text: "retention_age: " + d.RetentionAge}, humanSpan{Text: fmt.Sprintf("retention_bytes: %d", d.RetentionBytes)})
 }
 
-// configurationSettings retains effective provider and storage settings in the concise view.
-func configurationSettings(w io.Writer, r v1.ConfigurationResponse) error {
-	for _, setting := range []struct {
-		name    string
-		value   any
-		present bool
-	}{
-		{"Docker", r.Docker, r.Docker != nil}, {"Caddy", r.Caddy, r.Caddy != nil}, {"Declared storage intent", r.DeclaredStorage, r.DeclaredStorage != nil},
-	} {
-		if !setting.present {
-			continue
-		}
-		if _, err := humanPrintln(w, hLabel(setting.name+":")); err != nil {
-			return err
-		}
-		if err := json.NewEncoder(w).Encode(setting.value); err != nil {
-			return err
-		}
+// sortedNames preserves determinism for declaration maps without inspecting values.
+func sortedNames[T any](values map[string]T) []string {
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
 	}
-	return nil
+	slices.Sort(names)
+	return names
 }
 
 // scopedCommand preserves the caller's selected daemon scope in recovery guidance.

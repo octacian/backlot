@@ -29,7 +29,7 @@ func TestActivityHumanOutputKeepsProvenanceAndEscapes(t *testing.T) {
 	if err := activityOutput(c, r); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(stdout.String(), "project\n") || strings.ContainsRune(stdout.String(), '\x1b') || !strings.Contains(stdout.String(), "kept=true") || !strings.Contains(stdout.String(), "next: backlot stop "+id) {
+	if strings.Contains(stdout.String(), "project\n") || strings.ContainsRune(stdout.String(), '\x1b') || !strings.Contains(stdout.String(), "Kept: true") || !strings.Contains(stdout.String(), "next: backlot stop "+id) {
 		t.Fatal("unsafe or incomplete human provenance", stdout.String())
 	}
 }
@@ -57,7 +57,7 @@ func TestBulkHumanOutputShowsCompactProgressAndFailureSummary(t *testing.T) {
 	if err := stopAllRecord(c, event); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout.String()[beforeSummary:], "1 stopped, 1 failed, 0 unresolved") || !strings.Contains(stdout.String()[beforeSummary:], "Inspect: "+failed) {
+	if !strings.Contains(stdout.String()[beforeSummary:], "1 stopped, 1 failed, 0 unresolved") || !strings.Contains(stdout.String()[beforeSummary:], "  - "+failed) {
 		t.Fatal("missing final summary", stdout.String())
 	}
 	if strings.Contains(stdout.String(), "settlement") || strings.Contains(stdout.String(), "blockers") {

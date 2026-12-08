@@ -40,7 +40,7 @@ func TestVerboseInheritedAndAlias(t *testing.T) {
 		if err := NewCommand(v1.VersionResponse{}, &out, &out).Run(context.Background(), args); err != nil {
 			t.Fatal(args, err)
 		}
-		if !strings.Contains(out.String(), "components") {
+		if !strings.Contains(out.String(), "Components:") {
 			t.Fatal(out.String())
 		}
 	}

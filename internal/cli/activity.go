@@ -271,9 +271,14 @@ func activityOutput(c *urfave.Command, r v1.ActivityResponse) error {
 	if _, err := humanPrintf(writer, "%s %s; preparing admissions: %d; admission closed: %t\n", hLabel("Gateway recorded status:"), hStatus(r.GatewayStatus), r.PreparingAdmissions, r.AdmissionClosed); err != nil {
 		return err
 	}
+	if len(r.Entries) == 0 {
+		if _, err := humanPrintln(writer, "No recorded activity entries."); err != nil {
+			return err
+		}
+	}
 	for _, e := range r.Entries {
 		kind, _, _ := strings.Cut(e.Key, "/")
-		if _, err := humanPrintf(writer, "%s %s: %s; %q/%q; kept=%t\n", kind, hID(e.ID), hStatus(e.Status), e.Project, e.Scene, e.Kept); err != nil {
+		if err := summaryTable(writer, []string{"Kind", "ID", "Status", "Project", "Scene", "Kept"}, [][]humanSpan{{plain(kind), hID(e.ID), hStatus(e.Status), plain(e.Project), plain(e.Scene), plain(e.Kept)}}); err != nil {
 			return err
 		}
 		if detailed {
@@ -291,7 +296,8 @@ func activityOutput(c *urfave.Command, r v1.ActivityResponse) error {
 				return err
 			}
 		}
-		for name, port := range e.Ports {
+		for _, name := range sortedNames(e.Ports) {
+			port := e.Ports[name]
 			if !detailed {
 				continue
 			}
@@ -360,7 +366,7 @@ func stopAllRecord(c *urfave.Command, r v1.StopAllRecord) error {
 		return err
 	}
 	if len(s.FailedIDs)+len(s.UnresolvedIDs) > 0 {
-		if _, err := humanPrintln(c.Writer, hLabel("Inspect:"), strings.Join(append(append([]string{}, s.FailedIDs...), s.UnresolvedIDs...), ", ")); err != nil {
+		if err := humanList(c.Writer, "Inspect", append(append([]string{}, s.FailedIDs...), s.UnresolvedIDs...)); err != nil {
 			return err
 		}
 	}

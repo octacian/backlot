@@ -101,9 +101,8 @@ words and labels must carry every distinction when colour is disabled.
 Style independent facts separately: application success does not establish
 successful collection or cleanup. Pass whole fields as plain text; escape controls
 and invalid UTF-8 before adding renderer-owned ANSI. Measure escaped plain text,
-never ANSI bytes. Trusted layout owns line breaks. Human log payloads and detailed
-JSON blocks stay neutral; known metadata may carry roles. Disclosure remains the
-responsibility of the existing typed renderer, not a style or verbosity setting.
+never ANSI bytes. Trusted layout owns line breaks. Human log payloads stay neutral;
+known metadata may carry roles. Disclosure remains the responsibility of the existing typed renderer, not a style or verbosity setting.
 
 Resolve colour against each actual destination, preserving lifecycle writer
 serialization. Auto requires a TTY, a non-dumb TERM and empty NO_COLOR; explicit
@@ -112,3 +111,26 @@ outputs outside this boundary, including schemas, licences, completion and MCP;
 private terminal editors retain their byte ownership. Help and final diagnostics
 use the same palette. Propagate write failures and retain main's single final
 diagnostic and exit ownership. See the [CLI reference](cli.md#terminal-presentation-and-completion).
+
+Use the shared pure table, field, list and block layouts with a thin I/O adapter.
+Comparable records use borderless tables with two spaces between columns only
+when every complete escaped cell fits the actual destination width. Otherwise
+use indented labelled records; never shorten identities, omit columns or truncate
+failures to fit. Unknown width, nonterminal destinations and dumb terminals use
+plain labelled records without an assumed width. Colour forcing does not enable
+tables. Long tokens can wrap at the terminal edge. Sample width for each finite
+unit or newly appended event; append-only output does not own a resize watcher or
+repaint earlier output. An attached screen renderer owns its screen lifecycle.
+
+Render sets as ASCII `- ` lists, code/configuration and log payload lines as
+indented blocks, and empty collections explicitly. Preserve declaration order;
+sort map keys. Keep application newlines escaped inside fields, except for the
+existing log-payload splitting with repeated record provenance. Explicit typed
+views select facts; do not flatten JSON or infer semantics from rendered prose.
+
+Reuse the existing layouts and `golang.org/x/term` rather than add a table or TUI
+library: fitting complete cells and falling back to labelled records need no
+wrapping engine, screen state or event loop. Standard-library `text/tabwriter`
+aligns text but supplies neither the fit decision nor the lossless fallback.
+Conservative Unicode cell budgets may choose labelled records earlier; they
+preserve complete values without adding a grapheme-width dependency.

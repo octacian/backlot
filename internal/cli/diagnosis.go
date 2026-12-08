@@ -20,14 +20,12 @@ func diagnosisOutput(c *urfave.Command, r v1.DiagnosisResponse) error {
 			if _, err := humanPrintf(w, "%s %s; project %s\n%s %s\n%s %s\n", hLabel("Checkout"), hID(candidate.CheckoutID), hID(candidate.ProjectID), hLabel("  Origin:"), candidate.Origin.Path, hLabel("  Current:"), candidate.Current.Path); err != nil {
 				return err
 			}
-			for _, fact := range candidate.Facts {
-				if !c.Bool("verbose") {
-					continue
-				}
-				if _, err := humanPrintln(w, "  "+fact); err != nil {
+			if c.Bool("verbose") {
+				if err := humanList(w, "Facts", candidate.Facts); err != nil {
 					return err
 				}
 			}
+
 		case "blocker", "notice":
 			b := e.Reason
 			kind := humanSpan{Role: humanInfo, Text: e.Kind}
@@ -48,11 +46,11 @@ func diagnosisOutput(c *urfave.Command, r v1.DiagnosisResponse) error {
 				return err
 			}
 			if len(action.CallerInputs) > 0 {
-				if _, err := humanPrintln(w, hLabel("  Replace caller-supplied values:"), strings.Join(action.CallerInputs, ", ")); err != nil {
+				if err := humanList(w, "Replace caller-supplied values", action.CallerInputs); err != nil {
 					return err
 				}
 			}
-			if _, err := humanPrintln(w, hCommand("  "+recoveryCommand(action))); err != nil {
+			if err := humanBlock(w, hLabel("Command"), hCommand(recoveryCommand(action))); err != nil {
 				return err
 			}
 		}

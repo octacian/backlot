@@ -19,13 +19,19 @@ func planCommand() *urfave.Command {
 		if err != nil || c.Bool("json") {
 			return output(c, result, err)
 		}
-		if _, err := fmt.Fprintf(c.Writer, "Plan %s/%s (%s)\nCheckout: %s\nNo work executed; allocation values remain symbolic and secrets are redacted.\n", result.Project, result.Scene, result.Lifetime, result.Checkout); err != nil {
+		if _, err := fmt.Fprintf(c.Writer, "Plan %s/%s (%s)\nNo work executed; allocation values remain symbolic and secrets are redacted.\n", result.Project, result.Scene, result.Lifetime); err != nil {
 			return err
 		}
 		for _, component := range result.Components {
 			if _, err := fmt.Fprintf(c.Writer, "  %s: %s %s\n", component.Name, component.Runtime, component.Kind); err != nil {
 				return err
 			}
+		}
+		if !c.Bool("verbose") {
+			return nil
+		}
+		if _, err := fmt.Fprintln(c.Writer, "Checkout:", result.Checkout); err != nil {
+			return err
 		}
 		return executableOutput(c.Writer, result, "caller/offline selection")
 	}}

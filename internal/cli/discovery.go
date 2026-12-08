@@ -38,7 +38,13 @@ func sceneDiscoveryCommands() []*urfave.Command {
 					return output(c, r, nil)
 				}
 				for _, s := range r.Scenes {
-					if _, err := fmt.Fprintf(c.Writer, "%s  %s  %d components  terminal=%s  publication=%t\n", s.Name, s.Lifetime, s.ComponentCount, s.TerminalJob, s.Publication); err != nil {
+					var err error
+					if c.Bool("verbose") {
+						_, err = fmt.Fprintf(c.Writer, "%s  %s  %d components  terminal=%s  publication=%t\n", s.Name, s.Lifetime, s.ComponentCount, s.TerminalJob, s.Publication)
+					} else {
+						_, err = fmt.Fprintf(c.Writer, "%s  %s  terminal=%s\n", s.Name, s.Lifetime, s.TerminalJob)
+					}
+					if err != nil {
 						return err
 					}
 				}
@@ -51,12 +57,18 @@ func sceneDiscoveryCommands() []*urfave.Command {
 	return commands
 }
 
-// Detailed read views retain their named field labels in human output too.
+// discoveryOutput keeps detailed safe read views available without changing machine bytes.
 func discoveryOutput(c *urfave.Command, value any, err error) error {
 	if err != nil || c.Bool("json") {
 		return output(c, value, err)
 	}
-	encoder := json.NewEncoder(c.Writer)
+	_, logPage := value.(v1.LogPageResponse)
+	if !c.Bool("verbose") || logPage {
+		if handled, err := conciseDiscovery(c, value); handled {
+			return err
+		}
+	}
+	encoder := json.NewEncoder(humanOutputWriter(c, c.Writer))
 	encoder.SetIndent("", "  ")
 	return encoder.Encode(value)
 }

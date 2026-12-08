@@ -60,7 +60,9 @@ func installCommand() *urfave.Command {
 				case "l":
 					if choices == "y/n/l" {
 						for _, page := range pages {
-							if err := activityOutput(tty, page); err != nil {
+							detail := *c
+							detail.Writer = tty
+							if err := activityOutput(&detail, page); err != nil {
 								return err
 							}
 						}

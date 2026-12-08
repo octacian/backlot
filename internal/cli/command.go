@@ -22,7 +22,7 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 		Name: "backlot", Usage: "Manage isolated local development and testing scenes",
 		Writer: stdout, ErrWriter: stderr, HideVersion: true,
 		EnableShellCompletion: true,
-		Flags: []urfave.Flag{&urfave.StringFlag{Name: "color", Value: "auto", Usage: "Human color: auto, always or never (auto respects NO_COLOR)", Validator: func(s string) error {
+		Flags: []urfave.Flag{&urfave.BoolFlag{Name: "verbose", Aliases: []string{"v"}, Usage: "Include additional safe human detail; machine and raw output are unchanged", OnlyOnce: true}, &urfave.StringFlag{Name: "color", Value: "auto", Usage: "Human color: auto, always or never (auto respects NO_COLOR)", Validator: func(s string) error {
 			if s != "auto" && s != "always" && s != "never" {
 				return fmt.Errorf("expected auto, always or never")
 			}
@@ -51,6 +51,9 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 				}
 				if command.Bool("json") {
 					return json.NewEncoder(command.Writer).Encode(version)
+				}
+				if command.Bool("verbose") {
+					return discoveryOutput(command, version, nil)
 				}
 				_, err := fmt.Fprintf(command.Writer, "backlot %s (API %s)\n", version.Version, version.APIVersion)
 				return err

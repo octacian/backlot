@@ -152,7 +152,7 @@ func TestHumanResultsShareOutcomesAndPropagateOutputFailure(t *testing.T) {
 		}
 		want := []string{"shared", "uncertain", "shared failure", "pending releases: 2"}
 		if _, ok := value.(v1.InstanceResponse); ok {
-			want = []string{"attempt", "Terminal exit: 23", "test       failed  23", "Runtime failure: runtime failed", "Collection failure: collection failed", "Cleanup failure: cleanup failed", "kept resources: true", "evidence expired: true", "failed_detail", "cleanup_detail", "drift detected", "backlot inspect instance", "backlot logs instance", "backlot export instance", "backlot destroy instance"}
+			want = []string{"attempt", "Terminal exit: 23", "test       failed  23", "Runtime failure: runtime failed", "Collection failure: collection failed", "Cleanup failure: cleanup failed", "Kept resources: true", "Evidence expired: true", "failed_detail", "cleanup_detail", "drift detected", "backlot inspect instance", "backlot logs instance", "backlot export instance", "backlot destroy instance"}
 		}
 		for _, text := range want {
 			if !strings.Contains(out.String(), text) {

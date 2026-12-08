@@ -265,31 +265,41 @@ func stopAllExit(c *urfave.Command, streamErr error, interrupted bool, status st
 	return nil
 }
 
-func activityOutput(writer io.Writer, r v1.ActivityResponse) error {
+func activityOutput(c *urfave.Command, r v1.ActivityResponse) error {
+	writer := humanOutputWriter(c, c.Writer)
+	detailed := c.Bool("verbose") || c.Name == "install-replace"
 	if _, err := fmt.Fprintf(writer, "Gateway recorded status: %s; preparing admissions: %d; admission closed: %t\n", r.GatewayStatus, r.PreparingAdmissions, r.AdmissionClosed); err != nil {
 		return err
 	}
 	for _, e := range r.Entries {
 		kind, _, _ := strings.Cut(e.Key, "/")
-		if _, err := fmt.Fprintf(writer, "%s %s: %s; project %q, checkout %q, scene %q; owner %s; kept %t\n", kind, e.ID, e.Status, e.Project, e.Checkout, e.Scene, e.Owner, e.Kept); err != nil {
+		if _, err := fmt.Fprintf(writer, "%s %s: %s; %q/%q; kept=%t\n", kind, e.ID, e.Status, e.Project, e.Scene, e.Kept); err != nil {
 			return err
 		}
-		if e.Settlement != nil {
-			if _, err := fmt.Fprintf(writer, "  Settlement: %s (%s); details: backlot inspect %s\n", e.Settlement.State, e.Settlement.Cause, e.ID); err != nil {
+		if detailed {
+			if _, err := fmt.Fprintf(writer, "  Checkout: %q; owner: %s\n", e.Checkout, e.Owner); err != nil {
 				return err
 			}
 		}
-		if e.Origin != "" {
+		if e.Settlement != nil {
+			if _, err := fmt.Fprintf(writer, "  Settlement: %s (%s); details: %s\n", e.Settlement.State, e.Settlement.Cause, scopedCommand(c, "inspect", e.ID)); err != nil {
+				return err
+			}
+		}
+		if detailed && e.Origin != "" {
 			if _, err := fmt.Fprintf(writer, "  Recorded origin: %q\n", e.Origin); err != nil {
 				return err
 			}
 		}
 		for name, port := range e.Ports {
+			if !detailed {
+				continue
+			}
 			if _, err := fmt.Fprintf(writer, "  Recorded port %s: %d\n", name, port); err != nil {
 				return err
 			}
 		}
-		if e.LastTransition != nil {
+		if detailed && e.LastTransition != nil {
 			t := e.LastTransition
 			if _, err := fmt.Fprintf(writer, "  Transition: %s -> %s (%s at %s)\n", t.From, t.To, t.Cause, t.At); err != nil {
 				return err
@@ -302,9 +312,9 @@ func activityOutput(writer io.Writer, r v1.ActivityResponse) error {
 			} else if b.Destroy {
 				action += "/destroy"
 			}
-			next := "backlot stop " + e.ID
+			next := scopedCommand(c, "stop", e.ID)
 			if b.Destroy && !b.Stop {
-				next = "backlot destroy " + e.ID + " (explicitly removes retained data)"
+				next = scopedCommand(c, "destroy", e.ID) + " (explicitly removes retained data)"
 			}
 			if _, err := fmt.Fprintf(writer, "  Blocks %s %s %s; next: %s\n", b.Kind, b.ServiceID, action, next); err != nil {
 				return err
@@ -312,7 +322,7 @@ func activityOutput(writer io.Writer, r v1.ActivityResponse) error {
 		}
 	}
 	if !r.Complete {
-		_, err := fmt.Fprintf(writer, "Incomplete observation; continue: backlot activity --after %s\n", r.NextAfter)
+		_, err := fmt.Fprintf(writer, "Incomplete observation; continue: %s --after %s\n", scopedCommand(c, "activity", ""), cleanupShellQuote(r.NextAfter))
 		return err
 	}
 	return nil

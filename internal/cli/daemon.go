@@ -34,6 +34,11 @@ func directory(c *urfave.Command) (string, error) {
 	return filepath.Abs(dir)
 }
 func output(c *urfave.Command, value any, err error) error {
+	return outputWithAttempt(c, value, err, "")
+}
+
+// outputWithAttempt pins historical evidence guidance to the returned attempt.
+func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttempt string) error {
 	if err != nil {
 		if c.Bool("json") {
 			detail := &v1.PlanError{Code: "daemon_failed", Message: "local daemon operation failed"}
@@ -59,7 +64,7 @@ func output(c *urfave.Command, value any, err error) error {
 	c = &human
 	switch result := value.(type) {
 	case v1.ActivityResponse:
-		return activityOutput(c.Writer, result)
+		return activityOutput(c, result)
 	case v1.GatewayResponse:
 		for _, warning := range result.NativeOwnershipWarnings {
 			if _, e := fmt.Fprintln(c.ErrWriter, "Warning:", warning.Message); e != nil {
@@ -71,7 +76,7 @@ func output(c *urfave.Command, value any, err error) error {
 			_, err = fmt.Fprintf(c.Writer, "Root SHA-256: %s\nHost trust: %s (%s)\n%s\n%s\n", result.RootFingerprint, result.HostTrust.Status, result.HostTrust.Store, result.HostTrust.Message, result.TrustCommand)
 		}
 	case v1.GatewayTrustResult:
-		return gatewayTrustOutput(c.Writer, result)
+		return gatewayTrustOutput(c.Writer, result, c.Bool("verbose"))
 	case v1.SharedResponse:
 		for _, service := range result.Services {
 			if _, err = fmt.Fprintf(c.Writer, "Shared %s (%s/%s): %s\nAllocations: %d; pending releases: %d\n", service.ID, service.ProjectID, service.Name, service.Status, service.Allocations, service.PendingReleases); err != nil {
@@ -82,7 +87,7 @@ func output(c *urfave.Command, value any, err error) error {
 					return err
 				}
 			}
-			if transition := service.LastTransition; transition != nil {
+			if transition := service.LastTransition; c.Bool("verbose") && transition != nil {
 				if _, err = fmt.Fprintf(c.Writer, "Transition: %s -> %s (%s at %s)\n", transition.From, transition.To, transition.Cause, transition.At); err != nil {
 					return err
 				}
@@ -94,7 +99,11 @@ func output(c *urfave.Command, value any, err error) error {
 			}
 		}
 	case v1.DaemonStatusResponse:
-		_, err = fmt.Fprintf(c.Writer, "Daemon %s (API %s, state %d, PID %d)\n", result.Status, result.APIVersion, result.StateVersion, result.PID)
+		if c.Bool("verbose") {
+			_, err = fmt.Fprintf(c.Writer, "Daemon %s (API %s, state %d, PID %d)\n", result.Status, result.APIVersion, result.StateVersion, result.PID)
+		} else {
+			_, err = fmt.Fprintln(c.Writer, "Daemon:", result.Status)
+		}
 	case v1.InstanceResponse:
 		if result.NativeSurvivorsAcknowledged {
 			if _, err = fmt.Fprintln(c.ErrWriter, "Warning: Data deletion accepted despite abandoned native writers; process absence and cleanup were not verified."); err != nil {
@@ -118,11 +127,17 @@ func output(c *urfave.Command, value any, err error) error {
 				return e
 			}
 		}
-		_, err = fmt.Fprintf(c.Writer, "Instance %s: %s\nOperation: %s\n", result.Instance.ID, result.Instance.Status, result.Instance.Operation.ID)
-		if err == nil {
+		_, err = fmt.Fprintf(c.Writer, "Instance %s: %s\n", result.Instance.ID, result.Instance.Status)
+		if err == nil && result.Instance.Plan.Scene != "" && !c.Bool("verbose") {
+			_, err = fmt.Fprintf(c.Writer, "Scene: %s/%s\n", result.Instance.Plan.Project, result.Instance.Plan.Scene)
+		}
+		if err == nil && c.Bool("verbose") {
+			if _, err = fmt.Fprintln(c.Writer, "Operation:", result.Instance.Operation.ID); err != nil {
+				return err
+			}
 			_, err = fmt.Fprintf(c.Writer, "Project: %s / %s (%s)\nCheckout: %s\n", result.Instance.Plan.Project, result.Instance.Plan.Scene, result.Instance.Plan.Lifetime, result.Instance.Plan.Checkout)
 		}
-		if err == nil {
+		if err == nil && c.Bool("verbose") {
 			err = executableOutput(c.Writer, result.Instance.Plan, "recorded selection; original source/context unrecorded")
 		}
 		if err == nil && result.Instance.Execution != nil && result.Instance.Execution.Origin != "" {
@@ -147,14 +162,29 @@ func output(c *urfave.Command, value any, err error) error {
 			if outcome == "" {
 				outcome = "unknown"
 			}
-			if _, err = fmt.Fprintf(c.Writer, "Attempt: %s\nOutcome: %s; cancelled: %t; kept resources: %t; evidence expired: %t\n", execution.Attempt, outcome, execution.Cancelled, execution.Kept, execution.EvidenceExpired); err != nil {
+			if c.Bool("verbose") || result.Instance.Status != v1.RuntimeReady && execution.Outcome != v1.Succeeded {
+				if _, err = fmt.Fprintln(c.Writer, "Attempt:", execution.Attempt); err != nil {
+					return err
+				}
+			}
+			if _, err = fmt.Fprintln(c.Writer, "Outcome:", outcome); err != nil {
 				return err
+			}
+			for _, fact := range []struct {
+				label string
+				value bool
+			}{{"Cancelled", execution.Cancelled}, {"Kept resources", execution.Kept}, {"Evidence expired", execution.EvidenceExpired}} {
+				if fact.value || c.Bool("verbose") {
+					if _, err = fmt.Fprintf(c.Writer, "%s: %t\n", fact.label, fact.value); err != nil {
+						return err
+					}
+				}
 			}
 			if settlement := execution.Settlement; settlement != nil {
 				if _, err = fmt.Fprintf(c.Writer, "Consumers: %s (%s)\n", settlement.State, settlement.Cause); err != nil {
 					return err
 				}
-				if settlement.ObservedAt != "" {
+				if c.Bool("verbose") && settlement.ObservedAt != "" {
 					if _, err = fmt.Fprintln(c.Writer, "Release observed:", settlement.ObservedAt); err != nil {
 						return err
 					}
@@ -175,7 +205,7 @@ func output(c *urfave.Command, value any, err error) error {
 					return err
 				}
 			}
-			if err = outcomeOutput(c.Writer, execution.TerminalExitCode, execution.Components, execution.Failure, execution.CollectionFailure, execution.CleanupFailure); err != nil {
+			if err = outcomeOutput(c.Writer, execution.TerminalExitCode, visibleComponents(execution.Components, c.Bool("verbose")), execution.Failure, execution.CollectionFailure, execution.CleanupFailure); err != nil {
 				return err
 			}
 			if execution.FailureDetail != nil {
@@ -188,11 +218,30 @@ func output(c *urfave.Command, value any, err error) error {
 					return err
 				}
 			}
-			if _, err = fmt.Fprintf(c.Writer, "Inspect: backlot inspect %s\nLogs: backlot logs %s\nExport: backlot export %s --output NEW_DIRECTORY\n", result.Instance.ID, result.Instance.ID, result.Instance.ID); err != nil {
-				return err
+			if c.Bool("verbose") || (execution.Outcome != v1.Succeeded && result.Instance.Status != v1.RuntimeReady) || execution.Failure != "" || execution.CollectionFailure != "" || execution.CleanupFailure != "" || execution.Kept || execution.EvidenceExpired || result.Error != nil {
+				id := result.Instance.ID
+				command := func(action string) string {
+					if historicalAttempt == "" {
+						return scopedCommand(c, action, id)
+					}
+					base := scopedCommand(c, action, "")
+					if action == "logs" {
+						base += " --page"
+					}
+					// The returned identity also pins --last-completed against later starts.
+					return base + " --attempt " + commandArgument(historicalAttempt) + " " + commandArgument(id)
+				}
+				if _, err = fmt.Fprintf(c.Writer, "Inspect: %s\nLogs: %s\nExport: %s --output NEW_DIRECTORY\n", command("inspect"), command("logs"), command("export")); err != nil {
+					return err
+				}
 			}
 			if execution.Kept || execution.CleanupFailure != "" {
-				if _, err = fmt.Fprintf(c.Writer, "Cleanup: inspect ownership, then backlot stop %s or backlot destroy %s for explicit data removal\n", result.Instance.ID, result.Instance.ID); err != nil {
+				if historicalAttempt != "" {
+					_, err = fmt.Fprintln(c.Writer, "Historical cleanup facts do not establish current ownership; inspect the current instance before lifecycle actions.")
+				} else {
+					_, err = fmt.Fprintf(c.Writer, "Cleanup: inspect ownership, then %s or %s for explicit data removal\n", scopedCommand(c, "stop", result.Instance.ID), scopedCommand(c, "destroy", result.Instance.ID))
+				}
+				if err != nil {
 					return err
 				}
 			}
@@ -217,12 +266,20 @@ func output(c *urfave.Command, value any, err error) error {
 		}
 		rows := [][]string{}
 		for _, instance := range result.Instances {
-			rows = append(rows, []string{string(instance.Status), instance.Project + "/" + instance.Scene, string(instance.Lifetime), instance.ID, instance.Checkout, instance.CreatedAt, instance.Origin})
+			row := []string{string(instance.Status), instance.Project + "/" + instance.Scene, instance.ID, instance.Origin}
+			if c.Bool("verbose") {
+				row = append(row, string(instance.Lifetime), instance.Checkout, instance.CreatedAt)
+			}
+			rows = append(rows, row)
 		}
 		if len(rows) == 0 {
 			_, err = fmt.Fprintln(c.Writer, "No recorded instances match this selection.")
 		} else {
-			err = summaryTable(c.Writer, []string{"STATUS", "PROJECT/SCENE", "LIFETIME", "ID", "CHECKOUT", "CREATED", "URL"}, rows)
+			headers := []string{"STATUS", "PROJECT/SCENE", "ID", "URL"}
+			if c.Bool("verbose") {
+				headers = append(headers, "LIFETIME", "CHECKOUT", "CREATED")
+			}
+			err = summaryTable(c.Writer, headers, rows)
 		}
 
 		if err == nil && result.NextAfterID != "" {
@@ -230,11 +287,21 @@ func output(c *urfave.Command, value any, err error) error {
 		}
 	case v1.DoctorResponse:
 		for _, path := range result.Paths {
+			if !c.Bool("verbose") && path.State == "present" {
+				continue
+			}
 			if _, err = fmt.Fprintf(c.Writer, "%s: %q (%s)\n", path.Name, path.Path, path.State); err != nil {
 				return err
 			}
 		}
+		if _, err = fmt.Fprintf(c.Writer, "Doctor: healthy=%t; %d checks observed\n", result.Healthy, len(result.Checks)); err != nil {
+			return err
+		}
 		for _, check := range result.Checks {
+			// A successful native observation still carries material confidence limits.
+			if !c.Bool("verbose") && check.Status == "ok" && check.Name != "native_cleanup" {
+				continue
+			}
 			if _, err = fmt.Fprintf(c.Writer, "%s [%s]: %s — %s\n", check.Name, check.Context, check.Status, check.Message); err != nil {
 				break
 			}

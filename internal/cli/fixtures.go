@@ -41,8 +41,14 @@ func fixtureCommands() []*urfave.Command {
 				if fixture.Sensitive && !secret {
 					value = "[redacted]"
 				}
-				if _, err := fmt.Fprintf(c.Writer, "%s/%s: %s (%s)\n", fixture.Component, fixture.Name, value, fixture.Description); err != nil {
-					return err
+				var writeErr error
+				if secret || c.Bool("verbose") {
+					_, writeErr = fmt.Fprintf(c.Writer, "%s/%s: %s (%s)\n", fixture.Component, fixture.Name, value, fixture.Description)
+				} else {
+					_, writeErr = fmt.Fprintf(c.Writer, "%s/%s: %s\n", fixture.Component, fixture.Name, value)
+				}
+				if writeErr != nil {
+					return writeErr
 				}
 			}
 			return nil

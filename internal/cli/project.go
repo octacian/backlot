@@ -123,10 +123,18 @@ func setupOutput(c *urfave.Command, result v1.ProjectSetupResponse) error {
 	if c.Bool("json") {
 		return output(c, result, nil)
 	}
-	if _, err := fmt.Fprintf(c.Writer, "Project setup: registered=%t changed=%t\nAssociation: %s\nPrivate configuration: %s\n", result.Registered, result.Changed, result.Association, result.PrivatePath); err != nil {
+	if _, err := fmt.Fprintf(c.Writer, "Project setup: registered=%t changed=%t\nAssociation: %s\n", result.Registered, result.Changed, result.Association); err != nil {
 		return err
 	}
+	if c.Bool("verbose") {
+		if _, err := fmt.Fprintln(c.Writer, "Private configuration:", result.PrivatePath); err != nil {
+			return err
+		}
+	}
 	for _, input := range result.Inputs {
+		if !c.Bool("verbose") && input.Configured && input.RevealedValue == nil {
+			continue
+		}
 		status := "missing"
 		if input.Configured {
 			status = "configured"
@@ -144,6 +152,9 @@ func setupOutput(c *urfave.Command, result v1.ProjectSetupResponse) error {
 		}
 	}
 	for _, tool := range result.Tools {
+		if !c.Bool("verbose") {
+			continue
+		}
 		if _, err := fmt.Fprintf(c.Writer, "  tool %s: %s\n", tool.Name, tool.Executable); err != nil {
 			return err
 		}

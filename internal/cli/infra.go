@@ -126,7 +126,7 @@ func infraOutput(c *urfave.Command, r v1.InfraResponse) error {
 		}
 	}
 	if r.Activity != nil {
-		if err := activityOutput(c.Writer, *r.Activity); err != nil {
+		if err := activityOutput(c, *r.Activity); err != nil {
 			return err
 		}
 	}

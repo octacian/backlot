@@ -11,7 +11,7 @@ Backlot performs no shell expansion and rejects sensitive manifest argv before e
 ## Commands and defaults
 
 In the tables, `SCENE`, `ID`, `SERVICE_ID`, `NAME` and `PATH` are placeholders.
-Options belong to the implementing action; `--json` is global. Examples place
+Options belong to the implementing action; `--json` and `--verbose` (`-v`) are global. Examples place
 Backlot options before `--`, which protects terminal-job arguments. Commands do
 not autostart a missing daemon. Unless stated otherwise, daemon-backed actions
 accept `--state-dir PATH` and operate only in that daemon's scope.
@@ -695,7 +695,7 @@ explicit recovery and never automatically retry.
 ## CLI invocation and results
 
 Use `backlot --help` or `backlot COMMAND --help` for targets, flags and defaults.
-`--json` is global; other options belong to their documented action. Unsupported
+`--json` and `--verbose` (`-v`) are global; other options belong to their documented action. Unsupported
 options and duplicate singleton flags fail. Project setup's `--generate`,
 `--remove-input` and `--remove-tool` are repeatable.
 
@@ -758,6 +758,67 @@ promise a final document or record.
 
 ## Terminal presentation and completion
 
+Human output defaults to actionable summaries. Use inherited `--verbose` (`-v`)
+for additional safe detail, including before or after a subcommand. It is a
+singleton option, not a repeatable verbosity level. Verbosity changes presentation
+only: it adds no reads, probes, secret retrieval or lifecycle effects. JSON/NDJSON
+and dedicated raw/protocol output are unchanged.
+
+```sh
+backlot scene list --verbose
+backlot -v inspect INSTANCE_ID --state-dir /private/backlot
+backlot --json --verbose contracts
+```
+
+Failures, failed or uncertain components, nonzero exits, unknown terminal exits,
+collection/cleanup failures, ownership warnings, blockers and omitted-blocker counts
+remain visible by default. So do last-observed qualifications, cancellation,
+kept resources, expired/incomplete evidence, drift and recovery guidance. An absent
+terminal exit remains unknown; persistent services have no terminal job. Destructive
+previews retain their reviewed scope and consent information. Verbose never grants
+secret disclosure; successful declared startup details remain visible in both modes.
+Recovery commands preserve an explicitly selected state directory.
+
+The following choices cover human command output. Verbose adds the listed detail
+to the same observed facts; detailed read views may use indented, safe JSON.
+
+| Commands | Default | Verbose adds |
+| --- | --- | --- |
+| `scene list` | Scene, lifetime, terminal job | Component count, publication |
+| `scene describe` | Scene, component runtime/kind, named prerequisites (not readiness) | Complete safe declaration view, including tasks and graph |
+| `plan` | Scene/lifetime, component overview, no-execution statement | Checkout, executable selections and working directories |
+| `prepare` | ID/status, metadata-only statement, applicable lease expiry | Operation, project/checkout, recorded executable selections |
+| `run`, `task run`, `scene start`, ID/named `restart`, `reset` | ID/status, URL, independent execution outcomes, declared startup details | Operation/attempt, project/checkout, executable selections, successful components and false outcome flags |
+| ID/named `status`, `inspect` | ID/status, URL, independent execution outcomes | Operation/attempt, project/checkout, executable selections and successful components |
+| Historical `inspect` | Selected historical attempt/provenance and retained execution outcomes; evidence commands pin the returned attempt; historical cleanup does not establish current lifecycle authority | Complete retained attempt/source view |
+| ID/named status `--follow` | Same compact observations on existing sampled changes; termination reason | Detailed observed results |
+| Attached starts | Lifecycle messages, compact results, URL, declared startup details, application logs | Detailed result snapshots; log content unchanged |
+| ID/named `stop`, `destroy`, `cancel`, `renew` | ID/status, effects/outcomes, data-retention distinction, applicable lease expiry | Operation, recorded selection and successful component detail |
+| `list`, `checkout list` | Status, project/scene, full ID, URL, continuation | Lifetime, checkout, creation time |
+| `history` | Attempt/status, completion, expired-evidence/protection state, continuation | Sequence and provenance from the same history page |
+| `history prune` | Dry-run/applied selection, every selected attempt identity, removable/protected counts and protected reasons | Per-attempt selection reasons and sizes |
+| `activity` | Admission state, workload/server identities/status, kept state, settlement, blockers/remedies, page completeness | Checkout, owner, recorded ports/origins and transition history |
+| `stop --all`, `infra stop` | Existing compact acceptance, phases, target outcomes and truthful completion summary | Same output |
+| `checkout destroy`, `orphan cleanup` | Complete destructive review scope, blockers, export/apply commands, preserved resources and confirmation | Same output |
+| `project setup` | Registration/change/association, missing inputs and explicitly revealed values | Private path, configured inputs and tool inventory |
+| `project diagnose` | Candidate identities/paths, blockers, remedies, exact preview commands and pagination | Supplemental candidate facts |
+| `project reassociate` | Existing exact-owner preview/apply scope, blockers and commands | Same output |
+| `config show` | Selected sources, input/tool status, safe effective provider/storage settings, prospective daemon directory | Full candidate/default composition |
+| `daemon config` | Active directory, lease and retention policy | API/state/generation/socket provenance |
+| `contracts` | Source identity, supported reads/modes, schema selectors | Detailed identity fields |
+| `fixtures` | Names and ordinary values with sensitive values redacted | Descriptions |
+| `secret` | Existing explicitly requested disclosure | Same output |
+| `logs`, `logs --page` | Existing log content/context; page gaps, warnings, completeness and continuation | Same output |
+| `export` | ID/status, publication, independent failures/exits, destination/open path, completeness | Attempt and successful components; omissions remain in the report |
+| `doctor` | Observed health, failed/unknown checks, native cleanup context and confidence limits (including `ok` observations), unavailable paths | Other successful checks and present paths |
+| `daemon start/status/stop` | Daemon status; existing shutdown progress and completion | API/state/PID; start retains recovery wait progress |
+| `infra start/status` | Scope/readiness, daemon/gateway status, blockers and partial-failure guidance | Detailed gateway/activity observations |
+| `gateway start/restart/status/stop` | Existing compact gateway and trust observations, warnings and trust command | Same output |
+| `gateway trust status/install/retire` | Exact root/store, host/effective proof limits, effects, receipt, warnings/errors and unresolved retained intents | Completed receipt/source history |
+| `shared list/inspect/start/restart/stop/destroy` | Service identity/status, allocation/release counts, retired/cleanup state, failures | Transition history |
+| `version` | Executable/API version | Build/state identity |
+| Help, root/group help, completion, `licenses`, `schema`, `mcp`, `daemon serve`, `install-replace` | Existing help, script, raw/protocol, foreground-service or consent contract | Same output |
+
 Human output uses `--color auto|always|never` (default `auto`). Auto color
 requires a terminal writer, a non-dumb `TERM`, and no nonempty `NO_COLOR`.
 Explicit `always` overrides `NO_COLOR`; `never` disables color. Color adds emphasis;
@@ -766,8 +827,8 @@ human styling or observed-state progress. Progress reports sampled state changes
 on stderr without claiming that every transition was observed.
 
 Instance lists and component outcomes use aligned columns when they fit and
-labelled rows otherwise. Full IDs, paths and failure details remain available;
-long individual values may wrap at the terminal edge. Human text escapes control
+labelled rows otherwise. Full IDs and material failure details remain visible;
+additional paths are available with `--verbose`. Long individual values may wrap at the terminal edge. Human text escapes control
 characters. Human logs repeat timestamp/instance/attempt/component/stream context
 on every chunk line and show binary chunks as byte counts and base64. Chunk
 boundaries are not application line boundaries. Structured log bytes are unchanged.

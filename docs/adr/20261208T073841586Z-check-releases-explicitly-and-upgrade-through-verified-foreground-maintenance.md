@@ -12,7 +12,7 @@ related:
   - /docs/adr/20261028T062335915Z-ship-self-contained-setup-and-daily-backlot-skills.md
   - /docs/adr/20261026T020229927Z-reuse-exact-main-ci-and-prepare-verified-release-drafts.md
 tracking: [https://github.com/octacian/backlot/issues/202]
-implemented_by: []
+implemented_by: [https://github.com/octacian/backlot/pull/219]
 ---
 
 # Check releases explicitly and upgrade through verified foreground maintenance

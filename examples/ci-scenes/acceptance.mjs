@@ -116,7 +116,17 @@ export async function acceptance({ root, project, state, cli, inspect, instances
     const first = await holding();
     const before = new Set((await instances()).map(i => i.id));
     const queued = begin([]); // Both specs run with two workers in this one scene.
-    const queuedID = await until(async () => (await instances()).find(i => !before.has(i.id))?.id, 'queued scene identity');
+    // List visibility includes preparation; interruption there may validly return
+    // only a typed cancellation. This round needs an accepted execution result.
+    const queuedInstance = await until(async () => {
+      const candidate = (await instances()).find(i => !before.has(i.id));
+      if (!candidate) return;
+      const instance = await inspect(candidate.id);
+      if (instance.execution?.attempt) return instance;
+    }, 'queued execution acceptance');
+    const queuedID = queuedInstance.id;
+    assert.deepEqual(queuedInstance.execution.components, [], 'queued work launched while output was owned');
+    assert.equal(JSON.parse(await readFile(join(project, 'reports/holding.json'))).origin, first.instance.execution.origin);
     console.log(JSON.stringify({ checkpoint: 'same-checkout clients waiting', ids: [first.instance.id, queuedID] }));
     await delay(300);
     const logs = (await cli('logs', queuedID)).stdout.trim().split('\n').filter(Boolean).map(line => JSON.parse(line));

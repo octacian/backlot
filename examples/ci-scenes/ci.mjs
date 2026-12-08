@@ -45,9 +45,9 @@ function command(args, options = {}) {
       if (interrupted && args[0] === 'run') {
         // Keep the client result distinct from the native terminal job result.
         let instance;
-        try { instance = JSON.parse(stdout).instance; } catch { /* No final JSON if the CLI itself was killed. */ }
+        try { instance = JSON.parse(stdout).instance; } catch { /* Preserve raw diagnostics below. */ }
         console.log(JSON.stringify({ checkpoint: 'interrupted run client', id: instance?.id,
-          cli_exit: result.code, client_signal: result.signal,
+          cli_exit: result.code, client_signal: result.signal, stdout, stderr,
           terminal_exit: instance?.execution?.terminal_exit_code }));
       }
       if (options.ok !== false && result.code !== 0) throw new Error(`backlot ${args[0]} failed (${result.code}): ${stderr || stdout}`);

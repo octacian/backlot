@@ -141,6 +141,37 @@ func TestConciseReadViewsAndWriteFailures(t *testing.T) {
 	}
 }
 
+func TestConciseHistoricalEvidenceAndPruneSelection(t *testing.T) {
+	var out bytes.Buffer
+	c := verbosityCommand(t, false, false, &out, &out)
+	if err := c.Set("state-dir", "/private/state with space"); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	result := v1.AttemptResponse{Attempt: v1.Attempt{InstanceID: "instance", Result: v1.ExecutionResult{Attempt: "attempt-A", Outcome: v1.Failed, CleanupFailure: "historical cleanup", Kept: true}}}
+	if err := discoveryOutput(c, result, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"inspect --state-dir '/private/state with space' --attempt attempt-A instance", "logs --state-dir '/private/state with space' --page --attempt attempt-A instance", "export --state-dir '/private/state with space' --attempt attempt-A instance"} {
+		if !strings.Contains(out.String(), command) {
+			t.Fatalf("missing pinned evidence command %q: %s", command, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "backlot stop") || strings.Contains(out.String(), "backlot destroy") {
+		t.Fatal("historical facts recommended current mutation", out.String())
+	}
+	out.Reset()
+	prune := v1.HistoryPruneResponse{InstanceID: "instance", DryRun: true, Attempts: []v1.PrunedAttempt{{Attempt: "remove-A"}, {Attempt: "keep-B", Protected: true, Protection: "active consumer"}}}
+	if err := discoveryOutput(c, prune, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, identity := range []string{"remove-A", "keep-B", "active consumer"} {
+		if !strings.Contains(out.String(), identity) {
+			t.Fatal("prune review scope hidden", identity, out.String())
+		}
+	}
+}
+
 func TestVerboseRetainsNDJSONRecords(t *testing.T) {
 	for _, emit := range []func(*urfave.Command) error{
 		func(c *urfave.Command) error {

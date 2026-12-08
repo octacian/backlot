@@ -792,13 +792,13 @@ to the same observed facts; detailed read views may use indented, safe JSON.
 | `prepare` | ID/status, metadata-only statement, applicable lease expiry | Operation, project/checkout, recorded executable selections |
 | `run`, `task run`, `scene start`, ID/named `restart`, `reset` | ID/status, URL, independent execution outcomes, declared startup details | Operation/attempt, project/checkout, executable selections, successful components and false outcome flags |
 | ID/named `status`, `inspect` | ID/status, URL, independent execution outcomes | Operation/attempt, project/checkout, executable selections and successful components |
-| Historical `inspect` | Selected historical attempt/provenance and retained execution outcomes | Complete retained attempt/source view |
+| Historical `inspect` | Selected historical attempt/provenance and retained execution outcomes; evidence commands pin the returned attempt; historical cleanup does not establish current lifecycle authority | Complete retained attempt/source view |
 | ID/named status `--follow` | Same compact observations on existing sampled changes; termination reason | Detailed observed results |
 | Attached starts | Lifecycle messages, compact results, URL, declared startup details, application logs | Detailed result snapshots; log content unchanged |
 | ID/named `stop`, `destroy`, `cancel`, `renew` | ID/status, effects/outcomes, data-retention distinction, applicable lease expiry | Operation, recorded selection and successful component detail |
 | `list`, `checkout list` | Status, project/scene, full ID, URL, continuation | Lifetime, checkout, creation time |
 | `history` | Attempt/status, completion, expired-evidence/protection state, continuation | Sequence and provenance from the same history page |
-| `history prune` | Dry-run/applied selection, removable/protected counts, protected identities/reasons | Per-attempt selection reasons and sizes |
+| `history prune` | Dry-run/applied selection, every selected attempt identity, removable/protected counts and protected reasons | Per-attempt selection reasons and sizes |
 | `activity` | Admission state, workload/server identities/status, kept state, settlement, blockers/remedies, page completeness | Checkout, owner, recorded ports/origins and transition history |
 | `stop --all`, `infra stop` | Existing compact acceptance, phases, target outcomes and truthful completion summary | Same output |
 | `checkout destroy`, `orphan cleanup` | Complete destructive review scope, blockers, export/apply commands, preserved resources and confirmation | Same output |

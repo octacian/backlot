@@ -34,6 +34,11 @@ func directory(c *urfave.Command) (string, error) {
 	return filepath.Abs(dir)
 }
 func output(c *urfave.Command, value any, err error) error {
+	return outputWithAttempt(c, value, err, "")
+}
+
+// outputWithAttempt pins historical evidence guidance to the returned attempt.
+func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttempt string) error {
 	if err != nil {
 		if c.Bool("json") {
 			detail := &v1.PlanError{Code: "daemon_failed", Message: "local daemon operation failed"}
@@ -215,12 +220,28 @@ func output(c *urfave.Command, value any, err error) error {
 			}
 			if c.Bool("verbose") || (execution.Outcome != v1.Succeeded && result.Instance.Status != v1.RuntimeReady) || execution.Failure != "" || execution.CollectionFailure != "" || execution.CleanupFailure != "" || execution.Kept || execution.EvidenceExpired || result.Error != nil {
 				id := result.Instance.ID
-				if _, err = fmt.Fprintf(c.Writer, "Inspect: %s\nLogs: %s\nExport: %s --output NEW_DIRECTORY\n", scopedCommand(c, "inspect", id), scopedCommand(c, "logs", id), scopedCommand(c, "export", id)); err != nil {
+				command := func(action string) string {
+					if historicalAttempt == "" {
+						return scopedCommand(c, action, id)
+					}
+					base := scopedCommand(c, action, "")
+					if action == "logs" {
+						base += " --page"
+					}
+					// The returned identity also pins --last-completed against later starts.
+					return base + " --attempt " + commandArgument(historicalAttempt) + " " + commandArgument(id)
+				}
+				if _, err = fmt.Fprintf(c.Writer, "Inspect: %s\nLogs: %s\nExport: %s --output NEW_DIRECTORY\n", command("inspect"), command("logs"), command("export")); err != nil {
 					return err
 				}
 			}
 			if execution.Kept || execution.CleanupFailure != "" {
-				if _, err = fmt.Fprintf(c.Writer, "Cleanup: inspect ownership, then %s or %s for explicit data removal\n", scopedCommand(c, "stop", result.Instance.ID), scopedCommand(c, "destroy", result.Instance.ID)); err != nil {
+				if historicalAttempt != "" {
+					_, err = fmt.Fprintln(c.Writer, "Historical cleanup facts do not establish current ownership; inspect the current instance before lifecycle actions.")
+				} else {
+					_, err = fmt.Fprintf(c.Writer, "Cleanup: inspect ownership, then %s or %s for explicit data removal\n", scopedCommand(c, "stop", result.Instance.ID), scopedCommand(c, "destroy", result.Instance.ID))
+				}
+				if err != nil {
 					return err
 				}
 			}

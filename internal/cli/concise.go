@@ -87,6 +87,8 @@ func conciseDiscovery(c *urfave.Command, value any) (bool, error) {
 				if _, err := fmt.Fprintf(w, "Protected %s: %s\n", a.Attempt, terminalText(a.Protection)); err != nil {
 					return true, err
 				}
+			} else if _, err := fmt.Fprintln(w, "Selected attempt:", a.Attempt); err != nil {
+				return true, err
 			}
 		}
 		_, err := fmt.Fprintf(w, "Instance %s: dry-run=%t; %d removable, %d protected\n", r.InstanceID, r.DryRun, len(r.Attempts)-protected, protected)
@@ -97,7 +99,7 @@ func conciseDiscovery(c *urfave.Command, value any) (bool, error) {
 		if _, err := fmt.Fprintf(w, "Historical attempt %s (provenance: %s)\n", a.Result.Attempt, a.Provenance); err != nil {
 			return true, err
 		}
-		return true, output(c, response, nil)
+		return true, outputWithAttempt(c, response, nil, a.Result.Attempt)
 	case v1.LogPageResponse:
 		for _, record := range r.Records {
 			if err := writeLogRecord(c, record); err != nil {
@@ -155,13 +157,6 @@ func scopedCommand(c *urfave.Command, action, id string) string {
 	command := "backlot " + action
 	if state := c.String("state-dir"); state != "" {
 		command += " --state-dir " + cleanupShellQuote(state)
-	}
-	if action == "inspect" && c.Name == "inspect" {
-		if attempt := c.String("attempt"); attempt != "" {
-			command += " --attempt " + commandArgument(attempt)
-		} else if c.Bool("last-completed") {
-			command += " --last-completed"
-		}
 	}
 	if id != "" {
 		command += " " + commandArgument(id)

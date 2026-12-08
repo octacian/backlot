@@ -65,6 +65,70 @@ lazily starts a private supervised process for that caller. Trust the project's
 command and declared private inputs before connecting. Each caller gets separate
 protocol pipes, process and session state.
 
+### Coordinate application writes
+
+Private processes and pipes do not isolate filesystem writes. `mcp-stdio`
+components cannot declare outputs and do not participate in declared output-group
+coordination. Backlot supervises their lifecycle; the application owns safe
+concurrent access, including when launched outside Backlot. Choose either pattern:
+
+- Independent stdio servers isolate scratch files, coordinate shared writes, or
+  enforce an application concurrency limit.
+- A scene-owned service handles shared work, with thin caller-private stdio
+  adapters. The application owns the service protocol and concurrent requests.
+
+For the second pattern, select both components, declare a readiness dependency,
+and inject the service endpoint through ordinary values. This example assumes
+the project's `workbench` command implements both modes and reads the shown
+environment variables; these names are application conventions:
+
+```yaml
+version: backlot/v1
+project: workbench
+tools: {workbench: workbench}
+resources: {workbench_port: {kind: port}}
+components:
+  daemon:
+    kind: service
+    runtime: native
+    command: {tool: workbench, args: [serve]}
+    resources: [workbench_port]
+    ports: {http: {resource: workbench_port}}
+    environment:
+      assign:
+        PORT: {ref: {kind: resource, name: workbench_port, field: port}}
+    readiness:
+      kind: tcp
+      target: {ref: {kind: resource, name: workbench_port, field: port}}
+      timeout: 30s
+  adapter:
+    kind: mcp-stdio
+    runtime: native
+    command: {tool: workbench, args: [stdio]}
+    depends_on: [{component: daemon, condition: ready}]
+    environment:
+      assign:
+        WORKBENCH_ENDPOINT:
+          host_port:
+            host: {ref: {kind: service, name: daemon, field: host}}
+            port: {ref: {kind: service, name: daemon, field: port, port: http}}
+scenes:
+  dev:
+    lifetime: persistent
+    resources: [workbench_port]
+    components: [daemon, adapter]
+```
+
+Bind the service to loopback and its injected port. Use application readiness
+instead of TCP when accepting a connection does not establish readiness.
+Endpoint references do not imply dependencies. The service may declare ordinary
+[outputs](manifest.md#project-declarations); adapters must send shared writes to
+the service or coordinate them themselves. Output groups coordinate declared
+Backlot executions, not concurrent application requests or external writers.
+All callers in this scene share the service; disconnecting one caller stops only
+its adapter. Scene stop stops the service and all adapters. This uses ordinary
+scene services, separate from the SQL `shared_services` allocation feature.
+
 ## Configure the agent once
 
 Register a **stdio** server with command `backlot` and arguments `["mcp"]`.

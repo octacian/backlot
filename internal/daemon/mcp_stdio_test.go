@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,24 @@ func runMCPStdioFixture(t *testing.T) {
 			<-ctx.Done()
 			return nil, ctx.Err()
 		}
-		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(req.Params.Arguments)}}, Meta: mcp.Meta{"pid": os.Getpid(), "calls": calls, "lists": lists}}, nil
+		meta := mcp.Meta{"pid": os.Getpid(), "calls": calls, "lists": lists}
+		if endpoint := os.Getenv("SHARED_ENDPOINT"); endpoint != "" {
+			request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+			if err != nil {
+				return nil, err
+			}
+			response, err := (&http.Client{Timeout: 10 * time.Second}).Do(request)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = response.Body.Close() }()
+			body, err := io.ReadAll(response.Body)
+			if err != nil || response.StatusCode != http.StatusOK {
+				return nil, fmt.Errorf("shared service response %d: %v", response.StatusCode, err)
+			}
+			meta["shared"], meta["endpoint"] = string(body), endpoint
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(req.Params.Arguments)}}, Meta: meta}, nil
 	})
 	if err := s.Run(context.Background(), &mcp.IOTransport{Reader: os.Stdin, Writer: os.Stdout}); err != nil {
 		t.Fatal(err)
@@ -243,6 +261,105 @@ func TestMCPStdioOwnership(t *testing.T) {
 		t.Fatal("scene stop did not cancel initialization")
 	}
 
+}
+
+// TestMCPStdioSharedService exercises consumer-owned request coordination through
+// two caller-private adapters, without making the service itself an MCP backend.
+func TestMCPStdioSharedService(t *testing.T) {
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+	h := newNativeHarness(t, binary)
+	server := h.manifest.Components["server"]
+	server.Command.Args = v1.StringArguments("-test.run=TestNativeFixtureProcess", "--", "mcp")
+	port := v1.Value{Ref: &v1.Reference{Kind: "service", Name: "server", Field: "port", Port: "http"}}
+	host := fixtureRef("service", "server", "host")
+	readyURL := composeFormat("http://%s:%s/shared-ready", host, port)
+	server.Readiness = &v1.Probe{Kind: "http", Target: &readyURL, Timeout: "30s"}
+	h.manifest.Components["server"] = server
+	adapter := v1.Component{Kind: v1.MCPStdio, Runtime: v1.Native,
+		Command:   &v1.Command{Tool: "fixture", Args: v1.StringArguments("-test.run=TestNativeFixtureProcess", "--", "mcp-stdio")},
+		DependsOn: []v1.Dependency{{Component: "server", Condition: v1.Ready}},
+		Environment: v1.Environment{Assign: map[string]v1.Value{
+			"BACKLOT_NATIVE_FIXTURE": fixtureLiteral("1"), "GORACE": fixtureLiteral("atexit_sleep_ms=0"),
+			"SHARED_ENDPOINT": composeFormat("http://%s:%s/shared", host, port),
+		}},
+	}
+	h.manifest.Components["adapter"] = adapter
+	scene := h.manifest.Scenes["dev"]
+	scene.Components = []string{"adapter", "server"} // Dependency ordering must override declaration order.
+	h.manifest.Scenes = map[string]v1.Scene{"dev": scene}
+	h.write()
+	first := h.run("dev")
+	ready := h.state(first.Instance.ID, v1.RuntimeReady)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	connect := func() *mcp.ClientSession {
+		t.Helper()
+		stream, err := h.cli.ConnectMCP(ctx, v1.MCPBinding{APIVersion: v1.Version, CWD: h.project})
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := mcp.NewClient(&mcp.Implementation{Name: "shared-test", Version: "1"}, nil).Connect(ctx, &mcp.IOTransport{Reader: stream, Writer: stream}, nil)
+		if err != nil {
+			_ = stream.Close()
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = session.Close() })
+		return session
+	}
+	invoke := func(session *mcp.ClientSession, localCalls, sharedCalls int) (int, int) {
+		t.Helper()
+		result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/adapter/stdio", "tool": "echo", "arguments": map[string]any{}}})
+		if err != nil || result.IsError {
+			t.Fatalf("adapter call: %+v %v", result, err)
+		}
+		endpoint := fmt.Sprintf("http://127.0.0.1:%d/shared", ready.Instance.Execution.Ports["port"])
+		if result.Meta["endpoint"] != endpoint || fmt.Sprint(result.Meta["calls"]) != fmt.Sprint(localCalls) {
+			t.Fatalf("injected endpoint/caller state: %+v", result.Meta)
+		}
+		var servicePID, calls int
+		if _, err := fmt.Sscanf(fmt.Sprint(result.Meta["shared"]), "%d:%d", &servicePID, &calls); err != nil || servicePID <= 0 || calls != sharedCalls {
+			t.Fatalf("shared service identity/state: %+v %v", result.Meta, err)
+		}
+		return int(result.Meta["pid"].(float64)), servicePID
+	}
+	a, b := connect(), connect()
+	pidA, serviceA := invoke(a, 1, 1)
+	pidB, serviceB := invoke(b, 1, 2)
+	if pidA == pidB || serviceA != serviceB || pidA == serviceA || pidB == serviceA {
+		t.Fatalf("caller-private adapters/shared service: %d %d %d %d", pidA, pidB, serviceA, serviceB)
+	}
+	gone := func(pid int) {
+		t.Helper()
+		ticker := time.NewTicker(10 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatal("owned process survived cleanup", pid)
+			case <-ticker.C:
+			}
+		}
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+	gone(pidA)
+	if pid, service := invoke(b, 2, 3); pid != pidB || service != serviceA {
+		t.Fatal("caller disconnect replaced another adapter or shared service")
+	}
+	if _, err := h.cli.StopExecution(ctx, first.Instance.ID); err != nil {
+		t.Fatal(err)
+	}
+	h.state(first.Instance.ID, v1.Stopped)
+	gone(pidB)
+	gone(serviceA)
+	result, err := b.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: map[string]any{"server": "dev/adapter/stdio", "tool": "echo", "arguments": map[string]any{}}})
+	if err == nil && !result.IsError {
+		t.Fatal("stopped scene accepted an adapter call")
+	}
 }
 
 // Cancellation is held past durable guardian creation, so rollback cannot pass

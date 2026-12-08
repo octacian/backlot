@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -32,6 +33,104 @@ func attachedCoordinator(t *testing.T) (*service, v1.RunRequest) {
 
 func ownerRequest(response v1.InstanceResponse) v1.AttachedRequest {
 	return v1.AttachedRequest{APIVersion: v1.Version, InstanceID: response.Instance.ID, Owner: response.Attachment.Owner}
+}
+
+func readyAttached(t *testing.T, s *service, response v1.InstanceResponse) *execution {
+	t.Helper()
+	s.mu.Lock()
+	entry := s.executions[response.Instance.ID]
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	for !entry.startupReady.Load() {
+		if ctx.Err() != nil {
+			t.Fatal("attached attempt did not become ready")
+		}
+		runtime.Gosched()
+	}
+	return entry
+}
+
+func TestAttachedDetachAuthorityAndExpiry(t *testing.T) {
+	s, request := attachedCoordinator(t)
+	response, err := s.run(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := readyAttached(t, s, response)
+	owner := ownerRequest(response)
+	for _, mutate := range []func(*v1.AttachedRequest){
+		func(q *v1.AttachedRequest) { q.Owner.Token = newID() },
+		func(q *v1.AttachedRequest) { q.Owner.Attempt = newID() },
+		func(q *v1.AttachedRequest) { q.Owner.DaemonGeneration = newID() },
+		func(q *v1.AttachedRequest) { q.InstanceID = "bad" },
+	} {
+		invalid := owner
+		mutate(&invalid)
+		if _, err := s.detachAttached(invalid); err == nil {
+			t.Fatal("invalid authority released attachment")
+		}
+	}
+	detached, err := s.detachAttached(owner)
+	if err != nil || !detached.Detached || detached.Result.Attachment != nil || detached.Result.Instance.Execution.Attempt != owner.Owner.Attempt {
+		t.Fatal("release acknowledgement", detached, err)
+	}
+	// Advance the former lease without waiting. A previously queued expiry must
+	// recheck release, and stale client cancellation must not become operator stop.
+	s.mu.Lock()
+	entry.attachment.expires = time.Now().Add(-time.Second)
+	s.mu.Unlock()
+	if err := s.expireRuntime(owner.InstanceID, entry); err != nil {
+		t.Fatal(err)
+	}
+	for _, cancel := range []bool{false, true} {
+		if _, err := s.attached(owner, cancel); err == nil {
+			t.Fatal("released authority accepted")
+		}
+	}
+	select {
+	case <-entry.done:
+		t.Fatal("released runtime was stopped")
+	default:
+	}
+	if _, err := s.stopRuntimeRequest(context.Background(), v1.StopRequest{InstanceID: owner.InstanceID}); err != nil {
+		t.Fatal("operator stop lost authority", err)
+	}
+	awaitControlled(t, entry.done, "operator stop did not join released runtime")
+	replacement, err := s.run(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readyAttached(t, s, replacement)
+	if _, err := s.detachAttached(owner); err == nil {
+		t.Fatal("stale release accepted for replacement")
+	}
+	if _, err := s.attached(ownerRequest(replacement), false); err != nil {
+		t.Fatal("stale release affected replacement", err)
+	}
+}
+
+func TestAttachedDetachRejectsExpiredAndStopped(t *testing.T) {
+	s, request := attachedCoordinator(t)
+	response, err := s.run(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := readyAttached(t, s, response)
+	owner := ownerRequest(response)
+	s.mu.Lock()
+	entry.attachment.expires = time.Now().Add(-time.Second)
+	s.mu.Unlock()
+	if _, err := s.detachAttached(owner); err == nil {
+		t.Fatal("expired attachment released")
+	}
+	if err := s.expireRuntime(owner.InstanceID, entry); err != nil {
+		t.Fatal(err)
+	}
+	awaitControlled(t, entry.done, "expired owner did not settle")
+	if _, err := s.detachAttached(owner); err == nil {
+		t.Fatal("stopped attachment released")
+	}
 }
 
 func TestAttachedAcceptanceAndStaleAuthority(t *testing.T) {

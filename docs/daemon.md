@@ -412,6 +412,17 @@ duration). Renewal/cancellation carry that owner and instance ID; their recorded
 snapshots contain no capability. Never persist or emit the capability as logs or
 ordinary command results. Attachment does not change durable state format 9.
 
+`POST /v1/attached/detach` carries the same `AttachedRequest` and returns an
+`AttachedDetachResponse` acknowledging release for that ready attempt. Release
+atomically retires attachment and initiating lifecycle cancellation authority;
+runtime keeps running, while operator stop remains available. Initiating-command
+cancellation is too late while its control remains available; ordinary control
+expiry is unchanged and later requests report unavailable rather than regain
+authority. Expired, cancelled,
+replaced or non-ready ownership cannot release. Delayed renew/cancel requests
+cannot revive released authority. An unusable reply leaves release unknown;
+inspect the recorded ID before explicit recovery, without automatic retry.
+
 Failures use `ErrorResponse` with safe code/field/message values and an HTTP error
 status. Finite request/response documents are bounded to 1 MiB, with strict types,
 exact field names, no duplicates, nulls, unknown fields or trailing input.

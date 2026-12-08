@@ -15,11 +15,23 @@ type Attachment struct {
 	LeaseDuration string        `json:"lease_duration"`
 }
 
-// AttachedRequest renews or cancels only the originally accepted attempt.
+// AttachedRequest renews, cancels or releases only the originally accepted attempt.
 type AttachedRequest struct {
 	APIVersion string        `json:"api_version"`
 	InstanceID string        `json:"instance_id"`
 	Owner      AttachedOwner `json:"owner"`
+}
+
+// AttachedDetachResponse acknowledges release without stopping the exact attempt.
+type AttachedDetachResponse struct {
+	// APIVersion identifies the shared API.
+	APIVersion string `json:"api_version"`
+	// DaemonGeneration identifies the daemon that released the authority.
+	DaemonGeneration string `json:"daemon_generation"`
+	// Detached confirms both attachment and initiating cancellation were retired.
+	Detached bool `json:"detached"`
+	// Result is the matching ready attempt, without private attachment authority.
+	Result InstanceResponse `json:"result"`
 }
 
 // AttachedRecord frames sampled lifecycle observations and aggregate log output.

@@ -2,7 +2,7 @@
 title: "Release attached attempt ownership explicitly before detaching"
 date: 2026-12-08
 status: accepted
-implementation: not-started
+implementation: in-progress
 summary: "Default interactive scene starts to attempt-bound ownership and explicitly release that ownership before leaving runtime running."
 tags: [cli, lifecycle, attachment, api]
 supersedes: []
@@ -56,8 +56,9 @@ lifecycle lock, rechecking live ownership and readiness before committing.
 Release atomically retires both attachment authority and the initiating command's
 lifecycle cancellation authority without stopping runtime or changing its
 execution result. Cancellation winning first rejects release; release winning
-first makes subsequent initiating-command cancellation too late. Explicit
-operator stop retains its authority. An expiry worker selected before release
+first makes subsequent initiating-command cancellation too late while its control
+remains available; ordinary control expiry is unchanged. Explicit operator stop
+retains its authority. An expiry worker selected before release
 must recheck and leave a released attempt running. Delayed renew/cancel cannot
 revive released authority or affect a replacement. Expiry or operator cleanup
 that wins first cannot be converted into successful detach.
@@ -83,8 +84,8 @@ policies.
 
 Release adds one transient API transition and a writer to existing in-memory
 attachment and lifecycle-control state under existing locks. Reuse the current
-expiry owner and terminal dependencies; introduce no durable attachment state, migration, worker,
-reconnect service or new dependency. Recovery still interrupts runtime rather
+expiry owner and terminal dependencies; introduce no durable attachment state,
+migration, worker, reconnect service or new dependency. Recovery still interrupts runtime rather
 than resuming detached execution after daemon failure. When unused, only the
 existing lease machinery remains active.
 

@@ -632,6 +632,17 @@ func handler(s *service, status v1.DaemonStatusResponse, stop func()) http.Handl
 				return
 			}
 			writeJSON(w, response)
+		case "/v1/attached/detach":
+			var request v1.AttachedRequest
+			if !decode(w, r, &request) || !compatible(w, request.APIVersion) {
+				return
+			}
+			response, err := s.detachAttached(request)
+			if err != nil {
+				writeError(w, err)
+				return
+			}
+			writeJSON(w, response)
 		case "/v1/attached/renew", "/v1/attached/cancel":
 			var request v1.AttachedRequest
 			if !decode(w, r, &request) || !compatible(w, request.APIVersion) {
@@ -817,6 +828,11 @@ func writeJSON(w http.ResponseWriter, value any) {
 		result.Instance = publicInstance(result.Instance)
 		result.LeaseToken = ""
 		response.Result = &result
+		value = response
+	}
+	if response, ok := value.(v1.AttachedDetachResponse); ok {
+		response.Result.Instance = publicInstance(response.Result.Instance)
+		response.Result.LeaseToken = ""
 		value = response
 	}
 	if err := json.NewEncoder(w).Encode(value); err != nil {

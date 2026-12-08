@@ -7,6 +7,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,6 +27,79 @@ func TestAttachedNativeCLI(t *testing.T) {
 		t.Fatal(err, string(out))
 	}
 	t.Setenv("BACKLOT_PROJECT_CONFIG_DIR", filepath.Join(shortTemp(t), "registry"))
+	t.Run("api-detach", func(t *testing.T) {
+		h := newNativeHarness(t, binary)
+		gatePath := filepath.Join(h.project, "bind-gate.sock")
+		gate, err := net.ListenUnix("unix", &net.UnixAddr{Name: gatePath, Net: "unix"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = gate.Close() }()
+		server := h.manifest.Components["server"]
+		server.Environment.Assign["FIXTURE_BIND_GATE"] = v1.Value{Literal: ptr(gatePath)}
+		h.manifest.Components["server"] = server
+		h.write()
+		ctx := context.Background()
+		control, err := h.cli.LifecycleControl(ctx, v1.LifecycleControlRequest{APIVersion: v1.Version, Contract: v1.LifecycleContract, Kind: "run"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := h.request("dev")
+		q.Attached, q.Control = true, &control.Identity
+		accepted, err := h.cli.Run(ctx, q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := ownerRequest(accepted)
+		if err := gate.SetDeadline(time.Now().Add(20 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		connection, err := gate.AcceptUnix()
+		if err != nil {
+			t.Fatal("native root did not reach readiness gate", err)
+		}
+		defer func() { _ = connection.Close() }()
+		if _, err := h.cli.DetachAttached(ctx, owner); err == nil {
+			t.Fatal("non-ready native attempt detached")
+		}
+		if err := connection.Close(); err != nil {
+			t.Fatal(err)
+		}
+		ready := h.state(accepted.Instance.ID, v1.RuntimeReady)
+		detached, err := h.cli.DetachAttached(ctx, owner)
+		if err != nil || !detached.Detached || detached.Result.Instance.Execution.Attempt != ready.Instance.Execution.Attempt {
+			t.Fatal("native release failed", err)
+		}
+		if _, err := h.cli.DetachAttached(ctx, owner); err == nil {
+			t.Fatal("duplicate native release accepted")
+		}
+		cancelled, err := h.cli.LifecycleControl(ctx, v1.LifecycleControlRequest{APIVersion: v1.Version, Contract: v1.LifecycleContract, Kind: "run", Identity: &control.Identity})
+		if err != nil {
+			// Ordinary expiry may already have retired the settled transient handle.
+			code(t, err, "not_found")
+		} else if cancelled.State != "too_late" {
+			t.Fatal("released initiating authority survived", cancelled.State, err)
+		}
+		if _, err := h.cli.Attached(ctx, owner, true); err == nil {
+			t.Fatal("released native attachment could cancel")
+		}
+		// Independent application response proves release preserved the live native
+		// consumer; the coordinator test separately advances its former lease.
+		httpClient := &http.Client{Timeout: 5 * time.Second}
+		response, err := httpClient.Get(fmt.Sprintf("http://127.0.0.1:%d", ready.Instance.Execution.Ports["port"]))
+		if err != nil {
+			t.Fatal("released native application unavailable", err)
+		}
+		body, readErr := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if readErr != nil || response.StatusCode != http.StatusOK || string(body) != "ok" {
+			t.Fatal("released native application response", response.StatusCode, string(body), readErr)
+		}
+		if _, err := h.cli.StopExecution(ctx, owner.InstanceID); err != nil {
+			t.Fatal(err)
+		}
+		h.absent()
+	})
 	for _, scenario := range []struct {
 		name   string
 		signal os.Signal

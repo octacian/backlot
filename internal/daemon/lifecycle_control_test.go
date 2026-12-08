@@ -29,6 +29,70 @@ func cancelLifecycle(t *testing.T, s *service, kind string, id v1.LifecycleIdent
 	}
 	return response.State
 }
+
+func TestAttachedDetachRetiresInitiatingCancellation(t *testing.T) {
+	for _, cancelFirst := range []bool{true, false} {
+		t.Run(map[bool]string{true: "cancel-wins", false: "release-wins"}[cancelFirst], func(t *testing.T) {
+			s, q := attachedCoordinator(t)
+			identity := reserveLifecycle(t, s, "run")
+			ctx, finish, err := s.lifecycleContext(context.Background(), &identity, "run")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer finish(true)
+			accepted, err := s.run(ctx, q)
+			finish()
+			if err != nil {
+				t.Fatal(err)
+			}
+			entry := readyAttached(t, s, accepted)
+			owner := ownerRequest(accepted)
+			if cancelFirst {
+				// Hold instance mutation so release remains queued while initiating
+				// cancellation takes its independent lifecycle lock.
+				unlock := s.lockMutation(owner.InstanceID)
+				result := make(chan error, 1)
+				go func() { _, err := s.detachAttached(owner); result <- err }()
+				state := cancelLifecycle(t, s, "run", identity)
+				unlock()
+				if state != "cancelled" {
+					t.Fatal("initiating cancellation not accepted", state)
+				}
+				select {
+				case err := <-result:
+					if err == nil {
+						t.Fatal("release succeeded after cancellation")
+					}
+				case <-time.After(15 * time.Second):
+					t.Fatal("queued release did not settle")
+				}
+				awaitControlled(t, entry.done, "cancelled owner did not settle")
+				return
+			}
+			if _, err := s.detachAttached(owner); err != nil {
+				t.Fatal(err)
+			}
+			if state := cancelLifecycle(t, s, "run", identity); state != "too_late" {
+				t.Fatal("release retained initiating cancellation authority", state)
+			}
+			s.mu.Lock()
+			entry.attachment.expires = time.Now().Add(-time.Second)
+			s.mu.Unlock()
+			if err := s.expireRuntime(owner.InstanceID, entry); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-entry.done:
+				t.Fatal("late initiating cancellation stopped released runtime")
+			default:
+			}
+			if _, err := s.stopRuntimeRequest(context.Background(), v1.StopRequest{InstanceID: owner.InstanceID}); err != nil {
+				t.Fatal(err)
+			}
+			awaitControlled(t, entry.done, "operator stop did not join released runtime")
+		})
+	}
+}
 func TestLifecyclePreacceptanceAndObservation(t *testing.T) {
 	for _, explicit := range []bool{false, true} {
 		t.Run(map[bool]string{false: "disconnect", true: "signal"}[explicit], func(t *testing.T) {

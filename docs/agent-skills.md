@@ -36,6 +36,17 @@ reinstallation from the updated local source; remote updates do not synchronize
 a local checkout. For pinned copies reinstall the selected immutable source.
 Recheck compatibility after refreshing; nothing updates automatically.
 
+For optional binary installation or maintenance, `sh install.sh --skills` and
+`backlot upgrade --skills` reinstall both skills from the exact installed release
+tag through `npx skills@1.7.4`. They default to the current project and retain the
+upstream installer interaction for agent/destination review. Missing `npx` supplies
+manual instructions; skipping/failing skills does not undo the binary installation.
+To install matching skills globally instead, substitute the installed tag:
+
+```sh
+npx skills@1.7.4 add https://github.com/octacian/backlot/tree/TAG --skill backlot-setup --skill backlot --global
+```
+
 ## Compatibility
 
 Before using either procedure, run `command -v backlot`, `backlot version --json`

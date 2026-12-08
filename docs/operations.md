@@ -35,10 +35,26 @@ The default is latest stable at `~/.local/bin/backlot`. Set an absolute
 by others; symlinks and unrecognized executables are refused. Check the printed
 PATH selection for shadowing and adjust PATH yourself; profiles are never edited.
 
-Fresh destinations accept `--version v0.X.Y` for an exact supporting tag. Existing
+Fresh destinations accept `--version vX.Y.Z` for an exact supporting tag. Existing
 installs accept only latest-stable updates: explicit versions and downgrades are
 refused; a verified same-version rerun is a no-op. Other installations and project
 pins are unchanged.
+
+Successful script installation records `.backlot-receipt.json` beside the binary,
+with its destination, version and SHA-256 digest. A same-version rerun establishes
+a missing receipt only when the installed bytes match the verified archive.
+A receipt-write failure after replacement reports that the binary was installed;
+rerun the verified installer to restore provenance. Do not manufacture receipts.
+`--expected-version TAG` requires the resolved latest release to equal a previously
+reviewed target; a changed latest release fails before replacement.
+
+Opt in to matching project skills with `sh install.sh --skills`. With `npx`
+available this invokes `skills@1.7.4` from the exact installed release tag and lets
+its installer review supported agents/destinations in the current project. Missing
+`npx` prints manual instructions. Skipping skills has no binary effect; a skill
+failure leaves the successful binary installation intact. See
+[skill installation](agent-skills.md#installation-and-updates) for prerequisites
+and a separate global installation command.
 
 Only the default state root or explicit `--state-dir /absolute/private/state` is
 checked. With a running daemon, the installer reports observed running/kept and
@@ -97,6 +113,55 @@ module installations may carry only their exact module version. `go version -m
 "$(command -v backlot)"` additionally shows build settings. Local checkout builds
 report `dev`/`dev-dirty`, and unpublished archives use `dev-REVISION`; these are
 not official releases.
+
+## Release observations and self-upgrade
+
+`backlot version` and `backlot doctor` report the caller's installed version,
+latest known stable release and conservative installation method. When enabled,
+these explicit diagnostics refresh missing/stale observations with a two-second
+release-request budget. Successful information is cached for 24 hours; failure
+retains stale information and backs off for one hour. Unknown/stale information
+does not fail the command or change doctor health. Caller identity never identifies
+the running daemon's build.
+
+Ordinary human commands only read this cache and may show a notice once per newly
+observed newer release. They perform no release request or background work. A
+user who runs no diagnostics may therefore receive no notice; deleted/unwritable
+caches can cause notices to repeat. Machine/protocol output never gets incidental
+notices. Explicit diagnostic JSON includes structured release/install observations.
+Set `BACKLOT_NO_UPDATE_CHECK=1` to disable diagnostic refresh and notices; a nonempty
+`CI` does so by default. Existing cache files remain inert while disabled.
+
+For a recognized stable installation:
+
+```sh
+backlot upgrade --state-dir /absolute/private/state
+backlot upgrade --yes --state-dir /absolute/private/state --json
+backlot upgrade --skills
+```
+
+Upgrade always resolves a fresh published target; the advisory cache never
+authorizes replacement. It displays commands and the selected state root before
+asking `y/n`; EOF cancels. `--yes`/`-y` approves this upgrade prompt only.
+The separate terminal consent to stop a running selected daemon still applies,
+including counts and `l` listing; without a controlling terminal it refuses.
+Success leaves the daemon stopped for explicit startup. Other state roots require
+operator coordination as described below.
+
+Script self-upgrade requires the standard `~/.local/bin/backlot` path and a matching
+installer receipt. Historical script installs should rerun the official installer
+to verify and record provenance. Go self-upgrade requires a stable, unreplaced
+module installation at the active `GOBIN` or first `GOPATH/bin`; it installs the
+exact tag into a private stage before the same ownership-held replacement.
+Custom, symlinked, copied, package-managed, pseudo-version and development builds
+receive manual instructions. The installer still supports explicit custom
+destinations; their maintenance remains an explicit installer operation.
+
+JSON upgrade requires `--yes` and excludes interactive `--skills`; its typed
+NDJSON plan precedes execution and its result distinguishes installed binary,
+receipt and skills outcomes. Child tool output is captured. Human `--skills` uses
+the same optional matching-tag procedure as the shell installer. Receipt/skill
+failure after installation never rolls back or conceals the installed binary.
 
 ## Release archive installation
 

@@ -1,11 +1,11 @@
 ---
 title: "Check releases explicitly and upgrade through verified foreground maintenance"
 date: 2026-12-08
-status: proposed
-implementation: not-started
+status: accepted
+implementation: in-progress
 summary: "Refresh advisory release observations in explicit diagnostics and stage consented script or Go upgrades through the existing ownership-held replacement helper."
 tags: [release, installer, cli, compatibility, security]
-supersedes: []
+supersedes: [/docs/adr/20261028T235219299Z-install-verified-releases-with-bounded-daemon-maintenance.md]
 superseded_by: []
 related:
   - /docs/adr/20261028T235219299Z-install-verified-releases-with-bounded-daemon-maintenance.md
@@ -27,7 +27,7 @@ through atomic replacement. Executable metadata identifies Backlot but cannot
 distinguish a script installation from a copied archive. Normal operations must
 remain independent of release-service availability.
 
-This proposal replaces that decision on acceptance, preserving its maintenance
+This decision replaces that installer decision, preserving its maintenance
 and trust guarantees while adding installation receipts and staged Go upgrades.
 
 ## Considered Options

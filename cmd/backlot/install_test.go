@@ -25,6 +25,7 @@ import (
 	"github.com/gofrs/flock"
 	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/daemon"
+	"github.com/octacian/backlot/internal/update"
 )
 
 type installFixture struct {
@@ -263,6 +264,82 @@ func TestInstaller(t *testing.T) {
 		}
 		if !bytes.Equal(mustInstallRead(t, f.root+"/home/.local/bin/backlot"), data) {
 			t.Fatal("default destination mismatch")
+		}
+		t.Setenv("HOME", f.root+"/home")
+		identity := update.Detect(ctx, f.root+"/home/.local/bin/backlot", "v0.4.0")
+		if identity.Method != "script" {
+			t.Fatal(identity)
+		}
+		if err := os.Remove(update.ReceiptPath(identity.Path)); err != nil {
+			t.Fatal(err)
+		}
+		if got := update.Detect(ctx, identity.Path, "v0.4.0"); got.Method != "unknown" {
+			t.Fatal(got)
+		}
+
+	})
+
+	t.Run("receipts-and-bootstrap", func(t *testing.T) {
+		f := fixture(t)
+		f.run(true)
+		path := f.root + "/bin/backlot"
+		receipt := update.ReceiptPath(path)
+		if _, err := os.Stat(receipt); err != nil {
+			t.Fatal("missing receipt", err)
+		}
+		if err := os.Remove(receipt); err != nil {
+			t.Fatal(err)
+		}
+		f.run(true)
+		if _, err := os.Stat(receipt); err != nil {
+			t.Fatal("verified same-version bootstrap failed", err)
+		}
+		if err := os.Remove(receipt); err != nil {
+			t.Fatal(err)
+		}
+		// A valid executable with the same version label but different bytes must
+		// not acquire script provenance merely by being in the selected path.
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := file.WriteString("receipt-bootstrap-witness"); err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		f.run(false)
+		if _, err := os.Stat(receipt); !os.IsNotExist(err) {
+			t.Fatal("mismatched bytes acquired provenance", err)
+		}
+	})
+	t.Run("expected-target-and-skills", func(t *testing.T) {
+		f := fixture(t)
+		f.installOld()
+		f.run(false, "--expected-version", "v0.5.0")
+		f.preserved()
+		f.write("tools/npx", "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$FIXTURE_ROOT/skills-args\"\nexit 17\n")
+		f.run(false, "--skills", "--expected-version", "v0.4.0")
+		if !bytes.Equal(mustInstallRead(t, f.root+"/bin/backlot"), data) {
+			t.Fatal("skill failure undid binary installation")
+		}
+		args := string(mustInstallRead(t, f.root+"/skills-args"))
+		if !strings.Contains(args, "skills@1.7.4 add https://github.com/octacian/backlot/tree/v0.4.0 --skill backlot-setup --skill backlot") {
+			t.Fatal(args)
+		}
+	})
+	t.Run("receipt-failure-after-install", func(t *testing.T) {
+		f := fixture(t)
+		f.installOld()
+		victim := f.root + "/receipt-victim"
+		f.write("receipt-victim", "preserved")
+		if err := os.Symlink(victim, update.ReceiptPath(f.root+"/bin/backlot")); err != nil {
+			t.Fatal(err)
+		}
+		output := f.run(false)
+		if !bytes.Equal(mustInstallRead(t, f.root+"/bin/backlot"), data) || string(mustInstallRead(t, victim)) != "preserved" || !strings.Contains(output, "binary installed") {
+			t.Fatal("receipt failure was not truthful", output)
 		}
 	})
 

@@ -7,6 +7,10 @@ const Version = "v1"
 // VersionResponse describes the executable and its supported API contract.
 // The CLI and future daemon use this same type for version discovery.
 type VersionResponse struct {
+	// Release is advisory release information for this CLI invocation.
+	Release *ReleaseObservation `json:"release,omitempty"`
+	// Installation identifies the caller's installation, independently of any daemon.
+	Installation *InstallationObservation `json:"installation,omitempty"`
 	// StateVersion identifies the supported durable state and configuration semantics.
 	StateVersion int `json:"state_version"`
 	// Version is the release/module identifier, or a dev-prefixed local build.

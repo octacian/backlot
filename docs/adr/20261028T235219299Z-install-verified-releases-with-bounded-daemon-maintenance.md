@@ -1,7 +1,7 @@
 ---
 title: 'Install verified releases with bounded daemon maintenance'
 date: '2026-10-28'
-status: accepted
+status: superseded
 implementation: in-progress
 tracking: [https://github.com/octacian/backlot/issues/101]
 implemented_by: [https://github.com/octacian/backlot/pull/105]
@@ -9,7 +9,7 @@ related: [/docs/adr/20261106T230626113Z-fence-workload-admission-during-bounded-
 summary: 'Use verified release downloads and a bounded foreground helper to retain selected-state ownership through atomic executable replacement.'
 tags: [installer, release, daemon, compatibility, security]
 supersedes: []
-superseded_by: []
+superseded_by: [/docs/adr/20261208T073841586Z-check-releases-explicitly-and-upgrade-through-verified-foreground-maintenance.md]
 ---
 
 # Install verified releases with bounded daemon maintenance

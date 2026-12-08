@@ -77,6 +77,8 @@ type DoctorPath struct {
 // DoctorResponse reports observations only, never application/browser trust or aggregate readiness.
 // Healthy means no observed failed check; deferred/unsupported checks remain incomplete evidence.
 type DoctorResponse struct {
+	// Executable is the caller identity and advisory release information, never daemon identity.
+	Executable *VersionResponse `json:"executable,omitempty"`
 	// Interrupted reports explicit probe cancellation, independently of diagnostic/cleanup failures.
 	Interrupted bool `json:"interrupted,omitempty"`
 	// Registration reports current selected-store identity independently of provider readiness.

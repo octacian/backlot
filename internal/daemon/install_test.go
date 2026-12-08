@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	v1 "github.com/octacian/backlot/api/v1"
+	"github.com/octacian/backlot/internal/update"
 )
 
 func TestInstallVersionOrder(t *testing.T) {
@@ -18,7 +19,7 @@ func TestInstallVersionOrder(t *testing.T) {
 		target, old string
 		older       bool
 	}{
-		{"v0.4.0", "v0.3.9", false}, {"v0.3.9", "v0.4.0", true},
+		{"v2.0.0", "v1.99.99", false}, {"v0.4.0", "v0.3.9", false}, {"v0.3.9", "v0.4.0", true},
 		{"v0.4.0", "v0.4.0", false}, {"v0.3.10", "v0.3.9", false},
 		{"v0.99999999999999999999.0", "v0.99999999999999999998.9", false},
 	} {
@@ -26,8 +27,8 @@ func TestInstallVersionOrder(t *testing.T) {
 			t.Errorf("%s < %s: %t", c.target, c.old, got)
 		}
 	}
-	for _, tag := range []string{"dev", "v0.03.1", "v1.0.0", "v0.1.0-rc1", "../v0.1.0", "v0.1.0\n"} {
-		if installVersion.MatchString(tag) {
+	for _, tag := range []string{"dev", "v0.03.1", "v01.0.0", "v0.1.0-rc1", "../v0.1.0", "v0.1.0\n"} {
+		if update.Stable(tag) {
 			t.Errorf("accepted invalid tag %q", tag)
 		}
 	}

@@ -67,7 +67,8 @@ accept `--state-dir PATH` and operate only in that daemon's scope.
 | `contracts [--daemon]` | Focused installed/daemon read capabilities, not a complete flag catalog; state-dir requires daemon mode |
 | `schema manifest\|machine\|private` | Raw installed schema, without runtime effects |
 | `install-replace --stage PATH --destination PATH --version TAG [--state-dir PATH]` | Foreground installer helper; terminal consent and lock-held atomic replacement; see below |
-| `version` / `licenses` | Executable/API/state identity / embedded license and notices; no daemon |
+| `version` / `licenses` | Caller identity and advisory release/install observations / embedded license and notices; no daemon |
+| `upgrade [--yes] [--skills] [--state-dir PATH]` | Fresh stable upgrade for recognized installs; separate daemon-stop consent; see [release observations and self-upgrade](operations.md#release-observations-and-self-upgrade) |
 
 Stop retries network cleanup even for stopped records; named stop may report
 `already_stopped` after releasing networks. Consumer, provider or ownership failures
@@ -198,6 +199,37 @@ Interrupt cancels subprocesses and joins them. Human consent waits
 until answered, EOF or interruption. `--json` is rejected with `invalid_arguments`;
 there is no successful JSON result. Shell installation options/policy and
 capability requirements are maintained in the installation guide.
+
+`--receipt` is used by the verified shell installer to record script provenance.
+A same-version receipt bootstrap requires byte equality with the verified stage;
+receipt failure after rename reports successful binary installation separately.
+The staged Go upgrade path uses the same maintenance helper without a script
+receipt. These paths recognize canonical stable `vX.Y.Z` identifiers; release
+publication policy remains separate.
+
+### Release observations and upgrade output
+
+`version` includes `release` (latest known tag, successful observation time, and
+`fresh`, `stale`, `unavailable` or `disabled` status) and `installation` (`script`,
+`go` or `unknown`, executable path and any refusal reason). CLI doctor adds these
+under `executable` with caller identity in every diagnostic scope. They never
+identify the daemon's build or change diagnostic health. See
+[cache, opt-out and detection](operations.md#release-observations-and-self-upgrade).
+Ordinary commands perform no release request; machine/protocol output gets no
+incidental notices.
+
+`upgrade --json --yes` emits typed `UpgradeRecord` NDJSON: a `plan` containing the
+fresh target, installation, selected state directory and argument vectors, then a
+`result` with independent `installed`, `receipt`, `skills` and optional `failure`.
+Pre-plan validation errors remain a single typed error. Child output is captured;
+interactive `--skills` is rejected before effects. A failure result returns nonzero
+without an additional JSON error document. Human mode displays the plan before
+terminal `y/n`; `--yes` only approves this prompt. The separate running-daemon
+maintenance consent remains mandatory. EOF/interruption cancels before replacement;
+accepted shutdown may still finish. Commands join owned children before stage
+cleanup and each child has a 15-minute execution budget. Success leaves the daemon
+stopped. Receipt or skill failure reports an installed binary truthfully and does
+not retry or roll back effects.
 
 ### Scope-wide activity and workload stop
 
@@ -867,7 +899,7 @@ selectors and focused supported reads/output modes. Daemon contracts reports
 API/state/generation and its finite read endpoints (excluding local declarations),
 without attributing the caller's
 build identity to the daemon. Capabilities do not prove provider readiness.
-This inventory is not a command/flag catalog. `version --json` remains unchanged.
+This inventory is not a command/flag catalog. `version --json` additionally carries the optional caller release/install observations described above.
 
 `schema` emits the exact embedded Draft 2020-12 document in both human and JSON
 modes, a finite raw-schema exception to ordinary result envelopes. Runtime strict

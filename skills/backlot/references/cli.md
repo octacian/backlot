@@ -617,6 +617,40 @@ NDJSON with `--json`; it conflicts with `--detached` before effects.
 `run` retains its existing detached default and explicit `--attached` option;
 restart, reset and task defaults are unchanged.
 
+`--open` requests desktop browser activation once the accepted persistent attempt
+is ready, including an already-ready ordinary join. It applies to `scene start`,
+`run`, ID/named `restart` and `reset`, including attached starts. Disposable scenes
+and scenes without publication are rejected before mutation where known. Only the
+accepted execution's published origin is used; ports and startup fixtures are not
+interpreted as browser URLs. If the accepted result lacks publication after a
+source change during startup, activation is skipped with a caller warning.
+
+The default is macOS `open` or Linux `gio open`; Linux requires GIO on `PATH`.
+Optional `--browser NAME` requires `--open`: NAME is a macOS application name
+(`open -a`) or an absolute existing regular Linux `.desktop` file (`gio launch`).
+Linux executable names and desktop-ID lookup are unsupported. Examples:
+
+```sh
+backlot scene start dev --open
+backlot scene start dev --detached --open --browser "Google Chrome" # macOS
+backlot run dev --open --browser /usr/share/applications/firefox.desktop # Linux
+```
+
+Activation transfers browser lifetime to the desktop/user, independent of scene
+stop or CLI exit. Backlot joins only the activation command, with a five-second
+budget and no inherited terminal or pipes. Failure, timeout or cancellation can
+leave desktop acceptance unknown; no automatic retry occurs and GUI descendants
+are not stopped. A successful activation reply does not prove browser startup,
+TLS trust or navigation. Activation warnings and their write failures do not
+change runtime or cleanup outcomes. Attached warnings use the existing bounded
+terminal notice when possible; plain/machine or backpressured destinations defer
+them until acknowledged detach or terminal settlement. Unknown attachment state
+or observer escape does not force optional warning delivery.
+
+T3 is currently rejected before effects with an actionable `invalid_arguments`
+diagnostic. Its provider-independent originating-thread bridge and full
+“everywhere” support remain open in [issue #198](https://github.com/octacian/backlot/issues/198).
+
 Attached starts own a new persistent attempt until client cancellation/loss;
 no tails or keep-on-failure. They refuse existing runtime instead of adopting it:
 use `scene start --detached` to ensure existing work, or status/logs to observe it.

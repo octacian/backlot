@@ -50,6 +50,7 @@ func attachedRecord(c *urfave.Command, record v1.AttachedRecord) error {
 func cleanupWait(grace time.Duration) time.Duration { return daemon.OwnerJoin(grace) + 10*time.Second }
 
 func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, graceText string, start func(context.Context) (v1.InstanceResponse, error)) (err error) {
+	var pendingBrowserWarning string
 	input, _ := ctx.Value(attachedInputKey{}).(*attachedInput)
 	presentation, _ := ctx.Value(attachedPresentationKey{}).(*attachedPresentation)
 	present := func(record v1.AttachedRecord) error {
@@ -57,6 +58,21 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 			return presentation.Present(record)
 		}
 		return attachedRecord(c, record)
+	}
+	finishBrowserWarning := func() {
+		if pendingBrowserWarning != "" {
+			// Only acknowledged release or terminal settlement permits a potentially
+			// blocking optional warning. Its write failure cannot revive authority.
+			if presentation != nil {
+				if _, bounded := presentation.sink.(*os.File); bounded {
+					presentation.notice("Warning: " + pendingBrowserWarning)
+					pendingBrowserWarning = ""
+					return
+				}
+			}
+			_ = present(v1.AttachedRecord{APIVersion: v1.Version, Type: "warning", Gap: pendingBrowserWarning})
+			pendingBrowserWarning = ""
+		}
 	}
 	resize := make(chan os.Signal, 1)
 	if presentation != nil && presentation.sink != nil {
@@ -175,6 +191,7 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 					state.complete, state.detached = true, &released.Result
 					state.mu.Unlock()
 				}
+				finishBrowserWarning()
 				return nil
 			}
 		}
@@ -238,6 +255,14 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 					return fmt.Errorf("read attached terminal input: %w", inputErr)
 				}
 			}
+			if kind == "ready" && !summaryEmitted {
+				pendingBrowserWarning = openBrowser(ctx, c, response.Instance)
+				if pendingBrowserWarning != "" && presentation != nil {
+					if _, bounded := presentation.sink.(*os.File); bounded && presentation.notice("Warning: "+pendingBrowserWarning) {
+						pendingBrowserWarning = ""
+					}
+				}
+			}
 			if err = emit(kind, &ready, nil, ""); err != nil {
 				return err
 			}
@@ -295,6 +320,7 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 			}
 		}
 		if terminal {
+			finishBrowserWarning()
 			kind := "stopped"
 			if failed {
 				kind = "failure"

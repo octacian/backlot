@@ -14,6 +14,7 @@ import (
 )
 
 func TestVersionJSONUsesSharedContract(t *testing.T) {
+	t.Setenv("BACKLOT_NO_UPDATE_CHECK", "1")
 	var stdout, stderr bytes.Buffer
 	want := apiv1.VersionResponse{StateVersion: apiv1.StateVersion, Version: "0.1.0", APIVersion: apiv1.Version, Commit: "abc123"}
 	command := NewCommand(want, &stdout, &stderr)
@@ -26,6 +27,10 @@ func TestVersionJSONUsesSharedContract(t *testing.T) {
 	if err := decoder.Decode(&got); err != nil {
 		t.Fatal(err)
 	}
+	if got.Release == nil || got.Release.Status != "disabled" || got.Installation == nil || got.Installation.Method != "unknown" {
+		t.Fatalf("missing caller observations: %+v", got)
+	}
+	got.Release, got.Installation = nil, nil
 	if got != want || stderr.Len() != 0 {
 		t.Fatalf("response=%+v, stderr=%q", got, stderr.String())
 	}

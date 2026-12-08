@@ -55,15 +55,32 @@ func signalGroup(pgid int, sig syscall.Signal) error { return syscall.Kill(-pgid
 func anchorExited(pid int) (bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	return anchorExitedContext(ctx, pid)
+}
+func anchorExitedContext(ctx context.Context, pid int) (bool, error) {
 	all, err := darwinProcesses(ctx, 1, int32(pid))
-	if err == nil && len(all) == 0 {
-		err = syscall.ESRCH
-	}
-
 	if err != nil {
 		return false, err
 	}
+	if len(all) == 0 {
+		return false, syscall.ESRCH
+	}
 	return all[0].Proc.P_stat == 5, nil
+}
+
+// Darwin getpgid uses live-process lookup. The existing sysctl boundary also
+// observes zombie leaders, whose unreaped identities still pin owned groups.
+func unreapedChildGroup(pid int) (int, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	all, err := darwinProcesses(ctx, 1, int32(pid))
+	if err != nil {
+		return 0, err
+	}
+	if len(all) == 0 {
+		return 0, syscall.ESRCH
+	}
+	return int(all[0].Eproc.Pgid), nil
 }
 
 func configureAnchor(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }

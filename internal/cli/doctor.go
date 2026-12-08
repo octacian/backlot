@@ -51,7 +51,10 @@ func doctorCommand() *urfave.Command {
 			if err != nil {
 				return output(c, nil, err)
 			}
+			identity, _ := ctx.Value(callerVersionKey{}).(v1.VersionResponse)
+			executable := diagnosticVersion(ctx, identity)
 			response := daemon.Doctor(ctx, dir)
+			response.Executable = &executable
 			if request.Scene != "" || request.InstanceID != "" {
 				if response.Healthy {
 					api := client.New(daemon.SocketPath(dir))
@@ -63,6 +66,7 @@ func doctorCommand() *urfave.Command {
 							if err != nil {
 								return lifecycleOutput(ctx, c, nil, err)
 							}
+							response.Executable = &executable
 							if writeErr := lifecycleOutput(ctx, c, response, nil); writeErr != nil {
 								return writeErr
 							}
@@ -81,6 +85,7 @@ func doctorCommand() *urfave.Command {
 					}
 				}
 			}
+			response.Executable = &executable
 			if err := output(c, response, nil); err != nil {
 				return err
 			}

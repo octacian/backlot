@@ -101,3 +101,12 @@ func configureAnchor(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Set
 func configureRoot(cmd *exec.Cmd, pgid int) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: pgid}
 }
+
+func anchorExitedContext(ctx context.Context, pid int) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	return anchorExited(pid)
+}
+
+func unreapedChildGroup(pid int) (int, error) { return syscall.Getpgid(pid) }

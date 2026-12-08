@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	v1 "github.com/octacian/backlot/api/v1"
+	"github.com/octacian/backlot/internal/update"
 )
 
 func TestInstallVersionOrder(t *testing.T) {
@@ -18,7 +19,7 @@ func TestInstallVersionOrder(t *testing.T) {
 		target, old string
 		older       bool
 	}{
-		{"v0.4.0", "v0.3.9", false}, {"v0.3.9", "v0.4.0", true},
+		{"v2.0.0", "v1.99.99", false}, {"v0.4.0", "v0.3.9", false}, {"v0.3.9", "v0.4.0", true},
 		{"v0.4.0", "v0.4.0", false}, {"v0.3.10", "v0.3.9", false},
 		{"v0.99999999999999999999.0", "v0.99999999999999999998.9", false},
 	} {
@@ -26,8 +27,8 @@ func TestInstallVersionOrder(t *testing.T) {
 			t.Errorf("%s < %s: %t", c.target, c.old, got)
 		}
 	}
-	for _, tag := range []string{"dev", "v0.03.1", "v1.0.0", "v0.1.0-rc1", "../v0.1.0", "v0.1.0\n"} {
-		if installVersion.MatchString(tag) {
+	for _, tag := range []string{"dev", "v0.03.1", "v01.0.0", "v0.1.0-rc1", "../v0.1.0", "v0.1.0\n"} {
+		if update.Stable(tag) {
 			t.Errorf("accepted invalid tag %q", tag)
 		}
 	}
@@ -179,5 +180,30 @@ func TestInstallStatusIsComplete(t *testing.T) {
 		if installStatus(s, v1.StateVersion, "running") {
 			t.Fatalf("accepted incomplete status: %s", mode)
 		}
+	}
+}
+
+func TestInstallCLIRequestsIdentityOnlyForVersion(t *testing.T) {
+	t.Setenv(update.IdentityOnlyEnvironment, "inherited")
+	binary := filepath.Join(t.TempDir(), "backlot")
+	script := `#!/bin/sh
+case "$1" in
+version) [ "$BACKLOT_VERSION_IDENTITY_ONLY" = 1 ] || exit 2;;
+*) [ -z "${BACKLOT_VERSION_IDENTITY_ONLY+x}" ] || exit 3;;
+esac
+if read line; then exit 4; fi
+printf '{"version":"v0.3.0"}'
+`
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"version"}, {"daemon", "status"}} {
+		var result v1.VersionResponse
+		if err := installCLI(context.Background(), binary, &result, args...); err != nil || result.Version != "v0.3.0" {
+			t.Fatal(args, result, err)
+		}
+	}
+	if os.Getenv(update.IdentityOnlyEnvironment) != "inherited" {
+		t.Fatal("parent environment changed")
 	}
 }

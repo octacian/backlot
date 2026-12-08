@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 
 	"github.com/octacian/backlot"
 	apiv1 "github.com/octacian/backlot/api/v1"
+	"github.com/octacian/backlot/internal/update"
 	urfave "github.com/urfave/cli/v3"
 )
 
@@ -22,6 +24,9 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 		Name: "backlot", Usage: "Manage isolated local development and testing scenes",
 		Writer: stdout, ErrWriter: stderr, HideVersion: true,
 		EnableShellCompletion: true,
+		Before: func(ctx context.Context, _ *urfave.Command) (context.Context, error) {
+			return context.WithValue(ctx, callerVersionKey{}, version), nil
+		},
 		Flags: []urfave.Flag{&urfave.BoolFlag{Name: "verbose", Aliases: []string{"v"}, Usage: "Include additional safe human detail; machine and raw output are unchanged", OnlyOnce: true}, &urfave.StringFlag{Name: "color", Value: "auto", Usage: "Human color: auto, always or never (auto respects NO_COLOR)", Validator: func(s string) error {
 			if s != "auto" && s != "always" && s != "never" {
 				return fmt.Errorf("expected auto, always or never")
@@ -35,7 +40,7 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 			}
 			return showHumanHelp(command, true)
 		},
-		Commands: append(append(preparationCommands(), runtimeCommands()...), installCommand(), mcpCommand(), taskCommand(), historyCommand(), configCommand(), schemaCommand(), contractsCommand(version), projectCommand(), daemonCommand(), infraCommand(), sceneCommand(), exportCommand(), gatewayCommand(), sharedCommand(), planCommand(), listCommand(), checkoutCommand(), orphanCommand(), activityCommand(), &urfave.Command{
+		Commands: append(append(preparationCommands(), runtimeCommands()...), installCommand(), upgradeCommand(version), mcpCommand(), taskCommand(), historyCommand(), configCommand(), schemaCommand(), contractsCommand(version), projectCommand(), daemonCommand(), infraCommand(), sceneCommand(), exportCommand(), gatewayCommand(), sharedCommand(), planCommand(), listCommand(), checkoutCommand(), orphanCommand(), activityCommand(), &urfave.Command{
 			Name: "licenses", ArgsUsage: " ", Description: "Example: backlot licenses", Usage: "Show the project license and dependency notices",
 			Action: func(_ context.Context, command *urfave.Command) error {
 				if command.Args().Len() != 0 {
@@ -45,24 +50,37 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 			},
 		}, &urfave.Command{
 			Name: "version", ArgsUsage: " ", Description: "Example: backlot version --json", Usage: "Show executable and API versions",
-			Action: func(_ context.Context, command *urfave.Command) error {
+			Action: func(ctx context.Context, command *urfave.Command) error {
 				if command.Args().Len() != 0 {
 					return output(command, nil, &apiv1.PlanError{Code: "invalid_arguments", Message: "version takes no arguments"})
 				}
+				observed := version
+				// Internal version children request build identity only, preventing
+				// nested tool probes from outliving the outer inspection budget.
+				if os.Getenv(update.IdentityOnlyEnvironment) == "1" {
+					observed.Release = nil
+					observed.Installation = nil
+				} else {
+					observed = diagnosticVersion(ctx, version)
+				}
 				if command.Bool("json") {
-					return json.NewEncoder(command.Writer).Encode(version)
+					return json.NewEncoder(command.Writer).Encode(observed)
 				}
 				if command.Bool("verbose") {
-					return discoveryOutput(command, version, nil)
+					return discoveryOutput(command, observed, nil)
 				}
 				_, err := humanPrintf(command.Writer, "%s %s (API %s)\n", hLabel("backlot"), version.Version, version.APIVersion)
-				return err
+				if err != nil {
+					return err
+				}
+				return versionDetails(command.Writer, observed, command.Bool("verbose"))
 			},
 		}),
 	}
 	configureHumanHelp(command)
 	configureCommand(command)
 	configureFiniteSignals(command, "")
+	configureReleaseNotices(command, version.Version, "")
 	return command
 }
 

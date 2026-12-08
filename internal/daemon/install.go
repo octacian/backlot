@@ -13,28 +13,36 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strings"
 	"syscall"
 	"time"
 
 	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/localipc"
 	"github.com/octacian/backlot/internal/manifest"
+	"github.com/octacian/backlot/internal/native"
+	"github.com/octacian/backlot/internal/update"
 )
 
 // InstallOptions selects one executable and state root; Consent must use a terminal.
 type InstallOptions struct {
-	Directory, Stage, Destination, Version string
-	Consent                                func([]v1.ActivityResponse) error
+	// Directory selects the single daemon state root whose ownership excludes startup.
+	Directory string
+	// Stage is the verified executable inside a private destination-local directory.
+	Stage string
+	// Destination is the canonical executable path retained until replacement.
+	Destination string
+	// Version is the expected stable identity of the verified stage.
+	Version string
+	// Consent authorizes running-daemon shutdown after bounded activity inspection.
+	Consent func([]v1.ActivityResponse) error
+	// Receipt records script provenance only after verified installation.
+	Receipt bool
 }
-
-var installVersion = regexp.MustCompile(`^v0\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 // Install replaces a verified staged executable while holding selected-state ownership.
 // It never opens the database; only the recognized old CLI may request cleanup.
 func Install(ctx context.Context, o InstallOptions) (result error) {
-	if !installVersion.MatchString(o.Version) {
+	if !update.Stable(o.Version) {
 		return fmt.Errorf("invalid stable release")
 	}
 	if !filepath.IsAbs(o.Destination) || !filepath.IsAbs(o.Stage) || o.Stage == o.Destination {
@@ -82,14 +90,24 @@ func Install(ctx context.Context, o InstallOptions) (result error) {
 		if err = installCLI(ctx, o.Destination, &identity, "version"); err != nil {
 			return err
 		}
-		if identity.APIVersion != v1.Version || identity.StateVersion <= 0 || !installVersion.MatchString(identity.Version) {
+		if identity.APIVersion != v1.Version || identity.StateVersion <= 0 || !update.Stable(identity.Version) {
 			return fmt.Errorf("unrecognized installed release; use manual installation")
 		}
 		if installOlder(o.Version, identity.Version) {
 			return fmt.Errorf("refusing downgrade from %s", identity.Version)
 		}
 		if identity.Version == o.Version {
-			return nil
+			if !o.Receipt {
+				return nil
+			}
+			// invariant: a version label alone cannot authorize receipt bootstrap.
+			if oldHash != stageHash {
+				return fmt.Errorf("same-version installed bytes differ from verified release; use manual installation")
+			}
+			if err := installUnchanged(o.Destination, old, oldHash); err != nil {
+				return err
+			}
+			return update.WriteReceipt(o.Destination, o.Version, fmt.Sprintf("%x", stageHash))
 		}
 	}
 	ownership, err := openStateOwnership(o.Directory, true)
@@ -159,7 +177,15 @@ func Install(ctx context.Context, o InstallOptions) (result error) {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return os.Rename(o.Stage, o.Destination)
+	if err := os.Rename(o.Stage, o.Destination); err != nil {
+		return err
+	}
+	if o.Receipt {
+		if err := update.WriteReceipt(o.Destination, o.Version, fmt.Sprintf("%x", stageHash)); err != nil {
+			return &InstallReceiptError{Err: err}
+		}
+	}
+	return nil
 }
 
 func installDirectory(path string) error {
@@ -217,16 +243,19 @@ func installUnchanged(path string, before os.FileInfo, hash [32]byte) error {
 	}
 	return nil
 }
-func installOlder(target, old string) bool {
-	a, b := strings.Split(target[3:], "."), strings.Split(old[3:], ".")
-	for i := range a {
-		// Canonical decimal strings compare without integer overflow.
-		if a[i] != b[i] {
-			return len(a[i]) < len(b[i]) || len(a[i]) == len(b[i]) && a[i] < b[i]
-		}
-	}
-	return false
+
+// InstallReceiptError reports successful binary replacement with failed provenance writing.
+type InstallReceiptError struct {
+	// Err is the underlying receipt failure; the binary is already installed.
+	Err error
 }
+
+func (e *InstallReceiptError) Error() string {
+	return "binary installed, but receipt failed; rerun the official installer: " + e.Err.Error()
+}
+func (e *InstallReceiptError) Unwrap() error { return e.Err }
+
+func installOlder(target, old string) bool { return update.Newer(old, target) }
 
 type installOutput struct{ bytes.Buffer }
 
@@ -239,11 +268,12 @@ func (b *installOutput) Write(p []byte) (int, error) {
 func installCLI(ctx context.Context, binary string, result any, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, binary, append(args, "--json")...)
+	command := exec.Command(binary, append(args, "--json")...)
+	command.Env = update.ProbeEnvironment(os.Environ(), len(args) > 0 && args[0] == "version")
 	var data installOutput
 	command.Stdout = &data
 	command.WaitDelay = time.Second
-	if err := command.Run(); err != nil {
+	if err := native.RunChild(ctx, command, 0); err != nil {
 		return fmt.Errorf("compatible CLI %s failed; preserve selected state and diagnose with old executable: %w", args[0], err)
 	}
 	if err := manifest.Decode(data.Bytes(), ".json", result); err != nil {

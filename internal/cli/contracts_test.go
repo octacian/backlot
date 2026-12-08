@@ -178,10 +178,11 @@ func TestLastObservedStripsDisclosure(t *testing.T) {
 }
 
 func TestUnhealthyDoctorKeepsFindingsInOneResult(t *testing.T) {
+	t.Setenv("BACKLOT_NO_UPDATE_CHECK", "1")
 	var out, diag bytes.Buffer
 	err := NewCommand(v1.VersionResponse{}, &out, &diag).Run(context.Background(), []string{"backlot", "--json", "doctor", "--state-dir", t.TempDir()})
 	var response v1.DoctorResponse
-	if err == nil || json.Unmarshal(out.Bytes(), &response) != nil || response.Healthy || len(response.Checks) == 0 || len(response.Paths) == 0 {
+	if err == nil || json.Unmarshal(out.Bytes(), &response) != nil || response.Healthy || response.Executable == nil || response.Executable.Release == nil || response.Executable.Release.Status != "disabled" || len(response.Checks) == 0 || len(response.Paths) == 0 {
 		t.Fatal("doctor lost unhealthy result", err, out.String())
 	}
 }

@@ -291,6 +291,14 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 			_, err = humanPrintf(c.Writer, "Continue with --after %s\n", result.NextAfterID)
 		}
 	case v1.DoctorResponse:
+		if result.Executable != nil {
+			if err := humanFields(c.Writer, humanField{"caller", plain("backlot " + result.Executable.Version)}); err != nil {
+				return err
+			}
+			if err := versionDetails(c.Writer, *result.Executable, c.Bool("verbose")); err != nil {
+				return err
+			}
+		}
 		rows := [][]humanSpan{}
 		for _, path := range result.Paths {
 			if !c.Bool("verbose") && path.State == "present" {

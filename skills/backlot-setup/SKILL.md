@@ -15,6 +15,11 @@ capabilities and targeted command help before using the procedures below. Allow
 `dev`/`dev-dirty`; users of global development builds must refresh installed skill
 copies as their runtime changes. Capability/help presence does not prove semantics.
 
+For explicitly authorized binary maintenance, read
+[release observations and self-upgrade](references/operations.md#release-observations-and-self-upgrade).
+Diagnostic release observations are advisory; never auto-upgrade or synthesize
+the separate running-daemon terminal consent.
+
 Use explicit `format.template` (`%s` and `%%` only), `host_port`, `url_path` and `file_path`
 values for endpoint/argv assembly; see [value composition](references/manifest.md#compose-explicit-values).
 Keep each argv entry intact and credentials in sensitive environment assignments.

@@ -87,7 +87,7 @@ func TestSummaryKeepsFullIdentityAndFailure(t *testing.T) {
 	var out bytes.Buffer
 	identity := strings.Repeat("a", 64)
 	failure := "failed 日本語 " + strings.Repeat("detail", 30)
-	if err := summaryTable(humanWriter{writer: &out}, []string{"ID", "STATUS"}, [][]string{{identity, failure}}); err != nil {
+	if err := summaryTable(humanWriter{writer: &out}, []string{"ID", "STATUS"}, [][]humanSpan{{hID(identity), hFailure(failure)}}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "ID: "+identity) || !strings.Contains(out.String(), failure) {

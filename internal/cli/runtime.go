@@ -121,12 +121,12 @@ func runtimeCommands() []*urfave.Command {
 				}
 			}
 			for _, warning := range response.NativeOwnershipWarnings {
-				if _, err := fmt.Fprintln(c.ErrWriter, "Warning:", warning.Message); err != nil {
+				if _, err := humanPrintln(c.ErrWriter, hWarning("Warning:"), warning.Message); err != nil {
 					return err
 				}
 			}
 			if response.Gap != "" {
-				if _, err := fmt.Fprintln(c.ErrWriter, response.Gap); err != nil {
+				if _, err := humanPrintln(c.ErrWriter, hWarning(response.Gap)); err != nil {
 					return err
 				}
 			}
@@ -378,9 +378,8 @@ func writeLogRecord(c *urfave.Command, record v1.LogRecord) error {
 		}
 		payload = fmt.Sprintf("[binary %d bytes; base64 %s]", len(data), record.Data)
 	}
-	prefix := fmt.Sprintf("%s %s %s %s/%s: ", record.Time, record.InstanceID, record.Attempt, record.Component, record.Stream)
 	for _, line := range strings.Split(strings.TrimSuffix(payload, "\n"), "\n") {
-		if _, err := fmt.Fprintln(c.Writer, terminalText(prefix)+terminalText(line)); err != nil {
+		if _, err := humanPrintf(c.Writer, "%s %s %s %s/%s: %s\n", record.Time, hID(record.InstanceID), hID(record.Attempt), hLabel(record.Component), record.Stream, line); err != nil {
 			return err
 		}
 	}

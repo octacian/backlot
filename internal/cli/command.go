@@ -33,7 +33,7 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 			if command.Args().Len() != 0 {
 				return output(command, nil, &apiv1.PlanError{Code: "invalid_arguments", Message: "unknown command; run backlot --help"})
 			}
-			return urfave.ShowAppHelp(command)
+			return showHumanHelp(command, true)
 		},
 		Commands: append(append(preparationCommands(), runtimeCommands()...), installCommand(), mcpCommand(), taskCommand(), historyCommand(), configCommand(), schemaCommand(), contractsCommand(version), projectCommand(), daemonCommand(), infraCommand(), sceneCommand(), exportCommand(), gatewayCommand(), sharedCommand(), planCommand(), listCommand(), checkoutCommand(), orphanCommand(), activityCommand(), &urfave.Command{
 			Name: "licenses", ArgsUsage: " ", Description: "Example: backlot licenses", Usage: "Show the project license and dependency notices",
@@ -55,11 +55,12 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 				if command.Bool("verbose") {
 					return discoveryOutput(command, version, nil)
 				}
-				_, err := fmt.Fprintf(command.Writer, "backlot %s (API %s)\n", version.Version, version.APIVersion)
+				_, err := humanPrintf(command.Writer, "%s %s (API %s)\n", hLabel("backlot"), version.Version, version.APIVersion)
 				return err
 			},
 		}),
 	}
+	configureHumanHelp(command)
 	configureCommand(command)
 	configureFiniteSignals(command, "")
 	return command
@@ -92,7 +93,7 @@ func configureCommand(c *urfave.Command) {
 			if command.Args().Len() != 0 {
 				return output(command, nil, &apiv1.PlanError{Code: "invalid_arguments", Message: "unknown subcommand; run " + command.FullName() + " --help"})
 			}
-			return urfave.ShowSubcommandHelp(command)
+			return showHumanHelp(command, false)
 		}
 	}
 	// Raw/protocol commands and the private terminal editor own their bytes.

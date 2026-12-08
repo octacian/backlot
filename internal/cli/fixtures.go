@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 
 	v1 "github.com/octacian/backlot/api/v1"
 	urfave "github.com/urfave/cli/v3"
@@ -43,9 +42,9 @@ func fixtureCommands() []*urfave.Command {
 				}
 				var writeErr error
 				if secret || c.Bool("verbose") {
-					_, writeErr = fmt.Fprintf(c.Writer, "%s/%s: %s (%s)\n", fixture.Component, fixture.Name, value, fixture.Description)
+					_, writeErr = humanPrintf(c.Writer, "%s/%s: %s (%s)\n", fixture.Component, fixture.Name, value, fixture.Description)
 				} else {
-					_, writeErr = fmt.Fprintf(c.Writer, "%s/%s: %s\n", fixture.Component, fixture.Name, value)
+					_, writeErr = humanPrintf(c.Writer, "%s/%s: %s\n", fixture.Component, fixture.Name, value)
 				}
 				if writeErr != nil {
 					return writeErr

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"strings"
 
@@ -16,66 +15,66 @@ func conciseDiscovery(c *urfave.Command, value any) (bool, error) {
 	w := humanOutputWriter(c, c.Writer)
 	switch r := value.(type) {
 	case v1.SceneDescriptionResponse:
-		if _, err := fmt.Fprintf(w, "Scene %s/%s (%s); terminal=%s\n", r.Project, r.Scene.Name, r.Scene.Lifetime, r.Scene.TerminalJob); err != nil {
+		if _, err := humanPrintf(w, "%s %s/%s (%s); terminal=%s\n", hLabel("Scene"), r.Project, r.Scene.Name, r.Scene.Lifetime, r.Scene.TerminalJob); err != nil {
 			return true, err
 		}
 		for _, component := range r.Components {
-			if _, err := fmt.Fprintf(w, "%s: %s %s\n", component.Name, component.Runtime, component.Kind); err != nil {
+			if _, err := humanPrintf(w, "%s: %s %s\n", hLabel(component.Name), component.Runtime, component.Kind); err != nil {
 				return true, err
 			}
 		}
-		_, err := fmt.Fprintf(w, "Prerequisites (not checked): tools=%s; inputs=%s; seeds=%s; required=%s; pass-through=%s; Docker=%t; Caddy=%t\n", strings.Join(r.Prerequisites.Tools, ", "), inputNames(r.Prerequisites.Inputs), strings.Join(r.Prerequisites.Seeds, ", "), strings.Join(r.Prerequisites.Required, ", "), strings.Join(r.Prerequisites.PassThrough, ", "), r.Prerequisites.Docker, r.Prerequisites.Caddy)
+		_, err := humanPrintf(w, "Prerequisites (not checked): tools=%s; inputs=%s; seeds=%s; required=%s; pass-through=%s; Docker=%t; Caddy=%t\n", strings.Join(r.Prerequisites.Tools, ", "), inputNames(r.Prerequisites.Inputs), strings.Join(r.Prerequisites.Seeds, ", "), strings.Join(r.Prerequisites.Required, ", "), strings.Join(r.Prerequisites.PassThrough, ", "), r.Prerequisites.Docker, r.Prerequisites.Caddy)
 		return true, err
 	case v1.ConfigurationResponse:
-		if _, err := fmt.Fprintf(w, "%s\nManifest: %s\nMachine: %s (present=%t)\nPrivate: %s (present=%t; association=%s)\nProspective daemon: %s\n", r.Context, terminalText(r.ManifestPath), terminalText(r.MachinePath), r.MachinePresent, terminalText(r.PrivatePath), r.PrivatePresent, r.Association, terminalText(r.DaemonDirectory)); err != nil {
+		if _, err := humanPrintf(w, "%s\n%s %s\n%s %s (present=%t)\n%s %s (present=%t; association=%s)\n%s %s\n", r.Context, hLabel("Manifest:"), terminalText(r.ManifestPath), hLabel("Machine:"), terminalText(r.MachinePath), r.MachinePresent, hLabel("Private:"), terminalText(r.PrivatePath), r.PrivatePresent, hStatus(r.Association), hLabel("Prospective daemon:"), terminalText(r.DaemonDirectory)); err != nil {
 			return true, err
 		}
 		for _, input := range r.Inputs {
-			if _, err := fmt.Fprintf(w, "Input %s: configured=%t\n", input.Name, input.Configured); err != nil {
+			if _, err := humanPrintf(w, "%s %s: configured=%t\n", hLabel("Input"), hLabel(input.Name), input.Configured); err != nil {
 				return true, err
 			}
 		}
 		for _, tool := range r.Tools {
-			if _, err := fmt.Fprintf(w, "Tool %s: %s (%s: %s)\n", tool.Name, terminalText(tool.Candidate), tool.SourceLayer, terminalText(tool.SourcePath)); err != nil {
+			if _, err := humanPrintf(w, "%s %s: %s (%s: %s)\n", hLabel("Tool"), hLabel(tool.Name), terminalText(tool.Candidate), tool.SourceLayer, terminalText(tool.SourcePath)); err != nil {
 				return true, err
 			}
 		}
 		// Provider settings are effective configuration, not optional provenance.
 		return true, configurationSettings(w, r)
 	case v1.DaemonConfigurationResponse:
-		_, err := fmt.Fprintf(w, "%s\nDirectory: %s\nLease: %s; retention: %d attempts, %s, %d bytes\n", r.Context, terminalText(r.Directory), r.LeaseDuration, r.RetentionAttempts, r.RetentionAge, r.RetentionBytes)
+		_, err := humanPrintf(w, "%s\n%s %s\n%s %s; retention: %d attempts, %s, %d bytes\n", r.Context, hLabel("Directory:"), terminalText(r.Directory), hLabel("Lease:"), r.LeaseDuration, r.RetentionAttempts, r.RetentionAge, r.RetentionBytes)
 		return true, err
 	case v1.ContractsResponse:
-		if _, err := fmt.Fprintf(w, "%s (API %s, state %d)\nSchemas: %s\n", r.Context, r.APIVersion, r.StateVersion, strings.Join(r.Schemas, ", ")); err != nil {
+		if _, err := humanPrintf(w, "%s (API %s, state %d)\n%s %s\n", r.Context, r.APIVersion, r.StateVersion, hLabel("Schemas:"), strings.Join(r.Schemas, ", ")); err != nil {
 			return true, err
 		}
 		if r.Executable != nil {
-			if _, err := fmt.Fprintln(w, "Executable:", r.Executable.Version); err != nil {
+			if _, err := humanPrintln(w, hLabel("Executable:"), r.Executable.Version); err != nil {
 				return true, err
 			}
 		}
 		if r.DaemonGeneration != "" {
-			if _, err := fmt.Fprintln(w, "Daemon generation:", r.DaemonGeneration); err != nil {
+			if _, err := humanPrintln(w, hLabel("Daemon generation:"), hID(r.DaemonGeneration)); err != nil {
 				return true, err
 			}
 		}
 		for _, contract := range r.Contracts {
-			if _, err := fmt.Fprintf(w, "%s: %s\n", contract.ID, contract.Mode); err != nil {
+			if _, err := humanPrintf(w, "%s: %s\n", hID(contract.ID), contract.Mode); err != nil {
 				return true, err
 			}
 		}
 		return true, nil
 	case v1.HistoryResponse:
-		if _, err := fmt.Fprintln(w, "Instance:", r.InstanceID); err != nil {
+		if _, err := humanPrintln(w, hLabel("Instance:"), hID(r.InstanceID)); err != nil {
 			return true, err
 		}
 		for _, a := range r.Attempts {
-			if _, err := fmt.Fprintf(w, "%s: %s; completed=%s; evidence expired=%t; protected=%t\n", a.Attempt, a.Status, a.CompletedAt, a.EvidenceExpired, a.Protected); err != nil {
+			if _, err := humanPrintf(w, "%s: %s; completed=%s; evidence expired=%t; protected=%t\n", hID(a.Attempt), hStatus(a.Status), a.CompletedAt, a.EvidenceExpired, a.Protected); err != nil {
 				return true, err
 			}
 		}
 		if r.Continuation != "" {
-			_, err := fmt.Fprintln(w, "Continue with --after", r.Continuation)
+			_, err := humanPrintln(w, "Continue with --after", r.Continuation)
 			return true, err
 		}
 		return true, nil
@@ -84,19 +83,19 @@ func conciseDiscovery(c *urfave.Command, value any) (bool, error) {
 		for _, a := range r.Attempts {
 			if a.Protected {
 				protected++
-				if _, err := fmt.Fprintf(w, "Protected %s: %s\n", a.Attempt, terminalText(a.Protection)); err != nil {
+				if _, err := humanPrintf(w, "%s %s: %s\n", hLabel("Protected"), hID(a.Attempt), terminalText(a.Protection)); err != nil {
 					return true, err
 				}
-			} else if _, err := fmt.Fprintln(w, "Selected attempt:", a.Attempt); err != nil {
+			} else if _, err := humanPrintln(w, hLabel("Selected attempt:"), hID(a.Attempt)); err != nil {
 				return true, err
 			}
 		}
-		_, err := fmt.Fprintf(w, "Instance %s: dry-run=%t; %d removable, %d protected\n", r.InstanceID, r.DryRun, len(r.Attempts)-protected, protected)
+		_, err := humanPrintf(w, "%s %s: dry-run=%t; %d removable, %d protected\n", hLabel("Instance"), hID(r.InstanceID), r.DryRun, len(r.Attempts)-protected, protected)
 		return true, err
 	case v1.AttemptResponse:
 		a := r.Attempt
 		response := v1.InstanceResponse{Instance: v1.Instance{ID: a.InstanceID, Status: a.Status, Execution: &a.Result, NativeOwnershipWarnings: a.NativeOwnershipWarnings}}
-		if _, err := fmt.Fprintf(w, "Historical attempt %s (provenance: %s)\n", a.Result.Attempt, a.Provenance); err != nil {
+		if _, err := humanPrintf(w, "%s %s (provenance: %s)\n", hLabel("Historical attempt"), hID(a.Result.Attempt), a.Provenance); err != nil {
 			return true, err
 		}
 		return true, outputWithAttempt(c, response, nil, a.Result.Attempt)
@@ -107,16 +106,16 @@ func conciseDiscovery(c *urfave.Command, value any) (bool, error) {
 			}
 		}
 		for _, warning := range r.NativeOwnershipWarnings {
-			if _, err := fmt.Fprintln(humanOutputWriter(c, c.ErrWriter), "Warning:", warning.Message); err != nil {
+			if _, err := humanPrintln(humanOutputWriter(c, c.ErrWriter), hWarning("Warning:"), warning.Message); err != nil {
 				return true, err
 			}
 		}
 		for _, gap := range r.Gaps {
-			if _, err := fmt.Fprintf(w, "Evidence gap [%s] attempt %s: %s\n", gap.Code, gap.Attempt, terminalText(gap.Detail)); err != nil {
+			if _, err := humanPrintf(w, "Evidence gap [%s] attempt %s: %s\n", gap.Code, hID(gap.Attempt), terminalText(gap.Detail)); err != nil {
 				return true, err
 			}
 		}
-		_, err := fmt.Fprintf(w, "Instance %s: active=%t; historical collection=%s; more=%t\nContinuation: %s\n", r.InstanceID, r.Active, r.HistoricalCollection, r.More, r.Continuation)
+		_, err := humanPrintf(w, "%s %s: active=%t; historical collection=%s; more=%t\n%s %s\n", hLabel("Instance"), hID(r.InstanceID), r.Active, hStatus(r.HistoricalCollection), r.More, hLabel("Continuation:"), r.Continuation)
 		return true, err
 	}
 	return false, nil
@@ -142,7 +141,7 @@ func configurationSettings(w io.Writer, r v1.ConfigurationResponse) error {
 		if !setting.present {
 			continue
 		}
-		if _, err := fmt.Fprintln(w, setting.name+":"); err != nil {
+		if _, err := humanPrintln(w, hLabel(setting.name+":")); err != nil {
 			return err
 		}
 		if err := json.NewEncoder(w).Encode(setting.value); err != nil {

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 
 	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/client"
@@ -65,12 +64,16 @@ func startupDetailsOutput(c *urfave.Command, summary *v1.StartupSummary) error {
 	if summary == nil || c.Bool("json") {
 		return nil
 	}
+	human := *c
+	human.Writer = humanOutputWriter(c, c.Writer)
+	human.ErrWriter = humanOutputWriter(c, c.ErrWriter)
+	c = &human
 	if summary.Warning != nil {
-		_, err := fmt.Fprintln(c.ErrWriter, "Warning:", summary.Warning.Message)
+		_, err := humanPrintln(c.ErrWriter, hWarning("Warning:"), summary.Warning.Message)
 		return err
 	}
 	for _, detail := range summary.Details {
-		if _, err := fmt.Fprintf(c.Writer, "%s: %s\n", detail.Label, detail.Value); err != nil {
+		if _, err := humanPrintf(c.Writer, "%s: %s\n", hLabel(detail.Label), detail.Value); err != nil {
 			return err
 		}
 	}

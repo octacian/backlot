@@ -268,26 +268,26 @@ func stopAllExit(c *urfave.Command, streamErr error, interrupted bool, status st
 func activityOutput(c *urfave.Command, r v1.ActivityResponse) error {
 	writer := humanOutputWriter(c, c.Writer)
 	detailed := c.Bool("verbose") || c.Name == "install-replace"
-	if _, err := fmt.Fprintf(writer, "Gateway recorded status: %s; preparing admissions: %d; admission closed: %t\n", r.GatewayStatus, r.PreparingAdmissions, r.AdmissionClosed); err != nil {
+	if _, err := humanPrintf(writer, "%s %s; preparing admissions: %d; admission closed: %t\n", hLabel("Gateway recorded status:"), hStatus(r.GatewayStatus), r.PreparingAdmissions, r.AdmissionClosed); err != nil {
 		return err
 	}
 	for _, e := range r.Entries {
 		kind, _, _ := strings.Cut(e.Key, "/")
-		if _, err := fmt.Fprintf(writer, "%s %s: %s; %q/%q; kept=%t\n", kind, e.ID, e.Status, e.Project, e.Scene, e.Kept); err != nil {
+		if _, err := humanPrintf(writer, "%s %s: %s; %q/%q; kept=%t\n", kind, hID(e.ID), hStatus(e.Status), e.Project, e.Scene, e.Kept); err != nil {
 			return err
 		}
 		if detailed {
-			if _, err := fmt.Fprintf(writer, "  Checkout: %q; owner: %s\n", e.Checkout, e.Owner); err != nil {
+			if _, err := humanPrintf(writer, "%s %q; owner: %s\n", hLabel("  Checkout:"), e.Checkout, e.Owner); err != nil {
 				return err
 			}
 		}
 		if e.Settlement != nil {
-			if _, err := fmt.Fprintf(writer, "  Settlement: %s (%s); details: %s\n", e.Settlement.State, e.Settlement.Cause, scopedCommand(c, "inspect", e.ID)); err != nil {
+			if _, err := humanPrintf(writer, "%s %s (%s); details: %s\n", hLabel("  Settlement:"), hStatus(e.Settlement.State), e.Settlement.Cause, hCommand(scopedCommand(c, "inspect", e.ID))); err != nil {
 				return err
 			}
 		}
 		if detailed && e.Origin != "" {
-			if _, err := fmt.Fprintf(writer, "  Recorded origin: %q\n", e.Origin); err != nil {
+			if _, err := humanPrintf(writer, "%s %q\n", hLabel("  Recorded origin:"), hURL(e.Origin)); err != nil {
 				return err
 			}
 		}
@@ -295,13 +295,13 @@ func activityOutput(c *urfave.Command, r v1.ActivityResponse) error {
 			if !detailed {
 				continue
 			}
-			if _, err := fmt.Fprintf(writer, "  Recorded port %s: %d\n", name, port); err != nil {
+			if _, err := humanPrintf(writer, "  Recorded port %s: %d\n", name, port); err != nil {
 				return err
 			}
 		}
 		if detailed && e.LastTransition != nil {
 			t := e.LastTransition
-			if _, err := fmt.Fprintf(writer, "  Transition: %s -> %s (%s at %s)\n", t.From, t.To, t.Cause, t.At); err != nil {
+			if _, err := humanPrintf(writer, "%s %s -> %s (%s at %s)\n", hLabel("  Transition:"), t.From, t.To, t.Cause, t.At); err != nil {
 				return err
 			}
 		}
@@ -316,13 +316,13 @@ func activityOutput(c *urfave.Command, r v1.ActivityResponse) error {
 			if b.Destroy && !b.Stop {
 				next = scopedCommand(c, "destroy", e.ID) + " (explicitly removes retained data)"
 			}
-			if _, err := fmt.Fprintf(writer, "  Blocks %s %s %s; next: %s\n", b.Kind, b.ServiceID, action, next); err != nil {
+			if _, err := humanPrintf(writer, "  Blocks %s %s %s; next: %s\n", b.Kind, hID(b.ServiceID), action, hCommand(next)); err != nil {
 				return err
 			}
 		}
 	}
 	if !r.Complete {
-		_, err := fmt.Fprintf(writer, "Incomplete observation; continue: %s --after %s\n", scopedCommand(c, "activity", ""), cleanupShellQuote(r.NextAfter))
+		_, err := humanPrintf(writer, "Incomplete observation; continue: %s --after %s\n", hCommand(scopedCommand(c, "activity", "")), cleanupShellQuote(r.NextAfter))
 		return err
 	}
 	return nil
@@ -336,36 +336,36 @@ func stopAllRecord(c *urfave.Command, r v1.StopAllRecord) error {
 		if r.Observation.Escaped {
 			warning = "; cleanup may continue"
 		}
-		_, err := fmt.Fprintf(c.Writer, "Cancellation %s; completion %s%s\n", r.Observation.Cancellation, r.Observation.Completion, warning)
+		_, err := humanPrintf(c.Writer, "%s %s; completion %s%s\n", hLabel("Cancellation"), hStatus(r.Observation.Cancellation), hStatus(r.Observation.Completion), warning)
 		return err
 	}
 	if r.Type == "accepted" {
-		_, err := fmt.Fprintf(c.Writer, "Bulk stop %s (daemon %s)\n", r.OperationID, r.DaemonGeneration)
+		_, err := humanPrintf(c.Writer, "%s %s (daemon %s)\n", hLabel("Bulk stop"), hID(r.OperationID), hID(r.DaemonGeneration))
 		return err
 	}
 	if t := r.Target; t != nil {
 		if t.Outcome == "stopped" {
-			_, err := fmt.Fprintf(c.Writer, "%s: stopped\n", t.ID)
+			_, err := humanPrintf(c.Writer, "%s: stopped\n", hID(t.ID))
 			return err
 		}
 		gap := ""
 		if t.CollectionFailed && t.Outcome == "unattempted" {
 			gap = "; collection failed"
 		}
-		_, err := fmt.Fprintf(c.Writer, "%s: %s (%s)%s; inspect: backlot inspect %s\n", t.ID, t.Outcome, t.Reason, gap, t.ID)
+		_, err := humanPrintf(c.Writer, "%s: %s (%s)%s; inspect: %s\n", hID(t.ID), hStatus(t.Outcome), t.Reason, gap, hCommand("backlot inspect "+t.ID))
 		return err
 	}
 	s := r.Summary
-	if _, err := fmt.Fprintf(c.Writer, "%d stopped, %d failed, %d unresolved, %d unattempted; selection complete: %t; preceding admissions joined: %t\n", s.Stopped, s.Failed, s.Unresolved, s.Unattempted, s.SelectionComplete, s.AdmissionsJoined); err != nil {
+	if _, err := humanPrintf(c.Writer, "%d stopped, %d failed, %d unresolved, %d unattempted; selection complete: %t; preceding admissions joined: %t\n", s.Stopped, s.Failed, s.Unresolved, s.Unattempted, s.SelectionComplete, s.AdmissionsJoined); err != nil {
 		return err
 	}
 	if len(s.FailedIDs)+len(s.UnresolvedIDs) > 0 {
-		if _, err := fmt.Fprintln(c.Writer, "Inspect:", strings.Join(append(append([]string{}, s.FailedIDs...), s.UnresolvedIDs...), ", ")); err != nil {
+		if _, err := humanPrintln(c.Writer, hLabel("Inspect:"), strings.Join(append(append([]string{}, s.FailedIDs...), s.UnresolvedIDs...), ", ")); err != nil {
 			return err
 		}
 	}
 	if s.Error != nil {
-		_, err := fmt.Fprintln(c.Writer, s.Error.Message)
+		_, err := humanPrintln(c.Writer, hFailure(s.Error.Message))
 		return err
 	}
 	return nil

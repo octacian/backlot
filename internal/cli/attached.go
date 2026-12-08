@@ -24,15 +24,15 @@ func attachedRecord(c *urfave.Command, record v1.AttachedRecord) error {
 		return writeLogRecord(c, *record.Log)
 	}
 	if record.Error != nil {
-		if _, err := fmt.Fprintln(c.ErrWriter, record.Error); err != nil {
+		if _, err := humanPrintln(c.ErrWriter, hFailure(record.Error)); err != nil {
 			return err
 		}
 	}
 	if record.Gap != "" {
-		_, err := fmt.Fprintln(c.ErrWriter, record.Gap)
+		_, err := humanPrintln(c.ErrWriter, hWarning(record.Gap))
 		return err
 	}
-	if _, err := fmt.Fprintln(c.Writer, "Attached:", record.Type); err != nil {
+	if _, err := humanPrintln(c.Writer, hLabel("Attached:"), record.Type); err != nil {
 		return err
 	}
 	if record.Result != nil {

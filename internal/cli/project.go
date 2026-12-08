@@ -123,11 +123,14 @@ func setupOutput(c *urfave.Command, result v1.ProjectSetupResponse) error {
 	if c.Bool("json") {
 		return output(c, result, nil)
 	}
-	if _, err := fmt.Fprintf(c.Writer, "Project setup: registered=%t changed=%t\nAssociation: %s\n", result.Registered, result.Changed, result.Association); err != nil {
+	human := *c
+	human.Writer = humanOutputWriter(c, c.Writer)
+	c = &human
+	if _, err := humanPrintf(c.Writer, "%s registered=%t changed=%t\n%s %s\n", hLabel("Project setup:"), result.Registered, result.Changed, hLabel("Association:"), hStatus(result.Association)); err != nil {
 		return err
 	}
 	if c.Bool("verbose") {
-		if _, err := fmt.Fprintln(c.Writer, "Private configuration:", result.PrivatePath); err != nil {
+		if _, err := humanPrintln(c.Writer, hLabel("Private configuration:"), result.PrivatePath); err != nil {
 			return err
 		}
 	}
@@ -139,15 +142,15 @@ func setupOutput(c *urfave.Command, result v1.ProjectSetupResponse) error {
 		if input.Configured {
 			status = "configured"
 		}
-		if _, err := fmt.Fprintf(c.Writer, "  input %s: %s", input.Name, status); err != nil {
+		if _, err := humanPrintf(c.Writer, "  input %s: %s", hLabel(input.Name), status); err != nil {
 			return err
 		}
 		if input.RevealedValue != nil {
-			if _, err := fmt.Fprintf(c.Writer, " = %s", *input.RevealedValue); err != nil {
+			if _, err := humanPrintf(c.Writer, " = %s", *input.RevealedValue); err != nil {
 				return err
 			}
 		}
-		if _, err := fmt.Fprintln(c.Writer); err != nil {
+		if _, err := humanPrintln(c.Writer); err != nil {
 			return err
 		}
 	}
@@ -155,7 +158,7 @@ func setupOutput(c *urfave.Command, result v1.ProjectSetupResponse) error {
 		if !c.Bool("verbose") {
 			continue
 		}
-		if _, err := fmt.Fprintf(c.Writer, "  tool %s: %s\n", tool.Name, tool.Executable); err != nil {
+		if _, err := humanPrintf(c.Writer, "  tool %s: %s\n", hLabel(tool.Name), tool.Executable); err != nil {
 			return err
 		}
 	}
@@ -197,7 +200,7 @@ func walkSetup(ctx context.Context, c *urfave.Command, status v1.ProjectSetupRes
 		if item.Configured {
 			state = "configured; empty keeps current"
 		}
-		if _, err := fmt.Fprintf(c.ErrWriter, "Input %s (%s): %s\n", item.Name, state, item.Description); err != nil {
+		if _, err := humanPrintf(c.ErrWriter, "%s %s (%s): %s\n", hLabel("Input"), item.Name, state, item.Description); err != nil {
 			return update, err
 		}
 		if item.Generate != "" {

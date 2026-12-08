@@ -86,3 +86,29 @@ and strip private capabilities and hydrated startup values. Reject presentation
 errors on daemon wire snapshots and never persist them. Missing mutation replies
 mean unknown acceptance/completion, not permission to retry. See the
 [decision](adr/20261027T183153280Z-use-framework-parsing-and-preserve-truthful-cli-results.md).
+
+## Human CLI styles
+
+Select visible facts in typed CLI renderers before styling. Use CLI-local
+`humanSpan` roles and the shared destination renderer; never classify rendered
+prefixes, prose, URLs or secret values. Keep labels bold, ordinary prose/values
+and paths in the terminal default, URLs underlined cyan, recommended commands
+bold cyan, opaque identities magenta, informational states cyan, successful
+outcomes green, warnings/uncertainty yellow and failures red. Use ordinary ANSI
+colours without backgrounds, dim text, emojis or generated hyperlinks. Explicit
+words and labels must carry every distinction when colour is disabled.
+
+Style independent facts separately: application success does not establish
+successful collection or cleanup. Pass whole fields as plain text; escape controls
+and invalid UTF-8 before adding renderer-owned ANSI. Measure escaped plain text,
+never ANSI bytes. Trusted layout owns line breaks. Human log payloads and detailed
+JSON blocks stay neutral; known metadata may carry roles. Disclosure remains the
+responsibility of the existing typed renderer, not a style or verbosity setting.
+
+Resolve colour against each actual destination, preserving lifecycle writer
+serialization. Auto requires a TTY, a non-dumb TERM and empty NO_COLOR; explicit
+always overrides these checks, and never disables colour. Keep machine and raw
+outputs outside this boundary, including schemas, licences, completion and MCP;
+private terminal editors retain their byte ownership. Help and final diagnostics
+use the same palette. Propagate write failures and retain main's single final
+diagnostic and exit ownership. See the [CLI reference](cli.md#terminal-presentation-and-completion).

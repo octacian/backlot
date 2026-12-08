@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -188,13 +187,13 @@ func sceneRecord(c *urfave.Command, record v1.SceneFollowRecord) error {
 		}
 	}
 	if record.Error != nil {
-		_, err := fmt.Fprintln(c.ErrWriter, record.Error.Error())
+		_, err := humanPrintln(c.ErrWriter, hFailure(record.Error.Error()))
 		return err
 	}
 	if record.Reason == "" {
 		return nil
 	}
-	_, err := fmt.Fprintf(c.Writer, "Observation %s\n", record.Reason)
+	_, err := humanPrintf(c.Writer, "%s %s\n", hLabel("Observation"), record.Reason)
 	return err
 }
 
@@ -215,7 +214,7 @@ func sceneOutput(c *urfave.Command, response v1.SceneResponse, err error) error 
 	if c.Bool("json") {
 		return json.NewEncoder(c.Writer).Encode(response)
 	}
-	if _, err := fmt.Fprintln(c.Writer, "Scene:", response.Outcome); err != nil {
+	if _, err := humanPrintln(c.Writer, hLabel("Scene:"), hStatus(response.Outcome)); err != nil {
 		return err
 	}
 	if response.Result != nil {
@@ -224,7 +223,7 @@ func sceneOutput(c *urfave.Command, response v1.SceneResponse, err error) error 
 		}
 	}
 	if response.Error != nil {
-		_, err := fmt.Fprintln(c.ErrWriter, response.Error)
+		_, err := humanPrintln(c.ErrWriter, hFailure(response.Error))
 		return err
 	}
 	return nil

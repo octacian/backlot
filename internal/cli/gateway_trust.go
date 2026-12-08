@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -94,7 +93,7 @@ func gatewayTrustCommand() *urfave.Command {
 					replacement = &ca
 				}
 				if runtime.GOOS == "darwin" {
-					if _, warnErr := fmt.Fprintln(c.ErrWriter, "Warning: macOS Security may require interactive administrator authentication even under sudo. Unattended headless retirement is unproven; use an interactive login session. After interruption, preserve the receipt and inspect exact-root OS state before manual recovery."); warnErr != nil {
+					if _, warnErr := humanPrintln(c.ErrWriter, hWarning("Warning: macOS Security may require interactive administrator authentication even under sudo. Unattended headless retirement is unproven; use an interactive login session. After interruption, preserve the receipt and inspect exact-root OS state before manual recovery.")); warnErr != nil {
 						return warnErr
 					}
 				}
@@ -136,15 +135,15 @@ func gatewayTrustCommand() *urfave.Command {
 
 func gatewayTrustOutput(w io.Writer, r v1.GatewayTrustResult, verbose bool) error {
 	if r.Browser != nil {
-		if _, err := fmt.Fprintf(w, "Browser NSS trust: %s (%s)\n%s\n", r.Browser.Status, r.Browser.Store, r.Browser.Message); err != nil {
+		if _, err := humanPrintf(w, "%s %s (%s)\n%s\n", hLabel("Browser NSS trust:"), hStatus(r.Browser.Status), r.Browser.Store, r.Browser.Message); err != nil {
 			return err
 		}
 	}
-	if _, err := fmt.Fprintf(w, "CA SHA-256: %s\nSource: %s\nHost trust: %s (%s)\nEffective trust: %s\n%s\nOutcome: %s; entry: %s\nReceipt: %s\n%s\n", r.CA.Fingerprint, r.CA.StateDirectory, r.Host.Status, r.Host.Store, r.Effective.Status, r.Effective.Message, r.Outcome, r.Entry, r.Receipt, r.Host.Message); err != nil {
+	if _, err := humanPrintf(w, "%s %s\n%s %s\n%s %s (%s)\n%s %s\n%s\n%s %s; entry: %s\n%s %s\n%s\n", hLabel("CA SHA-256:"), hID(r.CA.Fingerprint), hLabel("Source:"), r.CA.StateDirectory, hLabel("Host trust:"), hStatus(r.Host.Status), r.Host.Store, hLabel("Effective trust:"), hStatus(r.Effective.Status), r.Effective.Message, hLabel("Outcome:"), hStatus(r.Outcome), r.Entry, hLabel("Receipt:"), r.Receipt, r.Host.Message); err != nil {
 		return err
 	}
 	for _, warning := range r.Warnings {
-		if _, err := fmt.Fprintln(w, "Warning:", warning); err != nil {
+		if _, err := humanPrintln(w, hWarning("Warning:"), warning); err != nil {
 			return err
 		}
 	}
@@ -152,12 +151,12 @@ func gatewayTrustOutput(w io.Writer, r v1.GatewayTrustResult, verbose bool) erro
 		if !verbose && receipt.Phase != "partial" && receipt.Phase != "intent" {
 			continue
 		}
-		if _, err := fmt.Fprintf(w, "Retained %s: %s, owned effects: %t; sources: %v\n", receipt.Fingerprint, receipt.Phase, receipt.OwnedEffects, receipt.Sources); err != nil {
+		if _, err := humanPrintf(w, "%s %s: %s, owned effects: %t; sources: %v\n", hLabel("Retained"), hID(receipt.Fingerprint), hStatus(receipt.Phase), receipt.OwnedEffects, receipt.Sources); err != nil {
 			return err
 		}
 	}
 	if r.Error != nil {
-		_, err := fmt.Fprintln(w, "Failure:", r.Error.Message)
+		_, err := humanPrintln(w, hFailure("Failure:"), hFailure(r.Error.Message))
 		return err
 	}
 	return nil

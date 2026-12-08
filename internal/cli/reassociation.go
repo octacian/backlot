@@ -111,64 +111,64 @@ func projectIdentityCommand(name string) *urfave.Command {
 		}
 		if response.Registration != nil {
 			for _, conflict := range response.Registration.Conflicts {
-				if _, err := fmt.Fprintf(c.Writer, "Registration conflict (%s): %s; claimed at %s; retained checkout %s\n", conflict.Role, conflict.Path, conflict.ClaimedPath, conflict.CheckoutID); err != nil {
+				if _, err := humanPrintf(c.Writer, "%s (%s): %s; claimed at %s; retained checkout %s\n", hLabel("Registration conflict"), conflict.Role, conflict.Path, conflict.ClaimedPath, hID(conflict.CheckoutID)); err != nil {
 					return err
 				}
 			}
 		}
-		if _, err = fmt.Fprintf(c.Writer, "Requesting checkout: %s (%s)\nPer-worktree Git directory: %s\nResolved sharing anchor: %s (%s)\nRelative project: %s; declared project: %s; observed ID: %s\n", response.Checkout.Path, response.Checkout.ID, response.Checkout.GitDirectory, response.Current.Anchor, response.Current.Filesystem, response.Current.Relative, response.Current.Project, response.Current.ID); err != nil {
+		if _, err = humanPrintf(c.Writer, "%s %s (%s)\n%s %s\n%s %s (%s)\n%s %s; declared project: %s; observed ID: %s\n", hLabel("Requesting checkout:"), response.Checkout.Path, hID(response.Checkout.ID), hLabel("Per-worktree Git directory:"), response.Checkout.GitDirectory, hLabel("Resolved sharing anchor:"), response.Current.Anchor, response.Current.Filesystem, hLabel("Relative project:"), response.Current.Relative, response.Current.Project, hID(response.Current.ID)); err != nil {
 			return err
 		}
 		for _, fs := range response.Filesystems {
-			if _, err = fmt.Fprintf(c.Writer, "Filesystem %s: device=%s inode=%s\n", fs.Path, fs.Device, fs.Inode); err != nil {
+			if _, err = humanPrintf(c.Writer, "%s %s: device=%s inode=%s\n", hLabel("Filesystem"), fs.Path, fs.Device, fs.Inode); err != nil {
 				return err
 			}
 		}
 		for _, r := range response.Projects {
-			if _, err = fmt.Fprintf(c.Writer, "Retained project %s: recorded anchor %s (%s); current binding %s (%s)\n", r.Origin.ID, r.Origin.Anchor, r.Origin.Filesystem, r.Current.Anchor, r.Current.Filesystem); err != nil {
+			if _, err = humanPrintf(c.Writer, "%s %s: recorded anchor %s (%s); current binding %s (%s)\n", hLabel("Retained project"), hID(r.Origin.ID), r.Origin.Anchor, r.Origin.Filesystem, r.Current.Anchor, r.Current.Filesystem); err != nil {
 				return err
 			}
 		}
 		for _, i := range response.Instances {
-			if _, err = fmt.Fprintf(c.Writer, "Instance %s (%s): recorded checkout %s; current %s; retained checkout ID %s; selected=%t; recorded checkout/Git device/inode: unrecorded\n", i.ID, i.Status, i.Recorded.Path, i.Association.Checkout.Path, i.Association.CheckoutParent, i.Selected); err != nil {
+			if _, err = humanPrintf(c.Writer, "%s %s (%s): recorded checkout %s; current %s; retained checkout ID %s; selected=%t; recorded checkout/Git device/inode: unrecorded\n", hLabel("Instance"), hID(i.ID), hStatus(i.Status), i.Recorded.Path, i.Association.Checkout.Path, hID(i.Association.CheckoutParent), i.Selected); err != nil {
 				return err
 			}
 		}
 		for _, service := range response.Services {
-			if _, err = fmt.Fprintf(c.Writer, "Retained service %s (%s): %s\n", service.ID, service.Name, service.Status); err != nil {
+			if _, err = humanPrintf(c.Writer, "%s %s (%s): %s\n", hLabel("Retained service"), hID(service.ID), service.Name, hStatus(service.Status)); err != nil {
 				return err
 			}
 		}
 		for _, a := range response.Allocations {
-			if _, err = fmt.Fprintf(c.Writer, "Allocation %s (%s/%s): service %s; released=%t\n", a.AllocationID, a.InstanceID, a.Resource, a.ServiceID, a.Released); err != nil {
+			if _, err = humanPrintf(c.Writer, "%s %s (%s/%s): service %s; released=%t\n", hLabel("Allocation"), hID(a.AllocationID), hID(a.InstanceID), a.Resource, hID(a.ServiceID), a.Released); err != nil {
 				return err
 			}
 		}
-		if _, err = fmt.Fprintf(c.Writer, "Private registry: reviewed %s; daemon runtime %s; association %s; recorded %s; generation %s; state %s\n", response.Private.OperationRoot, response.Private.RuntimeRoot, response.Private.Association, response.Private.RecordedAssociation, response.Private.GenerationPath, response.Private.State); err != nil {
+		if _, err = humanPrintf(c.Writer, "%s reviewed %s; daemon runtime %s; association %s; recorded %s; generation %s; state %s\n", hLabel("Private registry:"), response.Private.OperationRoot, response.Private.RuntimeRoot, hStatus(response.Private.Association), response.Private.RecordedAssociation, response.Private.GenerationPath, hStatus(response.Private.State)); err != nil {
 			return err
 		}
 		for _, line := range response.Changes {
-			if _, err = fmt.Fprintln(c.Writer, "Change:", line); err != nil {
+			if _, err = humanPrintln(c.Writer, hLabel("Change:"), line); err != nil {
 				return err
 			}
 		}
 		for _, line := range response.Preserved {
-			if _, err = fmt.Fprintln(c.Writer, "Preserved:", line); err != nil {
+			if _, err = humanPrintln(c.Writer, hLabel("Preserved:"), line); err != nil {
 				return err
 			}
 		}
 		for _, line := range response.Blockers {
-			if _, err = fmt.Fprintln(c.Writer, "Blocked:", line); err != nil {
+			if _, err = humanPrintln(c.Writer, hLabel("Blocked:"), line); err != nil {
 				return err
 			}
 		}
-		_, err = fmt.Fprintf(c.Writer, "Preview: %s\nApplied: %t\n", response.Preview, response.Applied)
+		_, err = humanPrintf(c.Writer, "%s %s\n%s %t\n", hLabel("Preview:"), hID(response.Preview), hLabel("Applied:"), response.Applied)
 		return err
 	}}
 }
 
 func chooseRegistrationPath(reader io.Reader, writer io.Writer, requesting, claimed string) (string, error) {
-	if _, err := fmt.Fprintf(writer, "Choose the checkout receiving fresh identity:\n1. %s\n2. %s\nChoice (1 or 2; preview only): ", requesting, claimed); err != nil {
+	if _, err := humanPrintf(writer, "Choose the checkout receiving fresh identity:\n1. %s\n2. %s\nChoice (1 or 2; preview only): ", requesting, claimed); err != nil {
 		return "", err
 	}
 	var choice string

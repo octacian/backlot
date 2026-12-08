@@ -74,23 +74,31 @@ func browserActivation(platform, browser, origin string) []string {
 // session and use /dev/null streams so neither terminal signals nor inherited
 // pipes bind the application to Backlot. Cancellation kills only the leader;
 // acceptance may then be unknown and must never be retried automatically.
-func activateBrowser(ctx context.Context, args []string) error {
+func activateBrowser(ctx context.Context, args []string, joinBudget time.Duration) error {
 	command := exec.CommandContext(ctx, args[0], args[1:]...)
 	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	command.WaitDelay = time.Second
+	command.WaitDelay = joinBudget
 	return command.Run()
 }
 
 func openBrowser(ctx context.Context, c *urfave.Command, instance v1.Instance) string {
+	return openBrowserWithBudget(ctx, c, instance, 5*time.Second)
+}
+
+func openBrowserWithBudget(ctx context.Context, c *urfave.Command, instance v1.Instance, budget time.Duration) string {
 	if !c.Bool("open") || instance.Status != v1.RuntimeReady || instance.Plan.Lifetime != v1.Persistent || ctx.Err() != nil {
 		return ""
 	}
 	if instance.Plan.Publish == nil || instance.Execution == nil || instance.Execution.Origin == "" {
 		return "Browser activation skipped: the accepted scene has no published origin; runtime is unchanged."
 	}
-	bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+	joinBudget := min(budget/4, time.Second)
+	if joinBudget <= 0 {
+		return "Browser activation skipped: insufficient attachment renewal margin; runtime is unchanged."
+	}
+	bounded, cancel := context.WithTimeout(ctx, budget-joinBudget)
 	defer cancel()
-	if err := activateBrowser(bounded, browserActivation(runtime.GOOS, c.String("browser"), instance.Execution.Origin)); err != nil {
+	if err := activateBrowser(bounded, browserActivation(runtime.GOOS, c.String("browser"), instance.Execution.Origin), joinBudget); err != nil {
 		return "Browser activation failed; desktop acceptance may be unknown. Open the published URL manually; runtime is unchanged."
 	}
 	return ""
@@ -101,10 +109,6 @@ func browserWarning(c *urfave.Command, message string) {
 		// Optional presentation cannot change an independently known runtime outcome.
 		_, _ = humanPrintln(humanOutputWriter(c, c.ErrWriter), hWarning("Warning:"), message)
 	}
-}
-
-func validateBrowserPlan(c *urfave.Command, p v1.PlanResponse) error {
-	return validateBrowserPublication(c, p.Lifetime, p.Publish != nil)
 }
 
 func validateBrowserPublication(c *urfave.Command, lifetime v1.Lifetime, published bool) error {

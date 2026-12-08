@@ -42,7 +42,9 @@ func TestBrowserFlagsRejectBeforeDaemonAccess(t *testing.T) {
 
 func TestBrowserPublicationApplicability(t *testing.T) {
 	for _, p := range []v1.PlanResponse{{Lifetime: v1.Disposable, Publish: &v1.Publication{}}, {Lifetime: v1.Persistent}, {Lifetime: v1.Persistent, Publish: &v1.Publication{}}} {
-		c := &urfave.Command{Name: "check", Flags: browserFlags(), Action: func(_ context.Context, c *urfave.Command) error { return validateBrowserPlan(c, p) }}
+		c := &urfave.Command{Name: "check", Flags: browserFlags(), Action: func(_ context.Context, c *urfave.Command) error {
+			return validateBrowserPublication(c, p.Lifetime, p.Publish != nil)
+		}}
 		err := c.Run(context.Background(), []string{"check", "--open"})
 		if (err == nil) != (p.Lifetime == v1.Persistent && p.Publish != nil) {
 			t.Fatalf("incorrect applicability for %+v: %v", p, err)
@@ -69,7 +71,7 @@ func TestBrowserActivationArguments(t *testing.T) {
 // The private socket exercises CLI readiness/authority boundaries; real desktop
 // activation and fresh browser lifetime are separate runtime evidence.
 func TestBrowserReadinessAndAttachedWarnings(t *testing.T) {
-	for _, mode := range []string{"run-ready", "run-poll", "run-replaced", "run-failed", "scene-ready", "scene-poll", "scene-replaced", "attached", "attached-warning", "attached-warning-write", "attached-refusal", "id-reset-removed-publication", "run-unpublished-origin"} {
+	for _, mode := range []string{"run-ready", "run-poll", "run-replaced", "run-failed", "scene-ready", "scene-poll", "scene-replaced", "attached", "attached-warning", "attached-warning-write", "attached-refusal", "id-reset-removed-publication", "run-unpublished-origin", "id-reset-added-publication", "named-reset-added-publication"} {
 		t.Run(mode, func(t *testing.T) {
 			root, err := os.MkdirTemp("/tmp", "bl-browser-")
 			if err != nil {
@@ -78,6 +80,13 @@ func TestBrowserReadinessAndAttachedWarnings(t *testing.T) {
 			t.Cleanup(func() { _ = os.RemoveAll(root) })
 			if mode == "id-reset-removed-publication" {
 				manifest := `{"version":"backlot/v1","project":"adapter","tools":{"sh":"/bin/sh"},"components":{"seed":{"kind":"job","runtime":"native","policy":"each-start","command":{"tool":"sh","args":["-c","true"]}}},"scenes":{"dev":{"lifetime":"persistent","components":["seed"]}}}`
+				if err := os.WriteFile(filepath.Join(root, "backlot.json"), []byte(manifest), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			addingPublication := strings.HasSuffix(mode, "reset-added-publication")
+			if addingPublication {
+				manifest := `{"version":"backlot/v1","project":"adapter","tools":{"sh":"/bin/sh"},"resources":{"port":{"kind":"port"},"origin":{"kind":"origin"}},"components":{"server":{"kind":"service","runtime":"native","command":{"tool":"sh","args":["-c","true"]},"resources":["port"],"ports":{"http":{"resource":"port"}},"readiness":{"kind":"tcp","target":{"ref":{"kind":"resource","name":"port","field":"port"}},"timeout":"15s"}}},"scenes":{"dev":{"lifetime":"persistent","components":["server"],"resources":["port","origin"],"publish":{"resource":"origin","routes":[{"path":"/","service":"server","port":"http","prefix":"preserve"}],"probe":{"kind":"http","target":{"ref":{"kind":"resource","name":"origin","field":"url"}},"timeout":"15s"}}}}}`
 				if err := os.WriteFile(filepath.Join(root, "backlot.json"), []byte(manifest), 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -117,7 +126,7 @@ func TestBrowserReadinessAndAttachedWarnings(t *testing.T) {
 				instance.Execution.Failure = "startup failed"
 			}
 			response := v1.InstanceResponse{APIVersion: v1.Version, Instance: instance}
-			var stops, polls, optionalWrites atomic.Int32
+			var stops, polls, optionalWrites, mutations atomic.Int32
 			settled := make(chan struct{})
 			scene := func(result v1.InstanceResponse) v1.SceneResponse {
 				return v1.SceneResponse{APIVersion: v1.Version, Outcome: v1.SceneFound, DaemonGeneration: instance.ID, Checkout: &instance.Checkout, CanonicalTarget: &v1.SceneTarget{Scene: "dev", CWD: root}, Result: &result}
@@ -127,12 +136,23 @@ func TestBrowserReadinessAndAttachedWarnings(t *testing.T) {
 				w.Header().Set("X-Backlot-API-Version", v1.Version)
 				next := response
 				switch r.URL.Path {
+				case "/v1/lifecycle/control":
+					_ = json.NewEncoder(w).Encode(v1.LifecycleControlResponse{APIVersion: v1.Version, Identity: v1.LifecycleIdentity{DaemonGeneration: instance.ID, OperationID: strings.Repeat("e", 64)}, State: "pending"})
+				case "/v1/reset":
+					mutations.Add(1)
+					execution := *next.Instance.Execution
+					execution.Attempt = strings.Repeat("d", 64)
+					next.Instance.Execution = &execution
+					_ = json.NewEncoder(w).Encode(next)
 				case "/v1/status":
 					_ = json.NewEncoder(w).Encode(v1.DaemonStatusResponse{APIVersion: v1.Version, StateVersion: v1.StateVersion, Status: "running", PID: os.Getpid(), LeaseDuration: "1m"})
 				case "/v1/scenes/start":
 					_ = json.NewEncoder(w).Encode(scene(next))
 				case "/v1/inspect", "/v1/scenes/status":
 					polls.Add(1)
+					if addingPublication {
+						next.Instance.Plan.Publish = nil
+					}
 					next.Instance.Status, next.Instance.Operation.Status = v1.RuntimeReady, v1.RuntimeReady
 					execution := *next.Instance.Execution
 					if strings.HasSuffix(mode, "replaced") {
@@ -144,6 +164,10 @@ func TestBrowserReadinessAndAttachedWarnings(t *testing.T) {
 					} else {
 						sc := scene(next)
 						sc.Checkout, sc.CanonicalTarget = nil, nil
+						if addingPublication {
+							sc = scene(next)
+							sc.CanonicalTarget.ProjectPath = root
+						}
 						_ = json.NewEncoder(w).Encode(sc)
 					}
 				case "/v1/logs":
@@ -193,9 +217,13 @@ func TestBrowserReadinessAndAttachedWarnings(t *testing.T) {
 			}}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			if mode == "id-reset-removed-publication" {
+			if mode == "id-reset-removed-publication" || addingPublication {
 				c = NewCommand(v1.VersionResponse{APIVersion: v1.Version}, &out, &diag)
-				err = c.Run(ctx, []string{"backlot", "reset", instance.ID, "--open", "--json", "--state-dir", root})
+				args := []string{"backlot", "reset", instance.ID, "--open", "--json", "--state-dir", root}
+				if mode == "named-reset-added-publication" {
+					args = []string{"backlot", "scene", "reset", "dev", "--project", root, "--open", "--json", "--state-dir", root}
+				}
+				err = c.Run(ctx, args)
 			} else {
 				err = c.Run(ctx, []string{"test", "--open", "--json"})
 			}
@@ -208,6 +236,14 @@ func TestBrowserReadinessAndAttachedWarnings(t *testing.T) {
 			}
 			if (err != nil) != reject {
 				t.Fatalf("unexpected readiness result: %v %s", err, out.String())
+			}
+			if addingPublication {
+				var result v1.InstanceResponse
+				if mutations.Load() != 1 || json.Unmarshal(out.Bytes(), &result) != nil || result.Instance.Execution == nil || result.Instance.Execution.Attempt != strings.Repeat("d", 64) {
+					t.Fatal("publication addition did not reset/open the newly accepted attempt", mutations.Load(), out.String())
+				}
+			} else if mutations.Load() != 0 {
+				t.Fatal("invalid selection caused mutation")
 			}
 			argv, readErr := os.ReadFile(record)
 			if reject || mode == "run-unpublished-origin" {
@@ -304,7 +340,7 @@ func TestBrowserActivationCancellationTransfersApplicationLifetime(t *testing.T)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan error, 1)
-	go func() { done <- activateBrowser(ctx, []string{"/bin/sh", "-c", app + " & wait"}) }()
+	go func() { done <- activateBrowser(ctx, []string{"/bin/sh", "-c", app + " & wait"}, time.Second) }()
 	waitFor(started)
 	cancel()
 	select {

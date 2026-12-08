@@ -189,9 +189,6 @@ func runNative(ctx context.Context, c *urfave.Command) error {
 		if err != nil {
 			return output(c, nil, err)
 		}
-		if err := validateBrowserPlan(c, previous.Instance.Plan); err != nil {
-			return output(c, nil, err)
-		}
 		request.InstanceID = args[0]
 		projectPath := previous.Instance.Plan.ManifestPath
 		if previous.Instance.Association != nil {
@@ -216,10 +213,7 @@ func runNative(ctx context.Context, c *urfave.Command) error {
 				return output(c, nil, err)
 			}
 			if previous.Result == nil {
-				return output(c, nil, browserArguments("--open requires a recorded published persistent scene"))
-			}
-			if err := validateBrowserPlan(c, previous.Result.Instance.Plan); err != nil {
-				return output(c, nil, err)
+				return output(c, nil, browserArguments("--open requires a recorded scene"))
 			}
 			project := previous.Result.Instance.Plan.ManifestPath
 			if previous.Result.Instance.Association != nil {

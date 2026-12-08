@@ -620,7 +620,8 @@ restart, reset and task defaults are unchanged.
 `--open` requests desktop browser activation once the accepted persistent attempt
 is ready, including an already-ready ordinary join. It applies to `scene start`,
 `run`, ID/named `restart` and `reset`, including attached starts. Disposable scenes
-and scenes without publication are rejected before mutation where known. Only the
+and scenes without publication are rejected before mutation where known.
+Restart/reset preflight follows current declarations. Only the
 accepted execution's published origin is used; ports and startup fixtures are not
 interpreted as browser URLs. If the accepted result lacks publication after a
 source change during startup, activation is skipped with a caller warning.
@@ -638,7 +639,10 @@ backlot run dev --open --browser /usr/share/applications/firefox.desktop # Linux
 
 Activation transfers browser lifetime to the desktop/user, independent of scene
 stop or CLI exit. Backlot joins only the activation command, with a five-second
-budget and no inherited terminal or pipes. Failure, timeout or cancellation can
+budget including leader-join reserve, and no inherited terminal or pipes.
+Attached activation refreshes the exact owner before and after the request, caps
+the pause including join reserve to a quarter of the lease, and preserves renewal
+margin measured from the pre-renewal request start. Failure, timeout or cancellation can
 leave desktop acceptance unknown; no automatic retry occurs and GUI descendants
 are not stopped. A successful activation reply does not prove browser startup,
 TLS trust or navigation. Activation warnings and their write failures do not

@@ -249,6 +249,7 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 				os.Stdin = slave
 				defer func() { os.Stdin = original }()
 				command.Writer = slave
+				command.Flags = append(command.Flags, &urfave.StringFlag{Name: "state-dir", Value: root})
 				result := make(chan error, 1)
 				guard := time.NewTimer(10 * time.Second)
 				defer guard.Stop()
@@ -356,13 +357,65 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 				if blocked {
 					t.Fatal("acknowledged detach blocked on split terminal summary until output was drained")
 				}
+				if err == nil {
+					// A prior PTY EAGAIN does not reserve later queue capacity. Only
+					// after command completion may this reader prove full delivery.
+					mode, modeErr := unix.IoctlGetTermios(fd, attachedGetTermios)
+					if modeErr != nil {
+						t.Fatal(modeErr)
+					}
+					want := "Detached " + id + "; scene remains running.\r\nStop: backlot stop --state-dir '" + root + "' " + id + "\r\n"
+					// The presenter emits CRLF; restored OPOST/ONLCR adds a CR for LF.
+					if mode.Oflag&unix.OPOST != 0 && mode.Oflag&unix.ONLCR != 0 {
+						want = strings.ReplaceAll(want, "\n", "\r\n")
+					}
+					captureFlags, flagErr := unix.FcntlInt(uintptr(masterFD), unix.F_GETFL, 0)
+					if flagErr != nil {
+						t.Fatal(flagErr)
+					}
+					if err := unix.SetNonblock(masterFD, true); err != nil {
+						t.Fatal(err)
+					}
+					defer func() {
+						if _, err := unix.FcntlInt(uintptr(masterFD), unix.F_SETFL, captureFlags); err != nil {
+							t.Error("restore post-exit capture flags", err)
+						}
+					}()
+					var captured bytes.Buffer
+					for !bytes.HasSuffix(captured.Bytes(), []byte(want)) {
+						select {
+						case <-guard.C:
+							t.Fatal("completed detach omitted the complete exact summary")
+						default:
+						}
+						var data [8192]byte
+						n, readErr := unix.Read(masterFD, data[:])
+						if n > 0 {
+							_, _ = captured.Write(data[:n])
+						}
+						if errors.Is(readErr, unix.EINTR) {
+							continue
+						}
+						if errors.Is(readErr, unix.EAGAIN) {
+							_, _ = unix.Poll([]unix.PollFd{{Fd: int32(masterFD), Events: unix.POLLIN}}, 50)
+						} else if readErr != nil || n == 0 {
+							t.Fatal("read completed detach output", n, readErr)
+						}
+					}
+					// Only the fixture's literal x padding may precede the exact bytes.
+					for _, value := range captured.Bytes()[:captured.Len()-len(want)] {
+						if value != 'x' {
+							t.Fatal("unexpected output before detached summary")
+						}
+					}
+				}
 			} else {
 				err = command.Run(context.Background(), []string{"attached", "--attached"})
 			}
 			if fault == "late-cancel" && err != nil {
 				t.Fatal("known release became unknown", err)
 			}
-			if fault != "late-cancel" && err == nil {
+			if fault != "late-cancel" && fault != "split-stderr-backpressure" && err == nil {
 				t.Fatal("fault became success")
 			}
 			wantRelease := fault == "lost-reply" || fault == "summary-output" || fault == "late-cancel" || fault == "known-failure" || fault == "split-stderr-backpressure"
@@ -377,7 +430,7 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 			}
 			if fault == "split-stderr-backpressure" {
 				var released *releasedOutputError
-				if !errors.As(err, &released) || !errors.Is(err, unix.EAGAIN) || releaseStage.Load() != 4 {
+				if releaseStage.Load() != 4 || err != nil && (!errors.As(err, &released) || !errors.Is(err, unix.EAGAIN)) {
 					t.Fatal("full terminal did not report acknowledged bounded output failure", releaseStage.Load(), err)
 				}
 			}

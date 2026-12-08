@@ -2,14 +2,14 @@
 title: "Default to concise human CLI summaries with explicit verbose detail"
 date: 2026-12-08
 status: accepted
-implementation: not-started
+implementation: implemented
 summary: "Select actionable human summaries by default and additional safe detail with an inherited verbose flag, preserving machine contracts and lifecycle semantics."
 tags: [cli, presentation, compatibility]
 supersedes: []
 superseded_by: []
 related: [/docs/adr/20261027T183153280Z-use-framework-parsing-and-preserve-truthful-cli-results.md]
 tracking: ["https://github.com/octacian/backlot/issues/208"]
-implemented_by: []
+implemented_by: ["https://github.com/octacian/backlot/pull/217"]
 ---
 
 # Default to concise human CLI summaries with explicit verbose detail

@@ -916,5 +916,8 @@ for prospective caller settings. New read contracts on an older daemon fail with
 `POST /v1/mcp/connect` owns one duplex request. Its first NDJSON line is an
 `MCPBinding` (`api_version`, absolute `cwd`); after binding, both directions use
 SDK MCP framing over `application/x-ndjson`. Binding failures use a finite typed
-error envelope before streaming. The request owns cancellation and session joins;
+error envelope before streaming. Genuine manifest absence admits an empty router;
+tool requests retry discovery from its fixed canonical launch anchor until the
+first permanent project binding. Other discovery and identity errors remain
+failures. The request owns cancellation and session joins;
 there is no durable router registry. See the [MCP guide](mcp.md) for client use.

@@ -11,7 +11,8 @@ import (
 type MCPBinding struct {
 	// APIVersion negotiates the local daemon contract.
 	APIVersion string `json:"api_version"`
-	// CWD is the absolute launch directory, resolved once by the daemon.
+	// CWD is the absolute launch directory. The daemon fixes its canonical anchor
+	// at admission and retries missing-project discovery until permanently bound.
 	CWD string `json:"cwd"`
 }
 

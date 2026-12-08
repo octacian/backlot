@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -29,12 +30,15 @@ import (
 // A router belongs to one duplex request, never durable state. The daemon owns
 // backend sessions; closing the stream cancels and joins them without stopping scenes.
 type mcpRouter struct {
-	ctx      context.Context
-	service  *service
-	project  string
-	checkout v1.CheckoutIdentity
-	mu       sync.Mutex
-	backends map[string]*mcpBackend
+	ctx        context.Context
+	service    *service
+	project    string
+	checkout   v1.CheckoutIdentity
+	anchor     string
+	anchorInfo os.FileInfo
+	bindMu     sync.Mutex
+	mu         sync.Mutex
+	backends   map[string]*mcpBackend
 }
 type mcpBackend struct {
 	ctx               context.Context
@@ -100,24 +104,66 @@ func (s *service) bindMCP(q v1.MCPBinding) (*mcpRouter, error) {
 	if err := q.Validate(); err != nil {
 		return nil, err
 	}
-	_, project, err := plan.Discover(q.CWD, "")
+	if info, err := os.Stat(q.CWD); err != nil || !info.IsDir() {
+		return nil, problem("checkout_identity", "MCP launch directory must be an existing directory")
+	}
+	anchor, err := sceneDirectory(q.CWD)
 	if err != nil {
 		return nil, err
 	}
-	page, err := s.store.filteredList(v1.FilteredListRequest{APIVersion: v1.Version, ProjectPath: project, IncludeCheckout: true, Limit: 1})
+	info, err := os.Stat(anchor)
 	if err != nil {
 		return nil, err
 	}
-	if page.Checkout == nil {
-		return nil, problem("checkout_identity", "MCP checkout could not be resolved")
+	r := &mcpRouter{service: s, anchor: anchor, anchorInfo: info, backends: map[string]*mcpBackend{}}
+	if _, _, err := r.binding(); err != nil {
+		return nil, err
 	}
-	r := &mcpRouter{service: s, project: project, checkout: *page.Checkout, backends: map[string]*mcpBackend{}}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing {
 		return nil, problem("shutting_down", "daemon is stopping")
 	}
 	return r, nil
+}
+
+// binding serializes the only transition from an empty session to a permanent
+// project binding. No caller holds bindMu while connecting to a backend.
+func (r *mcpRouter) binding() (string, v1.CheckoutIdentity, error) {
+	r.bindMu.Lock()
+	defer r.bindMu.Unlock()
+	if r.project != "" {
+		return r.project, r.checkout, nil
+	}
+	checkAnchor := func() error {
+		info, err := os.Lstat(r.anchor)
+		if err != nil || !os.SameFile(r.anchorInfo, info) {
+			return problem("checkout_identity", "MCP launch directory changed; reconnect from the intended checkout")
+		}
+		return nil
+	}
+	if err := checkAnchor(); err != nil {
+		return "", v1.CheckoutIdentity{}, err
+	}
+	_, project, err := plan.Discover(r.anchor, "")
+	if errors.Is(err, plan.ErrNoManifest) {
+		return "", v1.CheckoutIdentity{}, nil
+	}
+	if err != nil {
+		return "", v1.CheckoutIdentity{}, err
+	}
+	page, err := r.service.store.filteredList(v1.FilteredListRequest{APIVersion: v1.Version, ProjectPath: project, IncludeCheckout: true, Limit: 1})
+	if err != nil {
+		return "", v1.CheckoutIdentity{}, err
+	}
+	if page.Checkout == nil {
+		return "", v1.CheckoutIdentity{}, problem("checkout_identity", "MCP checkout could not be resolved")
+	}
+	if err := checkAnchor(); err != nil {
+		return "", v1.CheckoutIdentity{}, err
+	}
+	r.project, r.checkout = project, *page.Checkout
+	return r.project, r.checkout, nil
 }
 
 func (s *service) serveMCP(w http.ResponseWriter, req *http.Request) {
@@ -262,8 +308,11 @@ func (r *mcpRouter) server() *mcp.Server {
 }
 
 func (r *mcpRouter) destinations() ([]mcpDestination, error) {
-	// Binding is immutable. Selection uses recorded project/checkout identity and
-	// live execution ownership; it does not rediscover filesystem roots per call.
+	project, checkout, err := r.binding()
+	if err != nil || project == "" {
+		return nil, err
+	}
+	// Once bound, selection uses recorded identity and live execution ownership.
 	var out []mcpDestination
 	after := ""
 	for {
@@ -276,7 +325,7 @@ func (r *mcpRouter) destinations() ([]mcpDestination, error) {
 			if err != nil {
 				return nil, err
 			}
-			if associatedProject(instance) != r.project || !sameCheckoutValue(associatedCheckout(instance), r.checkout) {
+			if associatedProject(instance) != project || !sameCheckoutValue(associatedCheckout(instance), checkout) {
 				continue
 			}
 			r.service.mu.Lock()

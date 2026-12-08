@@ -13,7 +13,7 @@ import (
 )
 
 func mcpCommand() *urfave.Command {
-	return &urfave.Command{Name: "mcp", Usage: "Serve checkout-bound project tools over stdio", ArgsUsage: " ", Description: "Example: backlot mcp\nLaunch from the project checkout after starting its persistent scenes. Standard output is reserved for MCP.", Flags: daemonFlags(false), Action: func(ctx context.Context, c *urfave.Command) error {
+	return &urfave.Command{Name: "mcp", Usage: "Serve checkout-bound project tools over stdio", ArgsUsage: " ", Description: "Example: backlot mcp\nRequires an accessible daemon. Without a manifest, serves an empty session and retries discovery on tool requests until bound. Start persistent scenes explicitly to expose backends. Standard output is reserved for MCP.", Flags: daemonFlags(false), Action: func(ctx context.Context, c *urfave.Command) error {
 		if c.Args().Len() != 0 || c.Bool("json") {
 			return &v1.PlanError{Code: "invalid_arguments", Message: "mcp accepts no arguments or --json; stdout is MCP protocol"}
 		}

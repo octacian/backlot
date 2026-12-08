@@ -309,11 +309,11 @@ func TestSeedSecurityAndDiscovery(t *testing.T) {
 		t.Fatalf("discovery %s %s %v", file, project, err)
 	}
 	write(t, filepath.Join(child, ".git"), []byte("gitdir: unused"))
-	if _, _, err := Discover(child, ""); err == nil {
-		t.Fatal("crossed checkout boundary")
+	if _, _, err := Discover(child, ""); !errors.Is(err, ErrNoManifest) {
+		t.Fatal("checkout boundary did not report manifest absence", err)
 	}
 	write(t, filepath.Join(root, "backlot.json"), []byte("{}"))
-	if _, _, err := Discover(child, root); err == nil || !strings.Contains(err.Error(), "multiple manifests") {
+	if _, _, err := Discover(child, root); err == nil || errors.Is(err, ErrNoManifest) || !strings.Contains(err.Error(), "multiple manifests") {
 		t.Fatalf("ambiguous manifests accepted: %v", err)
 	}
 	if err := os.Remove(filepath.Join(root, "backlot.json")); err != nil {
@@ -337,6 +337,22 @@ func TestSeedSecurityAndDiscovery(t *testing.T) {
 	}
 	if _, err := Resolve(v1.PlanRequest{ProjectPath: root, Scene: "test"}); err == nil || !strings.Contains(err.Error(), "escapes") {
 		t.Fatalf("seed symlink escape accepted: %v", err)
+	}
+}
+
+func TestDiscoveryAbsenceClassification(t *testing.T) {
+	root := t.TempDir()
+	for _, override := range []string{"", root} {
+		// A Git boundary prevents an unrelated ancestor manifest from satisfying discovery.
+		write(t, filepath.Join(root, ".git"), nil)
+		_, _, err := Discover(root, override)
+		var failure *v1.PlanError
+		if !errors.Is(err, ErrNoManifest) || !errors.As(err, &failure) || failure.Code != "discovery" {
+			t.Fatalf("absence lost typed classification or diagnostic: %v", err)
+		}
+	}
+	if _, _, err := Discover(filepath.Join(root, "missing"), ""); err == nil || errors.Is(err, ErrNoManifest) {
+		t.Fatalf("unresolvable directory treated as absence: %v", err)
 	}
 }
 

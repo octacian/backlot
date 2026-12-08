@@ -1,0 +1,181 @@
+//go:build darwin || linux
+
+package cli
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	v1 "github.com/octacian/backlot/api/v1"
+	"github.com/octacian/backlot/internal/client"
+	"github.com/octacian/backlot/internal/daemon"
+	urfave "github.com/urfave/cli/v3"
+)
+
+type detachFaultWriter struct {
+	buffer bytes.Buffer
+	failed atomic.Bool
+}
+
+func (w *detachFaultWriter) Write(data []byte) (int, error) {
+	if w.failed.Load() {
+		return 0, io.ErrClosedPipe
+	}
+	return w.buffer.Write(data)
+}
+
+func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
+	for _, fault := range []string{"lost-reply", "summary-output", "input-eof", "broken-output", "late-cancel", "known-failure"} {
+		t.Run(fault, func(t *testing.T) {
+			root, err := os.MkdirTemp("/tmp", "bl-detach-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = os.RemoveAll(root) }()
+			master, slave := upgradePTY(t)
+			defer func() { _ = master.Close(); _ = slave.Close() }()
+			original := os.Stdin
+			os.Stdin = slave
+			input, err := newAttachedInput()
+			os.Stdin = original
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = input.Close() }()
+			instance := attachedFaultInstance(root)
+			if fault == "known-failure" {
+				instance.Execution.CollectionFailure = "retained collection failure"
+			}
+			id, attempt := instance.ID, instance.Execution.Attempt
+			accepted := v1.InstanceResponse{APIVersion: v1.Version, Instance: instance, Attachment: &v1.Attachment{Owner: v1.AttachedOwner{Attempt: attempt, DaemonGeneration: id, Token: strings.Repeat("c", 64)}, LeaseDuration: "30s"}}
+			var stops, releases, logs atomic.Int32
+			signals := make(chan os.Signal, 2)
+			cancelReplied := make(chan struct{})
+			var out detachFaultWriter
+			listener, err := net.Listen("unix", daemon.SocketPath(root))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(daemon.SocketPath(root), 0600); err != nil {
+				_ = listener.Close()
+				t.Fatal(err)
+			}
+			server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("X-Backlot-API-Version", v1.Version)
+				next := instance
+				next.Status, next.Operation.Status = v1.RuntimeReady, v1.RuntimeReady
+				switch r.URL.Path {
+				case "/v1/lifecycle/control":
+					var query v1.LifecycleControlRequest
+					if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
+						t.Error(err)
+						return
+					}
+					if query.Identity != nil {
+						w.WriteHeader(http.StatusNotFound)
+						_ = json.NewEncoder(w).Encode(v1.ErrorResponse{APIVersion: v1.Version, Error: v1.PlanError{Code: "not_found", Message: "settled control expired"}})
+						close(cancelReplied)
+						return
+					}
+					_ = json.NewEncoder(w).Encode(v1.LifecycleControlResponse{APIVersion: v1.Version, Identity: v1.LifecycleIdentity{DaemonGeneration: id, OperationID: id}, State: "pending"})
+				case "/v1/attached/detach":
+					releases.Add(1)
+					if fault == "late-cancel" {
+						signals <- os.Interrupt
+						select {
+						case <-cancelReplied:
+						case <-r.Context().Done():
+							return
+						}
+					}
+					if fault == "lost-reply" {
+						_, _ = io.WriteString(w, "unusable")
+						return
+					}
+					_ = json.NewEncoder(w).Encode(v1.AttachedDetachResponse{APIVersion: v1.Version, DaemonGeneration: id, Detached: true, Result: v1.InstanceResponse{APIVersion: v1.Version, Instance: next}})
+					if fault == "summary-output" {
+						out.failed.Store(true)
+					}
+				case "/v1/attached/renew", "/v1/attached/cancel":
+					if r.URL.Path == "/v1/attached/cancel" {
+						stops.Add(1)
+						next.Status, next.Operation.Status = v1.Stopped, v1.Stopped
+					}
+					_ = json.NewEncoder(w).Encode(v1.SceneResponse{APIVersion: v1.Version, DaemonGeneration: id, Outcome: v1.SceneFound, Result: &v1.InstanceResponse{APIVersion: v1.Version, Instance: next}})
+				case "/v1/logs":
+					var query v1.LogsRequest
+					if err := json.NewDecoder(r.Body).Decode(&query); err != nil {
+						t.Error(err)
+						return
+					}
+					n := logs.Add(1)
+					if n == 2 {
+						key := "d"
+						if fault == "input-eof" {
+							key = "\x04"
+						}
+						_, _ = master.Write([]byte(key))
+						if fault == "broken-output" {
+							out.failed.Store(true)
+						}
+					}
+					page := v1.LogsResponse{APIVersion: v1.Version, NextOffset: query.Offset, Records: []v1.LogRecord{}}
+					if n <= 2 {
+						page.NextOffset++
+						page.Records = []v1.LogRecord{{InstanceID: id, Attempt: attempt, Component: "server", Stream: "stdout", Time: time.Now().UTC().Format(time.RFC3339Nano), Message: "owned log"}}
+					}
+					_ = json.NewEncoder(w).Encode(page)
+				default:
+					t.Error("unexpected operation", r.URL.Path)
+				}
+			})}
+			done := make(chan struct{})
+			go func() { defer close(done); _ = server.Serve(listener) }()
+			defer func() { _ = server.Close(); <-done }()
+			api := client.New(daemon.SocketPath(root))
+			defer api.Close()
+			command := &urfave.Command{Writer: &out, ErrWriter: io.Discard, Flags: []urfave.Flag{&urfave.BoolFlag{Name: "attached"}}, Action: func(ctx context.Context, c *urfave.Command) error {
+				ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				defer cancel()
+				ctx = context.WithValue(ctx, attachedInputKey{}, input)
+				return observeLifecycle(ctx, c, api, "run", func(ctx context.Context, c *urfave.Command, _ *v1.LifecycleIdentity) error {
+					return runAttached(ctx, c, api, "0s", func(context.Context) (v1.InstanceResponse, error) { return accepted, nil })
+				}, signals)
+			}}
+			err = command.Run(context.Background(), []string{"attached", "--attached"})
+			if fault == "late-cancel" && err != nil {
+				t.Fatal("known release became unknown", err)
+			}
+			if fault != "late-cancel" && err == nil {
+				t.Fatal("fault became success")
+			}
+			wantRelease := fault == "lost-reply" || fault == "summary-output" || fault == "late-cancel" || fault == "known-failure"
+			if wantRelease && (releases.Load() != 1 || stops.Load() != 0) || !wantRelease && (releases.Load() != 0 || stops.Load() != 1) {
+				t.Fatal("release retried or cleanup authority changed", releases.Load(), stops.Load(), err)
+			}
+			if fault == "lost-reply" && !strings.Contains(err.Error(), "unknown") {
+				t.Fatal("lost reply not unknown", err)
+			}
+			if fault == "summary-output" && !errors.Is(err, io.ErrClosedPipe) {
+				t.Fatal("lost output failure", err)
+			}
+			if fault == "known-failure" {
+				var exit *ExitError
+				if !errors.As(err, &exit) || exit.Code != 1 {
+					t.Fatal("known failure became clean detach", err)
+				}
+			}
+		})
+	}
+}

@@ -329,12 +329,14 @@ Neither command proves a test ran. A long-lived daemon retains its startup PATH
 and inherited environment; changing your shell does not update it. See
 [tool selection](daemon.md#scoped-provider-diagnostics).
 
-For a persistent scene use `scene start dev` instead of the disposable run above.
+For a persistent scene use `scene start dev --detached` instead of the disposable run above.
 It returns at readiness and leaves accepted startup/runtime daemon-owned. After
 repairing a failed scene, start again for one new attempt; starting or ready work
 stays running. See [configuration and overlapping starts](cli.md#commands-and-defaults).
-To own one persistent attempt until your client ends, use `scene start dev --attached`;
-this refuses existing runtime rather than adopting it. Status/follow/logs and
+Human interactive `scene start dev` owns one new attempt by default; `--attached`
+selects this explicitly for JSON/pipes. It refuses existing runtime rather than
+adopting it. After readiness, `d` releases ownership and leaves runtime running;
+Ctrl+C stops it. See [attachment controls](cli.md#commands-and-defaults). Status/follow/logs and
 export only observe: disconnecting them does not stop work or renew its lease.
 
 Record the returned instance ID and original CLI exit. Named startup nests the

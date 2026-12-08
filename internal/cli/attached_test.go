@@ -90,7 +90,7 @@ func TestAttachedFaultsRetainDriftWithoutRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			id, attempt := strings.Repeat("a", 64), strings.Repeat("b", 64)
-			instance := v1.Instance{ID: id, Checkout: v1.CheckoutIdentity{ID: id, Path: root}, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: v1.Starting, Operation: v1.Operation{ID: id, Status: v1.Starting, Allocations: []v1.AllocationRecord{{ID: id, Kind: "private_snapshot", Phase: "effect"}}}, Plan: v1.PlanResponse{APIVersion: v1.Version, Project: "adapter", Scene: "dev", ManifestPath: filepath.Join(root, "backlot.json"), Checkout: root, Lifetime: v1.Persistent, Components: []v1.PlannedComponent{}}, Execution: &v1.ExecutionResult{Attempt: attempt, Components: []v1.ComponentResult{}}}
+			instance := attachedFaultInstance(root)
 			instance.Plan.StartupDetails = []v1.StartupDetailSelection{{Component: "seed", Fixture: "password", Label: "Password"}}
 			instance.Execution.Fixtures = []v1.FixtureRecord{{Component: "seed", Name: "password", Sensitive: true}}
 			accepted := v1.InstanceResponse{APIVersion: v1.Version, Instance: instance, ManifestDrift: true, ConfigDrift: true, Attachment: &v1.Attachment{Owner: v1.AttachedOwner{Attempt: attempt, DaemonGeneration: id, Token: "attachment-private-canary"}, LeaseDuration: "30s"}}
@@ -196,4 +196,9 @@ func TestAttachedFaultsRetainDriftWithoutRetry(t *testing.T) {
 			}
 		})
 	}
+}
+
+func attachedFaultInstance(root string) v1.Instance {
+	id, attempt := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	return v1.Instance{ID: id, Checkout: v1.CheckoutIdentity{ID: id, Path: root}, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Status: v1.Starting, Operation: v1.Operation{ID: id, Status: v1.Starting, Allocations: []v1.AllocationRecord{{ID: id, Kind: "private_snapshot", Phase: "effect"}}}, Plan: v1.PlanResponse{APIVersion: v1.Version, Project: "adapter", Scene: "dev", ManifestPath: filepath.Join(root, "backlot.json"), Checkout: root, Lifetime: v1.Persistent, Components: []v1.PlannedComponent{}}, Execution: &v1.ExecutionResult{Attempt: attempt, Components: []v1.ComponentResult{}}}
 }

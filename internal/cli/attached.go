@@ -50,6 +50,7 @@ func attachedRecord(c *urfave.Command, record v1.AttachedRecord) error {
 func cleanupWait(grace time.Duration) time.Duration { return daemon.OwnerJoin(grace) + 10*time.Second }
 
 func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, graceText string, start func(context.Context) (v1.InstanceResponse, error)) (err error) {
+	input, _ := ctx.Value(attachedInputKey{}).(*attachedInput)
 	presentation, _ := ctx.Value(attachedPresentationKey{}).(*attachedPresentation)
 	present := func(record v1.AttachedRecord) error {
 		if presentation != nil {
@@ -68,6 +69,12 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 	// Acceptance returns authority even when a signal arrives during the request.
 	response, err := start(context.WithoutCancel(ctx))
 	if err != nil {
+		var detail *v1.PlanError
+		if errors.As(err, &detail) && detail.Code == "conflict" {
+			copy := *detail
+			copy.Message += "; attached starts cannot adopt existing runtime: use scene start --detached to ensure it, or status/logs to observe it"
+			err = &copy
+		}
 		return output(c, nil, err)
 	}
 	manifestDrift, configDrift := response.ManifestDrift, response.ConfigDrift
@@ -76,6 +83,7 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 	request := v1.AttachedRequest{APIVersion: v1.Version, InstanceID: response.Instance.ID, Owner: a.Owner}
 	grace, _ := time.ParseDuration(graceText)
 	cleanupAttempted := false
+	releaseRequested := false
 	cleanup := func() (v1.SceneResponse, error) {
 		cleanupAttempted = true
 		bounded, cancel := context.WithTimeout(context.Background(), cleanupWait(grace))
@@ -89,7 +97,7 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 		}
 		var stopped v1.SceneResponse
 		var cleanupErr error
-		if !cleanupAttempted {
+		if !cleanupAttempted && !releaseRequested {
 			stopped, cleanupErr = cleanup()
 		}
 		if cleanupErr == nil && stopped.Result != nil && stopped.Result.Instance.ID == request.InstanceID && startupAttempt(stopped.Result.Instance) == request.Owner.Attempt {
@@ -147,6 +155,29 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 			response = *stopped.Result
 			response.ManifestDrift, response.ConfigDrift = manifestDrift, configDrift
 		}
+		if code == 0 && input != nil {
+			detach, inputErr := input.read(previous == v1.RuntimeReady && response.Instance.Status == v1.RuntimeReady)
+			if inputErr != nil {
+				return fmt.Errorf("read attached terminal input: %w", inputErr)
+			}
+			if detach {
+				// After dispatch, an unusable acknowledgement is unknown. Never
+				// turn it into a second mutation through deferred cancellation.
+				releaseRequested = true
+				bounded, cancel := context.WithTimeout(context.WithoutCancel(ctx), min(lease/4, 5*time.Second))
+				released, releaseErr := cli.DetachAttached(bounded, request)
+				cancel()
+				if releaseErr != nil {
+					return releaseErr
+				}
+				if state, _ := ctx.Value(lifecycleObservationKey{}).(*lifecycleObservation); state != nil {
+					state.mu.Lock()
+					state.complete, state.detached = true, &released.Result
+					state.mu.Unlock()
+				}
+				return nil
+			}
+		}
 		recordLifecycleOutcome(ctx, response, nil)
 		instance := response.Instance
 		result := instance.Execution
@@ -201,8 +232,27 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 					continue
 				}
 			}
+			if input != nil && kind == "ready" {
+				// Discard startup typeahead before advertising the ready-only key.
+				if _, inputErr := input.read(false); inputErr != nil {
+					return fmt.Errorf("read attached terminal input: %w", inputErr)
+				}
+			}
 			if err = emit(kind, &ready, nil, ""); err != nil {
 				return err
+			}
+			if input != nil {
+				legend := "Ctrl+C: stop"
+				if kind == "ready" {
+					legend = "d: detach | Ctrl+C: stop"
+				}
+				if presentation != nil {
+					if err := presentation.SetLegend(legend); err != nil {
+						return err
+					}
+				} else if _, err := humanPrintf(c.Writer, "Controls: %s\n", legend); err != nil {
+					return err
+				}
 			}
 			summaryEmitted = summaryEmitted || kind == "ready"
 			previous = instance.Status

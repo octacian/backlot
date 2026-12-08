@@ -39,6 +39,8 @@ func terminalFile(w io.Writer) *os.File {
 		return terminalFile(w.writer)
 	case lifecycleWriter:
 		return terminalFile(w.writer)
+	case attachedOutput:
+		return terminalFile(w.presentation.sink)
 	case *os.File:
 		if term.IsTerminal(int(w.Fd())) {
 			return w

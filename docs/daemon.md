@@ -203,7 +203,10 @@ and log records (`starting`, `ready`, `stopping`, `stopped`, `failure`, `log`, a
 explicit gap/warning records). The ready result includes declared
 [startup details](manifest.md#components-and-scenes); private attachment authority
 is never command output.
-Default starts still return at readiness and leave runtime running. Disposable
+Human interactive `scene start` selects attachment by default; `--detached` / `-d`
+selects readiness-return behavior. Machine, pipe and dumb-terminal defaults, `run`
+defaults and API defaults remain detached. See [CLI attachment controls](cli.md#commands-and-defaults)
+for terminal selection, the ready-only `d` key and unknown release outcomes. Disposable
 scenes, terminal arguments, `--keep-on-failure`, restart and reset reject attached mode.
 
 An attached start refuses existing runtime rather than adopting it. Ordinary
@@ -374,6 +377,7 @@ format and rejection/cleanup rules.
 | `POST /v1/attempts/prune` | `HistoryPruneRequest` | `HistoryPruneResponse` |
 | `POST /v1/export` | `ExportRequest` (optional exact attempt) | `ExportResponse` |
 | `POST /v1/attached/renew`, `/v1/attached/cancel` | `AttachedRequest` | `SceneResponse` |
+| `POST /v1/attached/detach` | `AttachedRequest` | `AttachedDetachResponse` |
 | `POST /v1/logs` | `LogsRequest` | `LogsResponse` |
 
 The [batch cleanup contract](cli.md#checkout-and-orphan-cleanup) scopes admission
@@ -410,7 +414,7 @@ Attached starts opt in with `attached: true` on `RunRequest` or
 (private `owner` with daemon generation, attempt and token, plus expiry and lease
 duration). Renewal/cancellation carry that owner and instance ID; their recorded
 snapshots contain no capability. Never persist or emit the capability as logs or
-ordinary command results. Attachment does not change durable state format 9.
+ordinary command results. Attachment adds no durable state fields.
 
 `POST /v1/attached/detach` carries the same `AttachedRequest` and returns an
 `AttachedDetachResponse` acknowledging release for that ready attempt. Release

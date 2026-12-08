@@ -3,13 +3,16 @@ package gateway
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	v1 "github.com/octacian/backlot/api/v1"
 )
@@ -188,5 +191,97 @@ func TestUnrelatedNumericPrecisionPreserved(t *testing.T) {
 	defer server.Close()
 	if err := Publish(context.Background(), testIntent(server.URL, "a.example.test", "a")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestCaddyMutationCancellation(t *testing.T) {
+	for _, phase := range []string{"read", "patch", "unavailable", "deadline"} {
+		t.Run(phase, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			var released sync.Once
+			var patches atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPatch {
+					patches.Add(1)
+				}
+				if phase == "unavailable" {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				if phase == "patch" && r.Method == http.MethodPatch {
+					// Lose the mutation reply, then cancel its reconciliation GET. The
+					// cancellation must not make a possibly applied effect look clean.
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					_ = conn.Close()
+					return
+				}
+				if phase == "read" || phase == "patch" && patches.Load() > 0 {
+					close(started)
+					<-release
+					return
+				}
+				w.Header().Set("Etag", `"/config fixture"`)
+				_, _ = io.WriteString(w, `{"handler":"subroute","@id":"backlot","routes":[]}`)
+			}))
+			t.Cleanup(server.Close)
+			ctx, cancel := context.WithCancel(context.Background())
+			if phase == "deadline" {
+				cancel()
+				ctx, cancel = context.WithDeadline(context.Background(), time.Unix(1, 0))
+			}
+			result := make(chan error, 1)
+			joined := false
+			t.Cleanup(func() {
+				cancel()
+				released.Do(func() { close(release) })
+				if !joined {
+					select {
+					case <-result:
+					case <-time.After(15 * time.Second):
+						t.Error("gateway mutation owner did not join")
+					}
+				}
+			})
+			intent := testIntent(server.URL, "fixture.localhost", "cancelled")
+			go func() { result <- Publish(ctx, intent) }()
+			if phase == "read" || phase == "patch" {
+				select {
+				case <-started:
+				case <-time.After(15 * time.Second):
+					t.Fatal("request did not reach cancellation barrier")
+				}
+				cancel()
+			}
+			var err error
+			select {
+			case err = <-result:
+				joined = true
+			case <-time.After(15 * time.Second):
+				t.Fatal("cancelled mutation did not return")
+			}
+			var detail *v1.PlanError
+			code := ""
+			if errors.As(err, &detail) {
+				code = detail.Code
+			}
+			switch phase {
+			case "read":
+				if !errors.Is(err, context.Canceled) || patches.Load() != 0 {
+					t.Fatal("pre-effect cancellation became a failure or mutation", err, patches.Load())
+				}
+			case "patch":
+				if code != "gateway_uncertain" || errors.Is(err, context.Canceled) || patches.Load() != 1 {
+					t.Fatal("cancelled mutation lost effect uncertainty", err, patches.Load())
+				}
+			default:
+				if code != "gateway_unavailable" || errors.Is(err, context.Canceled) || patches.Load() != 0 {
+					t.Fatal("gateway failure was relabelled as cancellation", err, patches.Load())
+				}
+			}
+		})
 	}
 }

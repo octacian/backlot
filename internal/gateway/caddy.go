@@ -91,6 +91,10 @@ func mutate(ctx context.Context, intent Intent, remove bool) (result error) {
 	for range 8 {
 		data, etag, status, err := request(ctx, client, intent.Endpoint, http.MethodGet, "/config/", "", nil)
 		if err != nil || status != http.StatusOK {
+			// Before any possible effect, cancellation is not an infrastructure failure.
+			if !possiblyApplied && errors.Is(err, context.Canceled) {
+				return err
+			}
 			lastError = diagnostic("gateway_unavailable", "cannot read configured Caddy API; verify endpoint and operator-installed scope")
 			if ctx.Err() != nil {
 				return lastError

@@ -127,7 +127,7 @@ test('version fence and child registry selection preserve HOME/XDG and unrelated
     await mkdir(join(owner.root, 'tools'));
     const binary = join(owner.root, 'tools/backlot');
     for (const [raw, supported] of [
-      ['{"api_version":"v1","state_version":10}', true], ['{"api_version":"v1","state_version":18}', true], ['{"api_version":"v1","state_version":19}', false],
+      ['{"api_version":"v1","state_version":10}', true], ['{"api_version":"v1","state_version":19}', true], ['{"api_version":"v1","state_version":20}', false],
       ['{"api_version":"v1","state_version":9}', false],
       ['{"api_version":"v1","state_version":"11"}', false], ['{"api_version":"v1","state_version":10.5}', false],
       ['{"api_version":"v2","state_version":11}', false], ['{"api_version":"v1"}', false],
@@ -135,7 +135,7 @@ test('version fence and child registry selection preserve HOME/XDG and unrelated
     ]) {
       await writeFile(binary, `#!${process.execPath}\nif(process.argv[2]!=='version')throw Error('resolution attempted');console.log(${JSON.stringify(raw)});`, { mode: 0o700 });
       if (supported) await requireProjectRuntime(owner, binary);
-      else await assert.rejects(requireProjectRuntime(owner, binary), /state-version 10 through 18/);
+      else await assert.rejects(requireProjectRuntime(owner, binary), /state-version 10 through 19/);
     }
     await assert.rejects(lstat(join(owner.root, 'project-config')), { code: 'ENOENT' });
   } finally { await cleanup(owner); }

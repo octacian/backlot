@@ -50,6 +50,7 @@ func attachedRecord(c *urfave.Command, record v1.AttachedRecord) error {
 func cleanupWait(grace time.Duration) time.Duration { return daemon.OwnerJoin(grace) + 10*time.Second }
 
 func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, graceText string, start func(context.Context) (v1.InstanceResponse, error)) (err error) {
+	var pendingBrowserWarning string
 	input, _ := ctx.Value(attachedInputKey{}).(*attachedInput)
 	presentation, _ := ctx.Value(attachedPresentationKey{}).(*attachedPresentation)
 	present := func(record v1.AttachedRecord) error {
@@ -57,6 +58,21 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 			return presentation.Present(record)
 		}
 		return attachedRecord(c, record)
+	}
+	finishBrowserWarning := func() {
+		if pendingBrowserWarning != "" {
+			// Only acknowledged release or terminal settlement permits a potentially
+			// blocking optional warning. Its write failure cannot revive authority.
+			if presentation != nil {
+				if _, bounded := presentation.sink.(*os.File); bounded {
+					presentation.notice("Warning: " + pendingBrowserWarning)
+					pendingBrowserWarning = ""
+					return
+				}
+			}
+			_ = present(v1.AttachedRecord{APIVersion: v1.Version, Type: "warning", Gap: pendingBrowserWarning})
+			pendingBrowserWarning = ""
+		}
 	}
 	resize := make(chan os.Signal, 1)
 	if presentation != nil && presentation.sink != nil {
@@ -175,6 +191,7 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 					state.complete, state.detached = true, &released.Result
 					state.mu.Unlock()
 				}
+				finishBrowserWarning()
 				return nil
 			}
 		}
@@ -238,6 +255,22 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 					return fmt.Errorf("read attached terminal input: %w", inputErr)
 				}
 			}
+			if kind == "ready" && !summaryEmitted && c.Bool("open") {
+				var activationErr error
+				response, pendingBrowserWarning, activationErr = openAttachedBrowser(ctx, c, cli, request, response, lease)
+				if activationErr != nil {
+					return activationErr
+				}
+				if response.Instance.Status != v1.RuntimeReady {
+					continue
+				}
+				ready.Instance = response.Instance
+				if pendingBrowserWarning != "" && presentation != nil {
+					if _, bounded := presentation.sink.(*os.File); bounded && presentation.notice("Warning: "+pendingBrowserWarning) {
+						pendingBrowserWarning = ""
+					}
+				}
+			}
 			if err = emit(kind, &ready, nil, ""); err != nil {
 				return err
 			}
@@ -295,6 +328,7 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 			}
 		}
 		if terminal {
+			finishBrowserWarning()
 			kind := "stopped"
 			if failed {
 				kind = "failure"
@@ -355,4 +389,35 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 		response = *next.Result
 		response.ManifestDrift, response.ConfigDrift = manifestDrift, configDrift
 	}
+}
+
+// openAttachedBrowser borrows only a bounded fraction of a freshly renewed
+// exact owner's lease. Anchor the pause to request start, not reply arrival, and
+// reserve leader-join time before renewing again; optional desktop work must not
+// consume the time needed to preserve runtime ownership.
+func openAttachedBrowser(ctx context.Context, c *urfave.Command, cli *client.Client, request v1.AttachedRequest, response v1.InstanceResponse, lease time.Duration) (v1.InstanceResponse, string, error) {
+	manifestDrift, configDrift := response.ManifestDrift, response.ConfigDrift
+	refresh := func() (time.Time, error) {
+		started := time.Now()
+		bounded, cancel := context.WithTimeout(ctx, min(lease/4, 5*time.Second))
+		next, err := cli.Attached(bounded, request, false)
+		cancel()
+		if err != nil {
+			return started, err
+		}
+		if next.Result == nil || next.Result.Instance.ID != request.InstanceID || startupAttempt(next.Result.Instance) != request.Owner.Attempt {
+			return started, startupConflict()
+		}
+		response = *next.Result
+		response.ManifestDrift, response.ConfigDrift = manifestDrift, configDrift
+		return started, nil
+	}
+	started, err := refresh()
+	if err != nil || response.Instance.Status != v1.RuntimeReady {
+		return response, "", err
+	}
+	pause := min(lease/4, 5*time.Second, time.Until(started.Add(lease/2)))
+	warning := openBrowserWithBudget(ctx, c, response.Instance, pause)
+	_, err = refresh()
+	return response, warning, err
 }

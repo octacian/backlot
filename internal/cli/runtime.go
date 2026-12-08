@@ -20,6 +20,7 @@ func runtimeCommands() []*urfave.Command {
 	commands := []*urfave.Command{}
 	for _, name := range []string{"run", "restart", "reset"} {
 		flags := append(daemonFlags(false), &urfave.StringFlag{Name: "config", Usage: "Machine configuration path"}, &urfave.StringFlag{Name: "startup-timeout", Value: defaultStartupTimeout, Usage: "Startup budget; 0s is unlimited"}, &urfave.StringFlag{Name: "job-timeout", Value: defaultJobTimeout, Usage: "Job budget; 0s is unlimited"}, &urfave.StringFlag{Name: "stop-grace", Value: defaultStopGrace, Usage: "Grace before cleanup escalation"})
+		flags = append(flags, browserFlags()...)
 		usage, args := "Ensure a persistent scene is running, or wait for disposable completion", "<scene> [terminal-job args...]"
 		if name == "run" {
 			flags = append(flags, &urfave.BoolFlag{Name: "attached", Usage: "Own a persistent attempt until this client ends; pin terminal status above the Ctrl+C legend"}, &urfave.BoolFlag{Name: "keep-on-failure", Usage: "Keep disposable resources after failure"}, &urfave.StringFlag{Name: "project", Usage: "Project directory or manifest path"})
@@ -161,6 +162,9 @@ func runtimeClient(c *urfave.Command) (*client.Client, error) {
 	return client.New(daemon.SocketPath(dir)), nil
 }
 func runNative(ctx context.Context, c *urfave.Command) error {
+	if err := validateBrowserFlags(c); err != nil {
+		return output(c, nil, err)
+	}
 	if c.Args().Len() == 0 || c.Name != "run" && c.Args().Len() != 1 {
 		return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "run requires a scene; restart/reset require one recorded instance ID without terminal arguments"})
 	}
@@ -201,6 +205,28 @@ func runNative(ctx context.Context, c *urfave.Command) error {
 			return output(c, nil, err)
 		}
 		request.Plan = v1.PlanRequest{Scene: args[0], ProjectPath: project, TerminalArgs: terminal}
+	}
+	if c.Bool("open") {
+		if target != nil {
+			previous, err := cli.SceneStatus(ctx, v1.SceneRequest{APIVersion: v1.Version, Target: *target})
+			if err != nil {
+				return output(c, nil, err)
+			}
+			if previous.Result == nil {
+				return output(c, nil, browserArguments("--open requires a recorded scene"))
+			}
+			project := previous.Result.Instance.Plan.ManifestPath
+			if previous.Result.Instance.Association != nil {
+				project = previous.Result.Instance.Association.ProjectPath
+			}
+			if err := validateBrowserScene(c, project, previous.Result.Instance.Plan.Scene); err != nil {
+				return output(c, nil, err)
+			}
+		} else {
+			if err := validateBrowserScene(c, request.Plan.ProjectPath, request.Plan.Scene); err != nil {
+				return output(c, nil, err)
+			}
+		}
 	}
 	if c.Bool("acknowledge-native-survivors") {
 		request.AcknowledgeNativeSurvivors, err = nativeSurvivorAcknowledgement(ctx, cli, request.InstanceID, target)
@@ -280,6 +306,7 @@ func waitExecution(signalCtx context.Context, c *urfave.Command, cli *client.Cli
 			return observedFailure(c, response, startupConflict())
 		}
 		if response.Instance.Status == v1.RuntimeReady {
+			browserWarning(c, openBrowser(signalCtx, c, response.Instance))
 			return startupOutput(signalCtx, c, cli, response)
 		}
 		switch response.Instance.Status {

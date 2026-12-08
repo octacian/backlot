@@ -308,6 +308,7 @@ func TestPublicationReadinessSignals(t *testing.T) {
 		t.Skip("requires explicit owned Caddy fixture binary")
 	}
 	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+	t.Run("attached-browser-lease", func(t *testing.T) { testAttachedBrowserLease(t, binary) })
 	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {
 			f := gatewaytest.Start(t, "fixture.localhost")

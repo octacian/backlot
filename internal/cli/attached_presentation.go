@@ -391,17 +391,19 @@ func (p *attachedPresentation) finalOutput(w io.Writer, text string) error {
 }
 
 // notice is used by the outer observer, which must remain able to escape blocked
-// worker output. A busy terminal cannot accept another cursor writer.
-func (p *attachedPresentation) notice(message string) {
+// worker output. A busy terminal cannot accept another cursor writer. It reports
+// whether the complete notice was accepted; existing observer callers may ignore it.
+func (p *attachedPresentation) notice(message string) bool {
 	if !p.mu.TryLock() {
-		return
+		return false
 	}
 	defer p.mu.Unlock()
 	if !p.closed {
 		p.immediate = true
 		defer func() { p.immediate = false }()
-		_ = p.append(formatHuman(humanColor(p.command.ErrWriter), "%s\n", hWarning(strings.TrimSuffix(message, "\n"))))
+		return p.append(formatHuman(humanColor(p.command.ErrWriter), "%s\n", hWarning(strings.TrimSuffix(message, "\n")))) == nil
 	}
+	return false
 }
 
 // closeAttachedPresentation retains an existing failure when restoration fails.

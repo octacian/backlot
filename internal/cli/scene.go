@@ -13,6 +13,7 @@ import (
 
 	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/client"
+	"github.com/octacian/backlot/internal/plan"
 	urfave "github.com/urfave/cli/v3"
 )
 
@@ -21,6 +22,7 @@ func sceneCommand() *urfave.Command {
 	for _, name := range []string{"start", "status", "stop"} {
 		flags := append(daemonFlags(false), &urfave.StringFlag{Name: "project", Usage: "Exact project directory or recognized manifest path (default: resolve from working directory)"})
 		if name == "start" {
+			flags = append(flags, browserFlags()...)
 			flags = append(flags, &urfave.BoolFlag{Name: "attached", OnlyOnce: true, Usage: "Own a new attempt (default in human interactive terminals); Ctrl+C stops, d detaches after readiness"}, &urfave.BoolFlag{Name: "detached", Aliases: []string{"d"}, OnlyOnce: true, Usage: "Return at readiness and leave runtime running"}, &urfave.StringFlag{Name: "config", Usage: "Machine configuration path (default: per-user configuration)"}, &urfave.StringFlag{Name: "startup-timeout", Value: defaultStartupTimeout, Usage: "Startup budget; 0s is unlimited"}, &urfave.StringFlag{Name: "job-timeout", Value: defaultJobTimeout, Usage: "Job budget; 0s is unlimited"}, &urfave.StringFlag{Name: "stop-grace", Value: defaultStopGrace, Usage: "Grace before cleanup escalation"})
 		}
 		if name == "status" {
@@ -52,6 +54,9 @@ func sceneCommand() *urfave.Command {
 }
 
 func sceneAction(ctx context.Context, c *urfave.Command) error {
+	if err := validateBrowserFlags(c); err != nil {
+		return output(c, nil, err)
+	}
 	if c.Name == "start" && c.IsSet("attached") && c.IsSet("detached") {
 		return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "--attached and --detached cannot be combined"})
 	}
@@ -79,6 +84,15 @@ func sceneAction(ctx context.Context, c *urfave.Command) error {
 		}
 		if c.Bool("follow") {
 			return followStatus(ctx, c, v1.SceneRequest{APIVersion: v1.Version, Target: target})
+		}
+	}
+	if c.Bool("open") {
+		_, project, err := plan.Discover(target.CWD, target.ProjectPath)
+		if err != nil {
+			return output(c, nil, err)
+		}
+		if err := validateBrowserScene(c, project, target.Scene); err != nil {
+			return output(c, nil, err)
 		}
 	}
 	cli, err := runtimeClient(c)
@@ -306,6 +320,7 @@ func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, targ
 		}
 		switch instance.Status {
 		case v1.RuntimeReady:
+			browserWarning(c, openBrowser(ctx, c, instance))
 			if len(instance.Plan.StartupDetails) > 0 {
 				summaryCtx, cancel := context.WithCancel(ctx)
 				joined := make(chan struct{})

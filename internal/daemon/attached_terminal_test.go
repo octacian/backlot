@@ -140,8 +140,18 @@ func testAttachedSharedTerminal(t *testing.T, binary string) {
 	// All sent keys have been consumed. A nonconsuming readiness check
 	// settles Darwin's kernel PENDIN reinput after TIOCSETA restores ICANON
 	// (XNU tty.c ttnread); compare the complete state without masking bits.
-	if n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0); err != nil || n != 0 {
-		t.Fatal("input queue not empty after restoration", n, err)
+	for {
+		n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0)
+		if errors.Is(err, unix.EINTR) {
+			if ctx.Err() != nil {
+				t.Fatal("terminal observation interrupted until fixture deadline", ctx.Err())
+			}
+			continue
+		}
+		if err != nil || n != 0 {
+			t.Fatal("input queue not empty after restoration", n, err)
+		}
+		break
 	}
 	after, stateErr := term.GetState(fd)
 	afterFlags, flagErr := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)

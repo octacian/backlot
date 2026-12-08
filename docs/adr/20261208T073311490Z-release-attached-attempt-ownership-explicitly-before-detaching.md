@@ -2,14 +2,14 @@
 title: "Release attached attempt ownership explicitly before detaching"
 date: 2026-12-08
 status: accepted
-implementation: in-progress
+implementation: implemented
 summary: "Default interactive scene starts to attempt-bound ownership and explicitly release that ownership before leaving runtime running."
 tags: [cli, lifecycle, attachment, api]
 supersedes: []
 superseded_by: []
 related: [/docs/adr/20261022T194804759Z-bind-attached-persistent-execution-to-one-daemon-owned-attempt.md, /docs/adr/20261028T234801291Z-ensure-persistent-start-accepts-one-eligible-current-attempt.md, /docs/adr/20261202T013316012Z-separate-command-interruption-from-observation-and-shutdown-commitment.md, /docs/adr/20261027T183153280Z-use-framework-parsing-and-preserve-truthful-cli-results.md]
 tracking: [https://github.com/octacian/backlot/issues/199]
-implemented_by: []
+implemented_by: [https://github.com/octacian/backlot/pull/226]
 ---
 
 # Release attached attempt ownership explicitly before detaching

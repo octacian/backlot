@@ -76,7 +76,7 @@ func upgradeAt(ctx context.Context, c *urfave.Command, version v1.VersionRespons
 		record.Commands = [][]string{command}
 	} else {
 		command = []string{"go", "install", "github.com/octacian/backlot/cmd/backlot@" + target}
-		record.Commands = [][]string{append([]string{"env", "GOBIN=" + stage}, command...), {binary, "install-replace", "--stage", filepath.Join(stage, "backlot"), "--destination", binary, "--state-dir", dir, "--version", target}}
+		record.Commands = [][]string{append([]string{"env", "GOBIN=" + stage}, command...)}
 	}
 	_, npxErr := exec.LookPath("npx")
 	if c.Bool("skills") && npxErr == nil {

@@ -46,8 +46,18 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = os.RemoveAll(root) }()
+			fixtureCtx, cancelFixture := context.WithCancel(context.Background())
+			defer cancelFixture()
 			master, slave := upgradePTY(t)
-			defer func() { _ = master.Close(); _ = slave.Close() }()
+			handlersSettled := true
+			defer func() {
+				// Never reuse descriptors while an unsettled handler can touch them.
+				if handlersSettled {
+					_ = master.Close()
+					_ = slave.Close()
+				}
+			}()
+			masterFD := int(master.Fd())
 			original := os.Stdin
 			before, err := term.GetState(int(slave.Fd()))
 			if err != nil {
@@ -96,7 +106,7 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 				_ = listener.Close()
 				t.Fatal(err)
 			}
-			server := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			server := &http.Server{ReadHeaderTimeout: time.Second, BaseContext: func(net.Listener) context.Context { return fixtureCtx }, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				w.Header().Set("X-Backlot-API-Version", v1.Version)
 				next := instance
@@ -125,26 +135,20 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 							t.Error("saturation raced the startup reader")
 							return
 						}
-						if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
+						// A separate open file description isolates fixture filling from
+						// command File.Fd calls and its descriptor flag restoration.
+						fill, err := os.OpenFile(slave.Name(), os.O_WRONLY|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
+						if err != nil {
 							t.Error(err)
 							return
 						}
-						// Saturate the actual terminal without any master-side reader.
-						for {
-							_, err := unix.Write(fd, []byte("x"))
-							if errors.Is(err, unix.EAGAIN) {
-								break
-							}
-							if err != nil {
-								t.Error(err)
-								break
-							}
+						err = saturateAttachedOutput(r.Context(), fill)
+						err = errors.Join(err, fill.Close())
+						if err != nil {
+							t.Error("saturate owned terminal", err)
+							return
 						}
 						releaseStage.Store(2)
-						if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags); err != nil {
-							t.Error(err)
-							return
-						}
 					}
 					releaseStage.Store(3)
 					if fault == "late-cancel" {
@@ -208,8 +212,25 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 				}
 			})}
 			done := make(chan struct{})
+			handlersSettled = false
 			go func() { defer close(done); _ = server.Serve(listener) }()
-			defer func() { _ = server.Close(); <-done }()
+			defer func() {
+				cancelFixture()
+				shutdown, stop := context.WithTimeout(context.Background(), 15*time.Second)
+				defer stop()
+				// Shutdown stops new handlers and joins active ones before PTY close;
+				// Close plus joining Serve alone does not settle request handlers.
+				if err := server.Shutdown(shutdown); err != nil {
+					t.Error("fixture handlers did not settle; preserve PTY descriptors", err)
+					return
+				}
+				select {
+				case <-done:
+					handlersSettled = true
+				case <-shutdown.Done():
+					t.Error("fixture server did not join", shutdown.Err())
+				}
+			}()
 			api := client.New(daemon.SocketPath(root))
 			defer api.Close()
 			command := &urfave.Command{Writer: &out, ErrWriter: io.Discard, Flags: []urfave.Flag{&urfave.BoolFlag{Name: "attached"}}, Action: func(ctx context.Context, c *urfave.Command) error {
@@ -224,13 +245,14 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 			}}
 			if fault == "split-stderr-backpressure" {
 				t.Setenv("TERM", "xterm")
+				t.Setenv("NO_COLOR", "1")
 				os.Stdin = slave
 				defer func() { os.Stdin = original }()
 				command.Writer = slave
 				result := make(chan error, 1)
 				guard := time.NewTimer(10 * time.Second)
 				defer guard.Stop()
-				go func() { result <- command.Run(context.Background(), []string{"attached", "--attached"}) }()
+				go func() { result <- command.Run(fixtureCtx, []string{"attached", "--attached"}) }()
 				finished := false
 				// Startup output may exceed Darwin's PTY queue. The second Logs
 				// handler waits at a ready boundary while this synchronous reader
@@ -252,7 +274,7 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 							ready = true
 						default:
 						}
-						poll := []unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}
+						poll := []unix.PollFd{{Fd: int32(masterFD), Events: unix.POLLIN}}
 						if _, pollErr := unix.Poll(poll, 50); pollErr != nil {
 							if errors.Is(pollErr, unix.EINTR) {
 								continue
@@ -264,7 +286,7 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 						}
 						if poll[0].Revents&unix.POLLIN != 0 {
 							var data [8192]byte
-							n, readErr := unix.Read(int(master.Fd()), data[:])
+							n, readErr := unix.Read(masterFD, data[:])
 							if readErr != nil {
 								return readErr
 							}
@@ -277,7 +299,12 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 						}
 					}
 				}()
-				close(startupReaderStopped)
+				if startupErr == nil {
+					close(startupReaderStopped)
+				} else {
+					// Failed startup cannot authorize d or saturation during cleanup.
+					cancelFixture()
+				}
 				blocked := startupErr != nil && !finished
 				if !blocked && !finished {
 					select {
@@ -288,13 +315,13 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 				}
 				if blocked {
 					// Capture the blocked path before draining can hide it. Stage:
-					// 1 entered release, 2 saturated, 3 flags restored, 4 encoded reply.
+					// 1 entered release, 2 saturated, 3 fill closed, 4 encoded reply.
 					var stacks [64 << 10]byte
 					n := runtime.Stack(stacks[:], true)
-					stages := [...]string{"not-entered", "release-entered", "output-saturated", "flags-restored", "reply-encoded"}
+					stages := [...]string{"not-entered", "release-entered", "output-saturated", "fill-closed", "reply-encoded"}
 					t.Logf("split output blocked: release stage=%s releases=%d stops=%d log pages=%d; stacks (bounded to %d bytes):\n%s", stages[releaseStage.Load()], releases.Load(), stops.Load(), logs.Load(), len(stacks), stacks[:n])
 					// Unblock and join the old implementation before failing the guard.
-					if err := unix.SetNonblock(int(master.Fd()), true); err != nil {
+					if err := unix.SetNonblock(masterFD, true); err != nil {
 						t.Fatal(err)
 					}
 					deadline := time.After(15 * time.Second)
@@ -308,8 +335,8 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 						default:
 						}
 						var data [65536]byte
-						_, _ = unix.Poll([]unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}, 50)
-						_, _ = unix.Read(int(master.Fd()), data[:])
+						_, _ = unix.Poll([]unix.PollFd{{Fd: int32(masterFD), Events: unix.POLLIN}}, 50)
+						_, _ = unix.Read(masterFD, data[:])
 					}
 				}
 				// All sent keys have been consumed. A nonconsuming readiness check

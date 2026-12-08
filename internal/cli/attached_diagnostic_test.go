@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -66,20 +68,10 @@ func TestReleasedDiagnosticBoundsRedirectedStderr(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := unix.FcntlInt(fd, unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
-		t.Fatal(err)
-	}
-	for {
-		_, err := unix.Write(int(fd), []byte("x"))
-		if errors.Is(err, unix.EAGAIN) {
-			break
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := unix.FcntlInt(fd, unix.F_SETFL, flags); err != nil {
-		t.Fatal(err)
+	guard, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	defer stop()
+	if err := saturateAttachedOutput(guard, writer); err != nil {
+		t.Fatal("saturate owned diagnostic pipe", err)
 	}
 	var out bytes.Buffer
 	owner := &attachedPresentation{closed: true, sink: writer}
@@ -89,7 +81,7 @@ func TestReleasedDiagnosticBoundsRedirectedStderr(t *testing.T) {
 	go func() { result <- WriteDiagnostic(c, failure) }()
 	select {
 	case err = <-result:
-	case <-time.After(10 * time.Second):
+	case <-guard.Done():
 		var drain [8192]byte
 		_, _ = reader.Read(drain[:])
 		select {
@@ -106,4 +98,59 @@ func TestReleasedDiagnosticBoundsRedirectedStderr(t *testing.T) {
 	if err != nil || after != flags || out.Len() != 0 {
 		t.Fatal("descriptor flags or stderr selection changed", err, flags, after)
 	}
+}
+
+// saturateAttachedOutput requires exclusive ownership of this file description's
+// flags while filling. Control pins its descriptor; never call File.Fd inside
+// this region because Go can clear O_NONBLOCK. All writes are nonblocking, and
+// cancellation bounds even an unexpected reader that prevents saturation.
+func saturateAttachedOutput(ctx context.Context, file *os.File) error {
+	raw, err := file.SyscallConn()
+	if err != nil {
+		return err
+	}
+	var fillErr error
+	err = raw.Control(func(fd uintptr) {
+		flags, err := unix.FcntlInt(fd, unix.F_GETFL, 0)
+		if err != nil {
+			fillErr = err
+			return
+		}
+		if _, err := unix.FcntlInt(fd, unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
+			fillErr = err
+			return
+		}
+		defer func() {
+			_, err := unix.FcntlInt(fd, unix.F_SETFL, flags)
+			fillErr = errors.Join(fillErr, err)
+		}()
+		data := bytes.Repeat([]byte("x"), 4096)
+		for {
+			if err := ctx.Err(); err != nil {
+				fillErr = fmt.Errorf("owned output did not saturate: %w", err)
+				return
+			}
+			n, err := unix.Write(int(fd), data)
+			if errors.Is(err, unix.EINTR) {
+				continue
+			}
+			if errors.Is(err, unix.EAGAIN) {
+				// Atomic pipe writes can reject a chunk before every byte is full.
+				if len(data) > 1 {
+					data = data[:1]
+					continue
+				}
+				return
+			}
+			if err != nil {
+				fillErr = err
+				return
+			}
+			if n == 0 {
+				fillErr = io.ErrShortWrite
+				return
+			}
+		}
+	})
+	return errors.Join(err, fillErr)
 }

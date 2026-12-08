@@ -137,9 +137,20 @@ func testAttachedBrowserLease(t *testing.T, binary string) {
 		t.Fatal(err)
 	}
 	warnings := 0
-	for record := range records {
-		if record.Type == "warning" && strings.Contains(record.Gap, "desktop acceptance may be unknown") {
-			warnings++
+	joinDeadline := time.NewTimer(15 * time.Second)
+	defer joinDeadline.Stop()
+drain:
+	for {
+		select {
+		case record, ok := <-records:
+			if !ok {
+				break drain
+			}
+			if record.Type == "warning" && strings.Contains(record.Gap, "desktop acceptance may be unknown") {
+				warnings++
+			}
+		case <-joinDeadline.C:
+			t.Fatal("operator-stopped attached client did not drain and join")
 		}
 	}
 	select {
@@ -148,7 +159,7 @@ func testAttachedBrowserLease(t *testing.T, binary string) {
 		if err != nil {
 			t.Fatal("optional activation warning changed the attached outcome", err, diagnostics())
 		}
-	case <-time.After(15 * time.Second):
+	case <-joinDeadline.C:
 		t.Fatal("operator-stopped attached client did not join")
 	}
 	calls, err := os.ReadFile(record)

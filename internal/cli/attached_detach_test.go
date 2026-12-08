@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -82,7 +83,7 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 			}
 			id, attempt := instance.ID, instance.Execution.Attempt
 			accepted := v1.InstanceResponse{APIVersion: v1.Version, Instance: instance, Attachment: &v1.Attachment{Owner: v1.AttachedOwner{Attempt: attempt, DaemonGeneration: id, Token: strings.Repeat("c", 64)}, LeaseDuration: "30s"}}
-			var stops, releases, logs atomic.Int32
+			var stops, releases, logs, releaseStage atomic.Int32
 			signals := make(chan os.Signal, 2)
 			cancelReplied := make(chan struct{})
 			var out detachFaultWriter
@@ -115,6 +116,7 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(v1.LifecycleControlResponse{APIVersion: v1.Version, Identity: v1.LifecycleIdentity{DaemonGeneration: id, OperationID: id}, State: "pending"})
 				case "/v1/attached/detach":
 					releases.Add(1)
+					releaseStage.Store(1)
 					if fault == "split-stderr-backpressure" {
 						if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
 							t.Error(err)
@@ -131,11 +133,13 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 								break
 							}
 						}
+						releaseStage.Store(2)
 						if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags); err != nil {
 							t.Error(err)
 							return
 						}
 					}
+					releaseStage.Store(3)
 					if fault == "late-cancel" {
 						signals <- os.Interrupt
 						select {
@@ -149,6 +153,7 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 						return
 					}
 					_ = json.NewEncoder(w).Encode(v1.AttachedDetachResponse{APIVersion: v1.Version, DaemonGeneration: id, Detached: true, Result: v1.InstanceResponse{APIVersion: v1.Version, Instance: next}})
+					releaseStage.Store(4)
 					if fault == "summary-output" {
 						out.failed.Store(true)
 					}
@@ -212,6 +217,12 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 				case err = <-result:
 				case <-time.After(10 * time.Second):
 					blocked = true
+					// Capture the blocked path before draining can hide it. Stage:
+					// 1 entered release, 2 saturated, 3 flags restored, 4 encoded reply.
+					var stacks [64 << 10]byte
+					n := runtime.Stack(stacks[:], true)
+					stages := [...]string{"not-entered", "release-entered", "output-saturated", "flags-restored", "reply-encoded"}
+					t.Logf("split output blocked: release stage=%s releases=%d stops=%d log pages=%d; stacks (bounded to %d bytes):\n%s", stages[releaseStage.Load()], releases.Load(), stops.Load(), logs.Load(), len(stacks), stacks[:n])
 					// Unblock and join the old implementation before failing the guard.
 					if err := unix.SetNonblock(int(master.Fd()), true); err != nil {
 						t.Fatal(err)

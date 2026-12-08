@@ -53,6 +53,15 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 				t.Fatal(err)
 			}
 			fd := int(slave.Fd())
+			// Darwin latches FWASWRITTEN on successful writes; prime it before
+			// the exact flag baseline rather than masking kernel status bits.
+			if _, err := slave.Write([]byte("x")); err != nil {
+				t.Fatal(err)
+			}
+			var prime [1]byte
+			if _, err := master.Read(prime[:]); err != nil {
+				t.Fatal(err)
+			}
 			flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
 			if err != nil {
 				t.Fatal(err)
@@ -221,6 +230,12 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 						_, _ = unix.Poll([]unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}, 50)
 						_, _ = unix.Read(int(master.Fd()), data[:])
 					}
+				}
+				// All sent keys have been consumed. A nonconsuming readiness check
+				// settles Darwin's kernel PENDIN reinput after TIOCSETA restores ICANON
+				// (XNU tty.c ttnread); compare the complete state without masking bits.
+				if n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0); err != nil || n != 0 {
+					t.Fatal("input queue not empty after restoration", n, err)
 				}
 				after, stateErr := term.GetState(fd)
 				afterFlags, flagErr := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)

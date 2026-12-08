@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	v1 "github.com/octacian/backlot/api/v1"
 	urfave "github.com/urfave/cli/v3"
@@ -111,15 +112,56 @@ func TestAttachedInputRestorationAndReadyGate(t *testing.T) {
 	if err != nil || mode.Lflag&unix.ISIG == 0 || mode.Lflag&(unix.ICANON|unix.ECHO) != 0 {
 		t.Fatal("input swallowed signals or requires Enter", err)
 	}
-	// A single startup burst must not become a future ready-only control after
-	// merely discarding its first chunk. Reproduce the reviewer's exact burst.
-	if _, err := master.Write([]byte(strings.Repeat("q", 1024) + "d")); err != nil {
-		t.Fatal(err)
+	// Darwin cannot queue the reviewer's entire 1024q+d burst without a
+	// reader. Stage it while still starting, leaving >64 bytes for the final
+	// readiness discard. No ready read occurs until all 1025 bytes were sent.
+	write := func(keys string) {
+		t.Helper()
+		fd := master.Fd()
+		flags, err := unix.FcntlInt(fd, unix.F_GETFL, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := unix.FcntlInt(fd, unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if _, err := unix.FcntlInt(fd, unix.F_SETFL, flags); err != nil {
+				t.Error(err)
+			}
+		}()
+		deadline := time.Now().Add(15 * time.Second)
+		for len(keys) > 0 {
+			n, err := unix.Write(int(fd), []byte(keys))
+			if n > 0 {
+				keys = keys[n:]
+			}
+			if err != nil && !errors.Is(err, unix.EAGAIN) && !errors.Is(err, unix.EINTR) {
+				t.Fatal(err)
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("owned startup input write did not settle")
+			}
+			if len(keys) > 0 {
+				_, _ = unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLOUT}}, 10)
+			}
+		}
+		if n, err := unix.Poll([]unix.PollFd{{Fd: int32(slave.Fd()), Events: unix.POLLIN}}, 15000); err != nil || n == 0 {
+			t.Fatal("startup input unavailable", err)
+		}
 	}
-	if n, err := unix.Poll([]unix.PollFd{{Fd: int32(slave.Fd()), Events: unix.POLLIN}}, 15000); err != nil || n == 0 {
-		t.Fatal("startup burst unavailable", err)
+	startup := func(last string) error {
+		for range 4 {
+			write(strings.Repeat("q", 240))
+			if _, err := input.read(false); err != nil {
+				return err
+			}
+		}
+		write(strings.Repeat("q", 64) + last)
+		_, err := input.read(false)
+		return err
 	}
-	if _, err := input.read(false); err != nil {
+	if err := startup("d"); err != nil {
 		t.Fatal(err)
 	}
 	for range 18 {
@@ -127,13 +169,7 @@ func TestAttachedInputRestorationAndReadyGate(t *testing.T) {
 			t.Fatal("startup typeahead detached without a fresh ready key", detach, err)
 		}
 	}
-	if _, err := master.Write([]byte(strings.Repeat("q", 1024) + "\x04")); err != nil {
-		t.Fatal(err)
-	}
-	if n, err := unix.Poll([]unix.PollFd{{Fd: int32(slave.Fd()), Events: unix.POLLIN}}, 15000); err != nil || n == 0 {
-		t.Fatal("startup EOF unavailable", err)
-	}
-	if _, err := input.read(false); !errors.Is(err, io.EOF) {
+	if err := startup("\x04"); !errors.Is(err, io.EOF) {
 		t.Fatal("startup queue discard swallowed EOF", err)
 	}
 	for _, tc := range []struct {
@@ -143,12 +179,7 @@ func TestAttachedInputRestorationAndReadyGate(t *testing.T) {
 	}{
 		{"d", false, false, nil}, {"q\r", true, false, nil}, {"d", true, true, nil}, {"\x04", true, false, io.EOF},
 	} {
-		if _, err := master.Write([]byte(tc.keys)); err != nil {
-			t.Fatal(err)
-		}
-		if n, err := unix.Poll([]unix.PollFd{{Fd: int32(slave.Fd()), Events: unix.POLLIN}}, 15000); err != nil || n == 0 {
-			t.Fatal(err)
-		}
+		write(tc.keys)
 		detach, err := input.read(tc.ready)
 		if detach != tc.detach || !errors.Is(err, tc.err) {
 			t.Fatal("key semantics", tc.keys, detach, err)
@@ -156,6 +187,12 @@ func TestAttachedInputRestorationAndReadyGate(t *testing.T) {
 	}
 	if err := input.Close(); err != nil {
 		t.Fatal(err)
+	}
+	// All sent keys have been consumed. A nonconsuming readiness check
+	// settles Darwin's kernel PENDIN reinput after TIOCSETA restores ICANON
+	// (XNU tty.c ttnread); compare the complete state without masking bits.
+	if n, err := unix.Poll([]unix.PollFd{{Fd: int32(slave.Fd()), Events: unix.POLLIN}}, 0); err != nil || n != 0 {
+		t.Fatal("input queue not empty after restoration", n, err)
 	}
 	after, err := term.GetState(int(slave.Fd()))
 	if err != nil || !reflect.DeepEqual(before, after) {

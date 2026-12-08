@@ -53,6 +53,14 @@ func TestReleasedDiagnosticBoundsRedirectedStderr(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = reader.Close(); _ = writer.Close() }()
+	// Prime Darwin's write-history flag before comparing the exact flags.
+	if _, err := writer.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	var prime [1]byte
+	if _, err := reader.Read(prime[:]); err != nil {
+		t.Fatal(err)
+	}
 	fd := writer.Fd()
 	flags, err := unix.FcntlInt(fd, unix.F_GETFL, 0)
 	if err != nil {

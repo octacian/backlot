@@ -39,6 +39,14 @@ func testAttachedSharedTerminal(t *testing.T, binary string) {
 		t.Fatal(err)
 	}
 	fd := int(slave.Fd())
+	// Prime Darwin's write-history flag before comparing the exact flags.
+	if _, err := slave.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	var prime [1]byte
+	if _, err := master.Read(prime[:]); err != nil {
+		t.Fatal(err)
+	}
 	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +56,10 @@ func testAttachedSharedTerminal(t *testing.T, binary string) {
 	command := exec.CommandContext(ctx, binary, "scene", "start", "dev", "--project", h.project, "--state-dir", h.dir, "--stop-grace", "50ms")
 	command.Env = append(os.Environ(), "TERM=xterm", "NO_COLOR=1")
 	command.Stdin, command.Stdout, command.Stderr = slave, slave, slave
-	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true, Ctty: 0}
+	// A shell-launched CLI is not the controlling-session leader. On Darwin
+	// such a leader drains its tty in kernel exit (XNU kern_exit.c ttywait),
+	// even after SIGKILL; that would test kernel drain instead of main output.
+	command.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -59,6 +70,7 @@ func testAttachedSharedTerminal(t *testing.T, binary string) {
 	defer func() {
 		if !waited {
 			cancel()
+			_ = master.Close()
 			select {
 			case <-joined:
 			case <-time.After(15 * time.Second):
@@ -117,8 +129,19 @@ func testAttachedSharedTerminal(t *testing.T, binary string) {
 		blocked = true
 		// Join a broken executable without leaving its writer or native fixture.
 		cancel()
-		result = <-joined
-		waited = true
+		_ = master.Close()
+		select {
+		case result = <-joined:
+			waited = true
+		case <-time.After(15 * time.Second):
+			t.Fatal("cancelled terminal CLI did not join after owned master close")
+		}
+	}
+	// All sent keys have been consumed. A nonconsuming readiness check
+	// settles Darwin's kernel PENDIN reinput after TIOCSETA restores ICANON
+	// (XNU tty.c ttnread); compare the complete state without masking bits.
+	if n, err := unix.Poll([]unix.PollFd{{Fd: int32(fd), Events: unix.POLLIN}}, 0); err != nil || n != 0 {
+		t.Fatal("input queue not empty after restoration", n, err)
 	}
 	after, stateErr := term.GetState(fd)
 	afterFlags, flagErr := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)

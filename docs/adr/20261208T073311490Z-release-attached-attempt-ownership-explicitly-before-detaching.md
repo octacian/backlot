@@ -1,7 +1,7 @@
 ---
 title: "Release attached attempt ownership explicitly before detaching"
 date: 2026-12-08
-status: proposed
+status: accepted
 implementation: not-started
 summary: "Default interactive scene starts to attempt-bound ownership and explicitly release that ownership before leaving runtime running."
 tags: [cli, lifecycle, attachment, api]

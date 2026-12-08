@@ -810,7 +810,7 @@ to the same observed facts; detailed read views may use indented, safe JSON.
 | `secret` | Existing explicitly requested disclosure | Same output |
 | `logs`, `logs --page` | Existing log content/context; page gaps, warnings, completeness and continuation | Same output |
 | `export` | ID/status, publication, independent failures/exits, destination/open path, completeness | Attempt and successful components; omissions remain in the report |
-| `doctor` | Observed health, failed/unknown checks and unavailable paths | Successful checks and present paths |
+| `doctor` | Observed health, failed/unknown checks, native cleanup context and confidence limits (including `ok` observations), unavailable paths | Other successful checks and present paths |
 | `daemon start/status/stop` | Daemon status; existing shutdown progress and completion | API/state/PID; start retains recovery wait progress |
 | `infra start/status` | Scope/readiness, daemon/gateway status, blockers and partial-failure guidance | Detailed gateway/activity observations |
 | `gateway start/restart/status/stop` | Existing compact gateway and trust observations, warnings and trust command | Same output |

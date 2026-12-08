@@ -298,7 +298,8 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 			return err
 		}
 		for _, check := range result.Checks {
-			if !c.Bool("verbose") && check.Status == "ok" {
+			// A successful native observation still carries material confidence limits.
+			if !c.Bool("verbose") && check.Status == "ok" && check.Name != "native_cleanup" {
 				continue
 			}
 			if _, err = fmt.Fprintf(c.Writer, "%s [%s]: %s — %s\n", check.Name, check.Context, check.Status, check.Message); err != nil {

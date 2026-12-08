@@ -218,11 +218,11 @@ func TestConciseDoctorAndLastObservedWarnings(t *testing.T) {
 		var out bytes.Buffer
 		c := verbosityCommand(t, verbose, false, &out, &out)
 		out.Reset()
-		doctor := v1.DoctorResponse{Healthy: false, Checks: []v1.DoctorCheck{{Name: "healthy-check", Status: v1.DoctorOK, Message: "success-detail"}, {Name: "failed-check", Status: v1.DoctorFailed, Message: "repair-action"}}, Paths: []v1.DoctorPath{{Name: "healthy-path", Path: "/present", State: "present"}, {Name: "missing-path", Path: "/missing", State: "missing"}}}
+		doctor := v1.DoctorResponse{Healthy: false, Checks: []v1.DoctorCheck{{Name: "healthy-check", Status: v1.DoctorOK, Message: "success-detail"}, {Name: "failed-check", Status: v1.DoctorFailed, Message: "repair-action"}, {Name: "native_cleanup", Context: "bounded-component", Status: v1.DoctorOK, Message: "Observed empty; unseen descendants may remain"}}, Paths: []v1.DoctorPath{{Name: "healthy-path", Path: "/present", State: "present"}, {Name: "missing-path", Path: "/missing", State: "missing"}}}
 		if err := output(c, doctor, nil); err != nil {
 			t.Fatal(err)
 		}
-		for _, text := range []string{"healthy=false", "failed-check", "repair-action", "missing-path"} {
+		for _, text := range []string{"healthy=false", "failed-check", "repair-action", "missing-path", "native_cleanup", "bounded-component", "Observed empty; unseen descendants may remain"} {
 			if !strings.Contains(out.String(), text) {
 				t.Fatal(text, out.String())
 			}

@@ -134,6 +134,7 @@ func setupOutput(c *urfave.Command, result v1.ProjectSetupResponse) error {
 			return err
 		}
 	}
+	rows := [][]humanSpan{}
 	for _, input := range result.Inputs {
 		if !c.Bool("verbose") && input.Configured && input.RevealedValue == nil {
 			continue
@@ -142,26 +143,25 @@ func setupOutput(c *urfave.Command, result v1.ProjectSetupResponse) error {
 		if input.Configured {
 			status = "configured"
 		}
-		if _, err := humanPrintf(c.Writer, "  input %s: %s", hLabel(input.Name), status); err != nil {
-			return err
-		}
+		value := ""
 		if input.RevealedValue != nil {
-			if _, err := humanPrintf(c.Writer, " = %s", *input.RevealedValue); err != nil {
-				return err
-			}
+			value = *input.RevealedValue
 		}
-		if _, err := humanPrintln(c.Writer); err != nil {
+		rows = append(rows, []humanSpan{hLabel(input.Name), plain(status), plain(value)})
+	}
+	if len(rows) > 0 || len(result.Inputs) == 0 {
+		if err := summaryTable(c.Writer, []string{"Input", "State", "Explicitly revealed value"}, rows); err != nil {
 			return err
 		}
 	}
-	for _, tool := range result.Tools {
-		if !c.Bool("verbose") {
-			continue
+	if c.Bool("verbose") {
+		rows = nil
+		for _, tool := range result.Tools {
+			rows = append(rows, []humanSpan{hLabel(tool.Name), plain(tool.Executable)})
 		}
-		if _, err := humanPrintf(c.Writer, "  tool %s: %s\n", hLabel(tool.Name), tool.Executable); err != nil {
-			return err
-		}
+		return summaryTable(c.Writer, []string{"Tool", "Executable"}, rows)
 	}
+
 	return nil
 }
 

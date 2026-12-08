@@ -20,12 +20,12 @@ func TestGatewayTrustArgumentsAndPartialOutput(t *testing.T) {
 			t.Fatal(args, err, out.String())
 		}
 	}
-	r := v1.GatewayTrustResult{Retained: []v1.TrustReceiptSummary{{Fingerprint: "unfinished-root", Phase: "partial"}, {Fingerprint: "completed-root", Phase: "installed"}}, Action: "install", Outcome: "partial", CA: v1.GatewayCA{Fingerprint: "exact-root", StateDirectory: "/known-state"}, Host: v1.TrustObservation{Status: "unknown", Store: "selected-domain"}, Effective: v1.TrustObservation{Status: "unknown", Message: "native standalone root acceptance unavailable"}, Entry: "external-preserved", Warnings: []string{"known and unknown consumer impact"}, Error: &v1.PlanError{Code: "gateway_trust", Message: "stock effect incomplete"}}
+	r := v1.GatewayTrustResult{Retained: []v1.TrustReceiptSummary{{Fingerprint: "unfinished-root", Phase: "partial", Sources: []string{"/retained-state"}}, {Fingerprint: "completed-root", Phase: "installed"}}, Action: "install", Outcome: "partial", CA: v1.GatewayCA{Fingerprint: "exact-root", StateDirectory: "/known-state"}, Host: v1.TrustObservation{Status: "unknown", Store: "selected-domain"}, Effective: v1.TrustObservation{Status: "unknown", Message: "native standalone root acceptance unavailable"}, Entry: "external-preserved", Warnings: []string{"known and unknown consumer impact"}, Error: &v1.PlanError{Code: "gateway_trust", Message: "stock effect incomplete"}}
 	var text bytes.Buffer
 	if err := gatewayTrustOutput(&text, r, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"exact-root", "partial", "unknown", "external-preserved", "known and unknown consumer impact", "stock effect incomplete", "native standalone root acceptance unavailable", "unfinished-root"} {
+	for _, want := range []string{"exact-root", "partial", "unknown", "external-preserved", "known and unknown consumer impact", "stock effect incomplete", "native standalone root acceptance unavailable", "unfinished-root", "  - /retained-state", "observations, not enrollment"} {
 		if !strings.Contains(text.String(), want) {
 			t.Fatal(want, text.String())
 		}

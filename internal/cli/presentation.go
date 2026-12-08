@@ -60,20 +60,26 @@ func (w humanWriter) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// terminalWidth returns zero when the destination has no usable terminal width.
+// Color forcing never grants a pipe or dumb terminal layout capabilities.
 func terminalWidth(w io.Writer) int {
-	if l, ok := w.(lifecycleWriter); ok {
-		w = l.writer
+	if os.Getenv("TERM") == "dumb" {
+		return 0
 	}
-	if h, ok := w.(humanWriter); ok {
-		w = h.writer
+	switch v := w.(type) {
+	case lifecycleWriter:
+		return terminalWidth(v.writer)
+	case humanWriter:
+		return terminalWidth(v.writer)
 	}
-	if f, ok := w.(interface{ Fd() uintptr }); ok {
+	if f, ok := w.(interface{ Fd() uintptr }); ok && term.IsTerminal(int(f.Fd())) {
 		width, _, err := term.GetSize(int(f.Fd()))
-		if err == nil {
+		if err == nil && width > 0 {
 			return width
 		}
 	}
-	return 80
+	return 0
 }
 func humanOutputWriter(c *urfave.Command, w io.Writer) io.Writer {
 	if l, ok := w.(lifecycleWriter); ok {
@@ -108,10 +114,19 @@ func cellWidth(s string) int {
 	return width
 }
 
-// summaryTable falls back to labelled rows rather than cutting identities or failures.
+// summaryTable samples the destination once for each finite unit or stream event.
 func summaryTable(w io.Writer, headers []string, rows [][]humanSpan) error {
+	_, err := writeHuman(w, layoutTable(humanColor(w), terminalWidth(w), headers, rows))
+	return err
+}
+
+// layoutTable preserves complete fields, choosing labelled records if they cannot
+// all fit. The conservative cell budget can stack early, never truncate text.
+func layoutTable(color bool, width int, headers []string, rows [][]humanSpan) string {
+	if len(rows) == 0 {
+		return formatHuman(color, "  %s: none.\n", hLabel(headers[0]))
+	}
 	widths := make([]int, len(headers))
-	total := 0
 	for i, h := range headers {
 		widths[i] = cellWidth(h)
 	}
@@ -120,37 +135,89 @@ func summaryTable(w io.Writer, headers []string, rows [][]humanSpan) error {
 			widths[i] = max(widths[i], cellWidth(s.Text))
 		}
 	}
+	total := max(0, len(headers)-1) * 2
 	for _, n := range widths {
-		total += n + 2
+		total += n
 	}
-	if total > terminalWidth(w) {
-		for _, row := range rows {
-			for i, s := range row {
-				if _, err := humanPrintf(w, "%s: %s\n", hLabel(headers[i]), s); err != nil {
-					return err
-				}
+	var b strings.Builder
+	if width <= 0 || total > width {
+		for n, row := range rows {
+			if n > 0 {
+				b.WriteByte('\n')
 			}
-			if _, err := humanPrintln(w); err != nil {
-				return err
+			for i, s := range row {
+				b.WriteString(formatHuman(color, "  %s: %s\n", hLabel(headers[i]), s))
 			}
 		}
-		return nil
+		return b.String()
 	}
 	heading := make([]humanSpan, len(headers))
-	for i, text := range headers {
-		heading[i] = hLabel(text)
+	for i, h := range headers {
+		heading[i] = hLabel(h)
 	}
 	for _, row := range append([][]humanSpan{heading}, rows...) {
 		for i, s := range row {
-			if _, err := humanPrintf(w, "%s%s", s, strings.Repeat(" ", widths[i]-cellWidth(s.Text)+2)); err != nil {
-				return err
+			b.WriteString(formatHuman(color, "%s", s))
+			if i+1 < len(row) {
+				b.WriteString(strings.Repeat(" ", widths[i]-cellWidth(s.Text)+2))
 			}
 		}
-		if _, err := humanPrintln(w); err != nil {
-			return err
-		}
+		b.WriteByte('\n')
 	}
-	return nil
+	return b.String()
+}
+
+type humanField struct {
+	label string
+	value humanSpan
+}
+
+func humanFields(w io.Writer, fields ...humanField) error {
+	_, err := writeHuman(w, layoutFields(humanColor(w), fields))
+	return err
+}
+
+func layoutFields(color bool, fields []humanField) string {
+	var b strings.Builder
+	for _, field := range fields {
+		b.WriteString(formatHuman(color, "  %s: %s\n", hLabel(field.label), field.value))
+	}
+	return b.String()
+}
+
+func humanList(w io.Writer, label string, items []string) error {
+	_, err := writeHuman(w, layoutList(humanColor(w), label, items))
+	return err
+}
+
+func layoutList(color bool, label string, items []string) string {
+	var b strings.Builder
+	b.WriteString(formatHuman(color, "%s:\n", hLabel(label)))
+	if len(items) == 0 {
+		b.WriteString("  None.\n")
+	}
+	for _, item := range items {
+		b.WriteString(formatHuman(color, "  - %s\n", item))
+	}
+	return b.String()
+}
+
+// humanBlock accepts separate logical lines, not embedded application newlines.
+func humanBlock(w io.Writer, label humanSpan, lines ...humanSpan) error {
+	_, err := writeHuman(w, layoutBlock(humanColor(w), label, lines))
+	return err
+}
+
+func layoutBlock(color bool, label humanSpan, lines []humanSpan) string {
+	var b strings.Builder
+	b.WriteString(formatHuman(color, "%s:\n", label))
+	if len(lines) == 0 {
+		b.WriteString("  None.\n")
+	}
+	for _, line := range lines {
+		b.WriteString(formatHuman(color, "  %s\n", line))
+	}
+	return b.String()
 }
 
 func sceneCompletion(_ context.Context, c *urfave.Command) {

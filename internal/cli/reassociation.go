@@ -147,21 +147,15 @@ func projectIdentityCommand(name string) *urfave.Command {
 		if _, err = humanPrintf(c.Writer, "%s reviewed %s; daemon runtime %s; association %s; recorded %s; generation %s; state %s\n", hLabel("Private registry:"), response.Private.OperationRoot, response.Private.RuntimeRoot, hStatus(response.Private.Association), response.Private.RecordedAssociation, response.Private.GenerationPath, hStatus(response.Private.State)); err != nil {
 			return err
 		}
-		for _, line := range response.Changes {
-			if _, err = humanPrintln(c.Writer, hLabel("Change:"), line); err != nil {
+		for _, group := range []struct {
+			label string
+			items []string
+		}{{"Changes", response.Changes}, {"Preserved", response.Preserved}, {"Blocked", response.Blockers}} {
+			if err := humanList(c.Writer, group.label, group.items); err != nil {
 				return err
 			}
 		}
-		for _, line := range response.Preserved {
-			if _, err = humanPrintln(c.Writer, hLabel("Preserved:"), line); err != nil {
-				return err
-			}
-		}
-		for _, line := range response.Blockers {
-			if _, err = humanPrintln(c.Writer, hLabel("Blocked:"), line); err != nil {
-				return err
-			}
-		}
+
 		_, err = humanPrintf(c.Writer, "%s %s\n%s %t\n", hLabel("Preview:"), hID(response.Preview), hLabel("Applied:"), response.Applied)
 		return err
 	}}

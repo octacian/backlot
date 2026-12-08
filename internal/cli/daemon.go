@@ -78,26 +78,31 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 	case v1.GatewayTrustResult:
 		return gatewayTrustOutput(c.Writer, result, c.Bool("verbose"))
 	case v1.SharedResponse:
+		rows := [][]humanSpan{}
 		for _, service := range result.Services {
-			if _, err = humanPrintf(c.Writer, "%s %s (%s/%s): %s\n%s %d; pending releases: %d\n", hLabel("Shared"), hID(service.ID), hID(service.ProjectID), service.Name, hStatus(service.Status), hLabel("Allocations:"), service.Allocations, service.PendingReleases); err != nil {
-				return err
-			}
+			rows = append(rows, []humanSpan{hID(service.ID), hID(service.ProjectID), plain(service.Name), hStatus(service.Status), plain(service.Allocations), plain(service.PendingReleases)})
+		}
+		if err := summaryTable(c.Writer, []string{"Shared ID", "Project", "Name", "Status", "Allocations", "Pending releases"}, rows); err != nil {
+			return err
+		}
+		for _, service := range result.Services {
+			fields := []humanField{}
 			if service.Retired {
-				if _, err = humanPrintf(c.Writer, "%s true; cleanup pending: %t\n", hLabel("Retired:"), service.CleanupPending); err != nil {
-					return err
-				}
-			}
-			if transition := service.LastTransition; c.Bool("verbose") && transition != nil {
-				if _, err = humanPrintf(c.Writer, "%s %s -> %s (%s at %s)\n", hLabel("Transition:"), transition.From, transition.To, transition.Cause, transition.At); err != nil {
-					return err
-				}
+				fields = append(fields, humanField{"Retired", plain(true)}, humanField{"Cleanup pending", plain(service.CleanupPending)})
 			}
 			if service.Failure != "" {
-				if _, err = humanPrintln(c.Writer, hFailure("Failure:"), hFailure(service.Failure)); err != nil {
+				fields = append(fields, humanField{"Failure", hFailure(service.Failure)})
+			}
+			if t := service.LastTransition; c.Bool("verbose") && t != nil {
+				fields = append(fields, humanField{"Transition from", hStatus(t.From)}, humanField{"Transition to", hStatus(t.To)}, humanField{"Cause", plain(t.Cause)}, humanField{"At", plain(t.At)})
+			}
+			if len(fields) > 0 {
+				if err := humanFields(c.Writer, append([]humanField{{"Shared ID", hID(service.ID)}}, fields...)...); err != nil {
 					return err
 				}
 			}
 		}
+
 	case v1.DaemonStatusResponse:
 		if c.Bool("verbose") {
 			_, err = humanPrintf(c.Writer, "%s %s (API %s, state %d, PID %d)\n", hLabel("Daemon"), hStatus(result.Status), result.APIVersion, result.StateVersion, result.PID)
@@ -286,26 +291,33 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 			_, err = humanPrintf(c.Writer, "Continue with --after %s\n", result.NextAfterID)
 		}
 	case v1.DoctorResponse:
+		rows := [][]humanSpan{}
 		for _, path := range result.Paths {
 			if !c.Bool("verbose") && path.State == "present" {
 				continue
 			}
-			if _, err = humanPrintf(c.Writer, "%s: %q (%s)\n", hLabel(path.Name), path.Path, hStatus(path.State)); err != nil {
+			rows = append(rows, []humanSpan{hLabel(path.Name), plain(path.Path), hStatus(path.State)})
+		}
+		if len(rows) > 0 {
+			if err := summaryTable(c.Writer, []string{"Path name", "Path", "State"}, rows); err != nil {
 				return err
 			}
 		}
-		if _, err = humanPrintf(c.Writer, "%s healthy=%t; %d checks observed\n", hLabel("Doctor:"), result.Healthy, len(result.Checks)); err != nil {
+		if _, err := humanPrintf(c.Writer, "%s healthy=%t; %d checks observed\n", hLabel("Doctor:"), result.Healthy, len(result.Checks)); err != nil {
 			return err
 		}
+		rows = nil
 		for _, check := range result.Checks {
-			// A successful native observation still carries material confidence limits.
+			// Successful native observations still carry material confidence limits.
 			if !c.Bool("verbose") && check.Status == "ok" && check.Name != "native_cleanup" {
 				continue
 			}
-			if _, err = humanPrintf(c.Writer, "%s [%s]: %s \u2014 %s\n", hLabel(check.Name), check.Context, hStatus(check.Status), check.Message); err != nil {
-				break
-			}
+			rows = append(rows, []humanSpan{hLabel(check.Name), plain(check.Context), hStatus(check.Status), plain(check.Message)})
 		}
+		if len(rows) > 0 || len(result.Checks) == 0 {
+			return summaryTable(c.Writer, []string{"Check", "Context", "Status", "Message"}, rows)
+		}
+
 	}
 	return err
 }

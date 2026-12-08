@@ -378,12 +378,12 @@ func writeLogRecord(c *urfave.Command, record v1.LogRecord) error {
 		}
 		payload = fmt.Sprintf("[binary %d bytes; base64 %s]", len(data), record.Data)
 	}
+	var rendered strings.Builder
 	for _, line := range strings.Split(strings.TrimSuffix(payload, "\n"), "\n") {
-		if _, err := humanPrintf(c.Writer, "%s %s %s %s/%s: %s\n", record.Time, hID(record.InstanceID), hID(record.Attempt), hLabel(record.Component), record.Stream, line); err != nil {
-			return err
-		}
+		rendered.WriteString(formatHuman(humanColor(c.Writer), "%s %s %s %s/%s:\n  %s\n", record.Time, hID(record.InstanceID), hID(record.Attempt), hLabel(record.Component), record.Stream, line))
 	}
-	return nil
+	_, err := writeHuman(c.Writer, rendered.String())
+	return err
 }
 
 func nativeSurvivorFlag() *urfave.BoolFlag {

@@ -828,14 +828,22 @@ status and failure labels remain readable without it. JSON/NDJSON never receives
 human styling or observed-state progress. Progress reports sampled state changes
 on stderr without claiming that every transition was observed.
 
-Instance lists and component outcomes use aligned columns when they fit and
-labelled rows otherwise. Full IDs and material failure details remain visible;
-additional paths are available with `--verbose`. Long individual values may wrap at the terminal edge. Human text escapes control
-characters. Human logs repeat timestamp/instance/attempt/component/stream context
-on every chunk line and show binary chunks as byte counts and base64. Chunk
-boundaries are not application line boundaries. Structured log bytes are unchanged.
-Raw schemas, license bytes, MCP protocol and the private setup editor retain their
-own output contracts.
+Structured human results use tables for comparable records, ASCII bullet lists
+for sets, and indented blocks for configuration, commands and log payloads.
+Tables use complete cells and two spaces between columns when they fit the
+actual terminal width; narrow, dumb, nonterminal and unknown-width destinations
+use plain labelled records. Empty collections are explicit. No IDs, URLs,
+commands or failure details are truncated, and no columns are dropped to fit.
+The concise/verbose field choices above still apply. Long individual values may
+wrap at the terminal edge. Each new table or appended event uses the current
+width; append-only output does not repaint earlier output after resizing.
+
+Human text escapes control characters. Human logs repeat
+timestamp/instance/attempt/component/stream context for every indented payload
+line and show binary chunks as byte counts and base64. Chunk boundaries are not
+application line boundaries. Structured log bytes are unchanged. Raw schemas,
+license bytes, completion scripts, MCP protocol and the private setup editor
+retain their own output contracts; help remains framework-owned.
 
 Generate the built-in completion script with `backlot completion bash` (also
 `zsh`, `fish`, `pwsh`); see `backlot completion --help` for installation.

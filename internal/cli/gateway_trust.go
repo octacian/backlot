@@ -151,7 +151,10 @@ func gatewayTrustOutput(w io.Writer, r v1.GatewayTrustResult, verbose bool) erro
 		if !verbose && receipt.Phase != "partial" && receipt.Phase != "intent" {
 			continue
 		}
-		if _, err := humanPrintf(w, "%s %s: %s, owned effects: %t; sources: %v\n", hLabel("Retained"), hID(receipt.Fingerprint), hStatus(receipt.Phase), receipt.OwnedEffects, receipt.Sources); err != nil {
+		if _, err := humanPrintf(w, "%s %s: %s, owned effects: %t\n", hLabel("Retained"), hID(receipt.Fingerprint), hStatus(receipt.Phase), receipt.OwnedEffects); err != nil {
+			return err
+		}
+		if err := humanList(w, "Recorded sources (observations, not enrollment)", receipt.Sources); err != nil {
 			return err
 		}
 	}

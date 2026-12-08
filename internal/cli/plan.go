@@ -21,11 +21,14 @@ func planCommand() *urfave.Command {
 		if _, err := humanPrintf(c.Writer, "%s %s/%s (%s)\nNo work executed; allocation values remain symbolic and secrets are redacted.\n", hLabel("Plan"), result.Project, result.Scene, result.Lifetime); err != nil {
 			return err
 		}
+		rows := [][]humanSpan{}
 		for _, component := range result.Components {
-			if _, err := humanPrintf(c.Writer, "  %s: %s %s\n", hLabel(component.Name), component.Runtime, component.Kind); err != nil {
-				return err
-			}
+			rows = append(rows, []humanSpan{hLabel(component.Name), plain(component.Runtime), plain(component.Kind)})
 		}
+		if err := summaryTable(c.Writer, []string{"Component", "Runtime", "Kind"}, rows); err != nil {
+			return err
+		}
+
 		if !c.Bool("verbose") {
 			return nil
 		}

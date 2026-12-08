@@ -2,14 +2,14 @@
 title: "Allow deferred project binding for manifest-free MCP sessions"
 date: 2026-12-08
 status: accepted
-implementation: in-progress
+implementation: implemented
 summary: "Admit manifest-free MCP sessions and discover on requests until permanently binding to one project."
 tags: [mcp, api, lifecycle, identity]
 supersedes: [/docs/adr/20261202T013724177Z-route-project-mcp-tools-through-checkout-bound-sessions.md]
 superseded_by: []
 related: []
 tracking: [https://github.com/octacian/backlot/issues/205]
-implemented_by: []
+implemented_by: [https://github.com/octacian/backlot/pull/216]
 ---
 
 # Allow deferred project binding for manifest-free MCP sessions

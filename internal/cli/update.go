@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -31,19 +30,16 @@ func diagnosticVersion(ctx context.Context, version v1.VersionResponse) v1.Versi
 }
 
 func versionDetails(w io.Writer, version v1.VersionResponse, verbose bool) error {
+	fields := []humanField{}
 	if version.Release != nil {
 		latest := version.Release.Latest
 		if latest == "" {
 			latest = "unknown"
 		}
-		if _, err := fmt.Fprintf(w, "latest: %s (%s)\n", latest, version.Release.Status); err != nil {
-			return err
-		}
+		fields = append(fields, humanField{"latest", plain(latest + " (" + version.Release.Status + ")")})
 	}
 	if verbose && version.Release != nil && version.Release.CheckedAt != "" {
-		if _, err := fmt.Fprintf(w, "release checked: %s\n", version.Release.CheckedAt); err != nil {
-			return err
-		}
+		fields = append(fields, humanField{"release checked", plain(version.Release.CheckedAt)})
 	}
 	if version.Installation != nil {
 		detail := version.Installation.Method
@@ -53,10 +49,12 @@ func versionDetails(w io.Writer, version v1.VersionResponse, verbose bool) error
 		if version.Installation.Reason != "" {
 			detail += "; " + version.Installation.Reason
 		}
-		_, err := fmt.Fprintf(w, "installation: %s\n", detail)
-		return err
+		fields = append(fields, humanField{"installation", plain(detail)})
 	}
-	return nil
+	if len(fields) == 0 {
+		return nil
+	}
+	return humanFields(w, fields...)
 }
 
 // configureReleaseNotices adds cache-only observation after ordinary human actions.

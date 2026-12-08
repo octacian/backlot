@@ -391,9 +391,50 @@ func TestReleaseObservationsRespectVerbosity(t *testing.T) {
 func TestVerboseVersionIncludesCallerObservations(t *testing.T) {
 	t.Setenv("BACKLOT_NO_UPDATE_CHECK", "1")
 	var out bytes.Buffer
-	err := NewCommand(v1.VersionResponse{Version: "v0.3.0", APIVersion: v1.Version}, &out, &out).Run(context.Background(), []string{"backlot", "version", "--verbose"})
-	var result v1.VersionResponse
-	if err != nil || json.Unmarshal(out.Bytes(), &result) != nil || result.Release == nil || result.Release.Status != "disabled" || result.Installation == nil {
-		t.Fatal("verbose version lost caller observations", err, out.String())
+	identity := v1.VersionResponse{Version: "v0.3.0", APIVersion: v1.Version, Commit: "full-source-commit", BuildTime: "source-build-time"}
+	err := NewCommand(identity, &out, &out).Run(context.Background(), []string{"backlot", "version", "--verbose"})
+	if err != nil {
+		t.Fatal(err, out.String())
+	}
+	for _, fact := range []string{"Version: v0.3.0", "API: v1", "State version:", "full-source-commit", "source-build-time", "latest: unknown (disabled)", "installation: unknown"} {
+		if !strings.Contains(out.String(), fact) {
+			t.Fatal("verbose version lost caller fact", fact, out.String())
+		}
+	}
+}
+
+func TestDoctorReleaseLayoutsPreserveFactsAndMachineBytes(t *testing.T) {
+	identity := v1.VersionResponse{Version: "v0.3.0", Release: &v1.ReleaseObservation{Latest: "v1.0.0", Status: "stale", CheckedAt: "2026-12-01T00:00:00Z"}, Installation: &v1.InstallationObservation{Method: "unknown", Path: "/safe/install/location", Reason: "manual\nmatching-binary upgrade"}}
+	response := v1.DoctorResponse{APIVersion: v1.Version, Healthy: true, Executable: &identity, Paths: []v1.DoctorPath{{Name: "manifest", Path: "/complete/project/path", State: "missing"}}, Checks: []v1.DoctorCheck{{Name: "native_cleanup", Status: v1.DoctorOK, Context: "native", Message: "best effort; cleanup confidence unknown"}}}
+	for _, verbose := range []bool{false, true} {
+		for _, machine := range []bool{false, true} {
+			var out bytes.Buffer
+			command := &urfave.Command{Name: "doctor", Writer: &out, Flags: []urfave.Flag{&urfave.BoolFlag{Name: "json"}, &urfave.BoolFlag{Name: "verbose"}}, Action: func(_ context.Context, c *urfave.Command) error { return output(c, response, nil) }}
+			args := []string{"doctor"}
+			if verbose {
+				args = append(args, "--verbose")
+			}
+			if machine {
+				args = append(args, "--json")
+			}
+			if err := command.Run(context.Background(), args); err != nil {
+				t.Fatal(err, out.String())
+			}
+			if machine {
+				expected, err := json.Marshal(response)
+				if err != nil || !bytes.Equal(out.Bytes(), append(expected, '\n')) {
+					t.Fatal("doctor machine bytes changed", err, out.String())
+				}
+				continue
+			}
+			for _, fact := range []string{"caller: backlot v0.3.0", "latest: v1.0.0 (stale)", `manual\nmatching-binary upgrade`, "/complete/project/path", "missing", "native_cleanup", "best effort; cleanup confidence unknown"} {
+				if !strings.Contains(out.String(), fact) {
+					t.Fatal("doctor lost complete field", fact, out.String())
+				}
+			}
+			if strings.Contains(out.String(), identity.Installation.Path) != verbose || strings.Contains(out.String(), identity.Release.CheckedAt) != verbose || strings.Contains(out.String(), "\nmatching-binary upgrade") {
+				t.Fatal("doctor disclosure or field boundary changed", out.String())
+			}
+		}
 	}
 }

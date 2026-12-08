@@ -292,7 +292,7 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 		}
 	case v1.DoctorResponse:
 		if result.Executable != nil {
-			if _, err := fmt.Fprintf(c.Writer, "caller: backlot %s\n", result.Executable.Version); err != nil {
+			if err := humanFields(c.Writer, humanField{"caller", plain("backlot " + result.Executable.Version)}); err != nil {
 				return err
 			}
 			if err := versionDetails(c.Writer, *result.Executable, c.Bool("verbose")); err != nil {

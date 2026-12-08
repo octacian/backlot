@@ -16,7 +16,10 @@ func conciseDiscovery(c *urfave.Command, value any) (bool, error) {
 	w := humanOutputWriter(c, c.Writer)
 	switch r := value.(type) {
 	case v1.VersionResponse:
-		return true, humanFields(w, humanField{"Version", plain(r.Version)}, humanField{"API", plain(r.APIVersion)}, humanField{"State version", plain(r.StateVersion)}, humanField{"Commit", hID(r.Commit)}, humanField{"Build time", plain(r.BuildTime)})
+		if err := humanFields(w, humanField{"Version", plain(r.Version)}, humanField{"API", plain(r.APIVersion)}, humanField{"State version", plain(r.StateVersion)}, humanField{"Commit", hID(r.Commit)}, humanField{"Build time", plain(r.BuildTime)}); err != nil {
+			return true, err
+		}
+		return true, versionDetails(w, r, c.Bool("verbose"))
 	case v1.SceneDescriptionResponse:
 		return true, sceneDescriptionOutput(c, r)
 	case v1.ConfigurationResponse:

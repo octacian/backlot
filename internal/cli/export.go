@@ -56,19 +56,24 @@ func exportCommand() *urfave.Command {
 					return output(c, nil, err)
 				}
 				operationErr := err
-				if _, err := fmt.Fprintf(c.Writer, "Export instance %s, attempt %s: %s\n", response.Result.InstanceID, response.Result.Attempt, response.Result.Status); err != nil {
+				if _, err := fmt.Fprintf(c.Writer, "Export instance %s: %s; published=%t\n", response.Result.InstanceID, response.Result.Status, response.Published); err != nil {
 					return err
 				}
-				if err := outcomeOutput(c.Writer, response.Result.TerminalExitCode, response.Result.Components, response.Result.Failure, response.Result.CollectionFailure, response.Result.CleanupFailure); err != nil {
-					return err
+				if c.Bool("verbose") {
+					if _, err := fmt.Fprintln(c.Writer, "Attempt:", response.Result.Attempt); err != nil {
+						return err
+					}
 				}
-				if operationErr != nil {
-					return operationErr
+				if err := outcomeOutput(c.Writer, response.Result.TerminalExitCode, visibleComponents(response.Result.Components, c.Bool("verbose")), response.Result.Failure, response.Result.CollectionFailure, response.Result.CleanupFailure); err != nil {
+					return err
 				}
 				for _, warning := range response.Result.NativeOwnershipWarnings {
 					if _, err := fmt.Fprintln(c.ErrWriter, "Warning:", warning.Message); err != nil {
 						return err
 					}
+				}
+				if operationErr != nil {
+					return operationErr
 				}
 				_, err = fmt.Fprintf(c.Writer, "Exported %s\nOpen %s\nEvidence complete: %t\n", response.Output, filepath.Join(response.Output, response.HTML), response.Complete)
 				return err

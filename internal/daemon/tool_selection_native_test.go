@@ -40,7 +40,7 @@ func TestToolSelectionNativeCLI(t *testing.T) {
 		}
 		return out
 	}
-	out := cli("plan", "test", "--project", h.project)
+	out := cli("--verbose", "plan", "test", "--project", h.project)
 	if !strings.Contains(string(out), "caller/offline selection") || !strings.Contains(string(out), filepath.Join(b, "bl-tool")) {
 		t.Fatal("caller path not shown")
 	}
@@ -111,7 +111,7 @@ func TestToolSelectionNativeCLI(t *testing.T) {
 		t.Fatal("restart lost recorded selection", err)
 	}
 	assertLogs(first.Instance.ID, "fixture-A")
-	out = cli("inspect", "--state-dir", h.dir, first.Instance.ID)
+	out = cli("--verbose", "inspect", "--state-dir", h.dir, first.Instance.ID)
 	if !bytes.Contains(out, []byte("recorded selection")) || !bytes.Contains(out, []byte(filepath.Join(a, "bl-tool"))) {
 		t.Fatal("human inspection lost recorded path")
 	}

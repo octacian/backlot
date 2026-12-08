@@ -21,6 +21,9 @@ func diagnosisOutput(c *urfave.Command, r v1.DiagnosisResponse) error {
 				return err
 			}
 			for _, fact := range candidate.Facts {
+				if !c.Bool("verbose") {
+					continue
+				}
 				if _, err := fmt.Fprintln(w, "  "+fact); err != nil {
 					return err
 				}

@@ -177,6 +177,10 @@ func observedProgress(c *urfave.Command, instance v1.Instance, previous *string)
 		return nil
 	}
 	*previous = state
+	if !c.Bool("verbose") {
+		_, err := fmt.Fprintf(humanOutputWriter(c, c.ErrWriter), "Observed %s: %s\n", instance.ID, state)
+		return err
+	}
 	_, err := fmt.Fprintf(humanOutputWriter(c, c.ErrWriter), "Observed %s: %s (attempt %s)\n", instance.ID, state, startupAttempt(instance))
 	return err
 }

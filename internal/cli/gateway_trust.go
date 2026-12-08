@@ -134,7 +134,7 @@ func gatewayTrustCommand() *urfave.Command {
 	return &urfave.Command{Name: "trust", Usage: "Explicit foreground OS or selected Linux browser NSS trust", Commands: children}
 }
 
-func gatewayTrustOutput(w io.Writer, r v1.GatewayTrustResult) error {
+func gatewayTrustOutput(w io.Writer, r v1.GatewayTrustResult, verbose bool) error {
 	if r.Browser != nil {
 		if _, err := fmt.Fprintf(w, "Browser NSS trust: %s (%s)\n%s\n", r.Browser.Status, r.Browser.Store, r.Browser.Message); err != nil {
 			return err
@@ -149,6 +149,9 @@ func gatewayTrustOutput(w io.Writer, r v1.GatewayTrustResult) error {
 		}
 	}
 	for _, receipt := range r.Retained {
+		if !verbose && receipt.Phase != "partial" && receipt.Phase != "intent" {
+			continue
+		}
 		if _, err := fmt.Fprintf(w, "Retained %s: %s, owned effects: %t; sources: %v\n", receipt.Fingerprint, receipt.Phase, receipt.OwnedEffects, receipt.Sources); err != nil {
 			return err
 		}

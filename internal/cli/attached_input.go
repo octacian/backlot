@@ -70,25 +70,32 @@ func newAttachedInput() (*attachedInput, error) {
 func (r *attachedInput) read(ready bool) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed {
-		return false, nil
-	}
-	poll := []unix.PollFd{{Fd: int32(r.fd), Events: unix.POLLIN}}
-	_, err := unix.Poll(poll, 0)
-	if err == unix.EINTR {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	if poll[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
-		return false, io.EOF
-	}
-	if poll[0].Revents&unix.POLLIN == 0 {
-		return false, nil
+	if !ready {
+		// Readiness may enable a control only after the whole queued startup
+		// burst is gone. Bound work even under a continuous input producer;
+		// failure to quiesce ends attachment as input failure, never detachment.
+		var data [4096]byte
+		for range 16 {
+			n, err := r.readLocked(data[:])
+			if err == unix.EINTR || err == unix.EAGAIN {
+				continue
+			}
+			if err != nil {
+				return false, err
+			}
+			if n == 0 {
+				return false, nil
+			}
+			for _, key := range data[:n] {
+				if key == 4 {
+					return false, io.EOF
+				}
+			}
+		}
+		return false, fmt.Errorf("attached startup input did not settle before readiness")
 	}
 	var data [64]byte
-	n, err := unix.Read(r.fd, data[:])
+	n, err := r.readLocked(data[:])
 	if err == unix.EINTR || err == unix.EAGAIN {
 		return false, nil
 	}
@@ -99,11 +106,31 @@ func (r *attachedInput) read(ready bool) (bool, error) {
 		if key == 4 {
 			return false, io.EOF
 		}
-		if key == 'd' && ready {
+		if key == 'd' {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// readLocked distinguishes an empty queue from hangup/error and consumes no
+// more than the caller's buffer. Input mode makes the read itself nonblocking.
+func (r *attachedInput) readLocked(data []byte) (int, error) {
+	if r.closed {
+		return 0, nil
+	}
+	poll := []unix.PollFd{{Fd: int32(r.fd), Events: unix.POLLIN}}
+	_, err := unix.Poll(poll, 0)
+	if err != nil {
+		return 0, err
+	}
+	if poll[0].Revents&(unix.POLLHUP|unix.POLLERR|unix.POLLNVAL) != 0 {
+		return 0, io.EOF
+	}
+	if poll[0].Revents&unix.POLLIN == 0 {
+		return 0, nil
+	}
+	return unix.Read(r.fd, data)
 }
 
 // Close restores stdin mode after any in-flight bounded read has finished.

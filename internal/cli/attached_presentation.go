@@ -356,6 +356,24 @@ func (p *attachedPresentation) Close() error {
 	return err
 }
 
+// finalSummary runs after input/screen restoration and worker settlement. Even
+// append-only split-stream output borrows the same owner's bounded terminal sink.
+func (p *attachedPresentation) finalSummary(text string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.sink == nil {
+		out := terminalFile(p.command.Writer)
+		if out == nil {
+			_, err := writeHuman(p.command.Writer, text)
+			return err
+		}
+		p.sink = out
+		defer func() { p.sink = nil }()
+	}
+	p.immediate = true
+	return p.raw(text)
+}
+
 // notice is used by the outer observer, which must remain able to escape blocked
 // worker output. A busy terminal cannot accept another cursor writer.
 func (p *attachedPresentation) notice(message string) {

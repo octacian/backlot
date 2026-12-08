@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	v1 "github.com/octacian/backlot/api/v1"
@@ -109,6 +110,31 @@ func TestAttachedInputRestorationAndReadyGate(t *testing.T) {
 	mode, err := unix.IoctlGetTermios(int(slave.Fd()), attachedGetTermios)
 	if err != nil || mode.Lflag&unix.ISIG == 0 || mode.Lflag&(unix.ICANON|unix.ECHO) != 0 {
 		t.Fatal("input swallowed signals or requires Enter", err)
+	}
+	// A single startup burst must not become a future ready-only control after
+	// merely discarding its first chunk. Reproduce the reviewer's exact burst.
+	if _, err := master.Write([]byte(strings.Repeat("q", 1024) + "d")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := unix.Poll([]unix.PollFd{{Fd: int32(slave.Fd()), Events: unix.POLLIN}}, 15000); err != nil || n == 0 {
+		t.Fatal("startup burst unavailable", err)
+	}
+	if _, err := input.read(false); err != nil {
+		t.Fatal(err)
+	}
+	for range 18 {
+		if detach, err := input.read(true); detach || err != nil {
+			t.Fatal("startup typeahead detached without a fresh ready key", detach, err)
+		}
+	}
+	if _, err := master.Write([]byte(strings.Repeat("q", 1024) + "\x04")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := unix.Poll([]unix.PollFd{{Fd: int32(slave.Fd()), Events: unix.POLLIN}}, 15000); err != nil || n == 0 {
+		t.Fatal("startup EOF unavailable", err)
+	}
+	if _, err := input.read(false); !errors.Is(err, io.EOF) {
+		t.Fatal("startup queue discard swallowed EOF", err)
 	}
 	for _, tc := range []struct {
 		keys          string

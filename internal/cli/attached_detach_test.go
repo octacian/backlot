@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,6 +21,8 @@ import (
 	"github.com/octacian/backlot/internal/client"
 	"github.com/octacian/backlot/internal/daemon"
 	urfave "github.com/urfave/cli/v3"
+	"golang.org/x/sys/unix"
+	"golang.org/x/term"
 )
 
 type detachFaultWriter struct {
@@ -35,7 +38,7 @@ func (w *detachFaultWriter) Write(data []byte) (int, error) {
 }
 
 func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
-	for _, fault := range []string{"lost-reply", "summary-output", "input-eof", "broken-output", "late-cancel", "known-failure"} {
+	for _, fault := range []string{"lost-reply", "summary-output", "input-eof", "broken-output", "late-cancel", "known-failure", "split-stderr-backpressure"} {
 		t.Run(fault, func(t *testing.T) {
 			root, err := os.MkdirTemp("/tmp", "bl-detach-")
 			if err != nil {
@@ -45,13 +48,25 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 			master, slave := upgradePTY(t)
 			defer func() { _ = master.Close(); _ = slave.Close() }()
 			original := os.Stdin
-			os.Stdin = slave
-			input, err := newAttachedInput()
-			os.Stdin = original
+			before, err := term.GetState(int(slave.Fd()))
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = input.Close() }()
+			fd := int(slave.Fd())
+			flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var input *attachedInput
+			if fault != "split-stderr-backpressure" {
+				os.Stdin = slave
+				input, err = newAttachedInput()
+				os.Stdin = original
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer func() { _ = input.Close() }()
+			}
 			instance := attachedFaultInstance(root)
 			if fault == "known-failure" {
 				instance.Execution.CollectionFailure = "retained collection failure"
@@ -91,6 +106,27 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 					_ = json.NewEncoder(w).Encode(v1.LifecycleControlResponse{APIVersion: v1.Version, Identity: v1.LifecycleIdentity{DaemonGeneration: id, OperationID: id}, State: "pending"})
 				case "/v1/attached/detach":
 					releases.Add(1)
+					if fault == "split-stderr-backpressure" {
+						if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags|unix.O_NONBLOCK); err != nil {
+							t.Error(err)
+							return
+						}
+						// Saturate the actual terminal without any master-side reader.
+						for {
+							_, err := unix.Write(fd, []byte("x"))
+							if errors.Is(err, unix.EAGAIN) {
+								break
+							}
+							if err != nil {
+								t.Error(err)
+								break
+							}
+						}
+						if _, err := unix.FcntlInt(uintptr(fd), unix.F_SETFL, flags); err != nil {
+							t.Error(err)
+							return
+						}
+					}
 					if fault == "late-cancel" {
 						signals <- os.Interrupt
 						select {
@@ -148,19 +184,62 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 			command := &urfave.Command{Writer: &out, ErrWriter: io.Discard, Flags: []urfave.Flag{&urfave.BoolFlag{Name: "attached"}}, Action: func(ctx context.Context, c *urfave.Command) error {
 				ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 				defer cancel()
-				ctx = context.WithValue(ctx, attachedInputKey{}, input)
+				if input != nil {
+					ctx = context.WithValue(ctx, attachedInputKey{}, input)
+				}
 				return observeLifecycle(ctx, c, api, "run", func(ctx context.Context, c *urfave.Command, _ *v1.LifecycleIdentity) error {
 					return runAttached(ctx, c, api, "0s", func(context.Context) (v1.InstanceResponse, error) { return accepted, nil })
 				}, signals)
 			}}
-			err = command.Run(context.Background(), []string{"attached", "--attached"})
+			if fault == "split-stderr-backpressure" {
+				t.Setenv("TERM", "xterm")
+				os.Stdin = slave
+				defer func() { os.Stdin = original }()
+				command.Writer = slave
+				result := make(chan error, 1)
+				go func() { result <- command.Run(context.Background(), []string{"attached", "--attached"}) }()
+				blocked := false
+				select {
+				case err = <-result:
+				case <-time.After(10 * time.Second):
+					blocked = true
+					// Unblock and join the old implementation before failing the guard.
+					if err := unix.SetNonblock(int(master.Fd()), true); err != nil {
+						t.Fatal(err)
+					}
+					deadline := time.After(15 * time.Second)
+				drain:
+					for {
+						select {
+						case err = <-result:
+							break drain
+						case <-deadline:
+							t.Fatal("blocked summary did not join after draining")
+						default:
+						}
+						var data [65536]byte
+						_, _ = unix.Poll([]unix.PollFd{{Fd: int32(master.Fd()), Events: unix.POLLIN}}, 50)
+						_, _ = unix.Read(int(master.Fd()), data[:])
+					}
+				}
+				after, stateErr := term.GetState(fd)
+				afterFlags, flagErr := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+				if stateErr != nil || flagErr != nil || !reflect.DeepEqual(before, after) || afterFlags != flags {
+					t.Fatal("split terminal input/descriptor state not restored", stateErr, flagErr, flags, afterFlags)
+				}
+				if blocked {
+					t.Fatal("acknowledged detach blocked on split terminal summary until output was drained")
+				}
+			} else {
+				err = command.Run(context.Background(), []string{"attached", "--attached"})
+			}
 			if fault == "late-cancel" && err != nil {
 				t.Fatal("known release became unknown", err)
 			}
 			if fault != "late-cancel" && err == nil {
 				t.Fatal("fault became success")
 			}
-			wantRelease := fault == "lost-reply" || fault == "summary-output" || fault == "late-cancel" || fault == "known-failure"
+			wantRelease := fault == "lost-reply" || fault == "summary-output" || fault == "late-cancel" || fault == "known-failure" || fault == "split-stderr-backpressure"
 			if wantRelease && (releases.Load() != 1 || stops.Load() != 0) || !wantRelease && (releases.Load() != 0 || stops.Load() != 1) {
 				t.Fatal("release retried or cleanup authority changed", releases.Load(), stops.Load(), err)
 			}
@@ -169,6 +248,9 @@ func TestAttachedDetachFaultsDoNotCancelReleasedOrUnknownWork(t *testing.T) {
 			}
 			if fault == "summary-output" && !errors.Is(err, io.ErrClosedPipe) {
 				t.Fatal("lost output failure", err)
+			}
+			if fault == "split-stderr-backpressure" && !errors.Is(err, unix.EAGAIN) {
+				t.Fatal("full terminal did not report bounded output failure", err)
 			}
 			if fault == "known-failure" {
 				var exit *ExitError

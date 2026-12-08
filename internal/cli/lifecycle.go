@@ -110,12 +110,8 @@ func observeLifecycle(ctx context.Context, c *urfave.Command, cli *client.Client
 		if detached != nil {
 			text := formatHuman(humanColor(summaryCommand.Writer), "Detached %s; scene remains running.\nStop: %s\n", hID(detached.Instance.ID), hCommand(scopedCommand(summaryCommand, "stop", detached.Instance.ID)))
 			var err error
-			if presentation != nil && presentation.sink != nil {
-				// Close has restored the screen and selected immediate output. Keep
-				// this final text with that owner so a full terminal cannot block exit.
-				presentation.mu.Lock()
-				err = presentation.raw(text)
-				presentation.mu.Unlock()
+			if presentation != nil {
+				err = presentation.finalSummary(text)
 			} else {
 				_, err = writeHuman(summaryCommand.Writer, text)
 			}
@@ -159,8 +155,8 @@ func observeLifecycle(ctx context.Context, c *urfave.Command, cli *client.Client
 	interactive := interactiveAttachment(c)
 	if attached && !c.Bool("json") {
 		presentation = newAttachedPresentation(c)
+		defer closeAttachedPresentation(presentation, &resultErr)
 		if presentation.sink != nil {
-			defer closeAttachedPresentation(presentation, &resultErr)
 			ctx = context.WithValue(ctx, attachedPresentationKey{}, presentation)
 			c = presentation.outputCommand()
 		}

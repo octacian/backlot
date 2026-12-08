@@ -51,12 +51,16 @@ Noninteractive attachment consumes no keystrokes or terminal control sequences.
 
 Add an explicit local API release operation authenticated by the existing private
 instance/attempt/daemon-generation capability. Serialize release with instance
-mutation and expiry, rechecking live ownership and readiness before committing.
-Release ends attachment authority without stopping runtime or changing its
-execution result. An expiry worker selected before release must recheck and leave
-a released attempt running. Delayed renew/cancel cannot revive released authority
-or affect a replacement. Cancellation, expiry or operator cleanup that wins first
-cannot be converted into successful detach.
+mutation, expiry and initiating lifecycle-control cancellation under the existing
+lifecycle lock, rechecking live ownership and readiness before committing.
+Release atomically retires both attachment authority and the initiating command's
+lifecycle cancellation authority without stopping runtime or changing its
+execution result. Cancellation winning first rejects release; release winning
+first makes subsequent initiating-command cancellation too late. Explicit
+operator stop retains its authority. An expiry worker selected before release
+must recheck and leave a released attempt running. Delayed renew/cancel cannot
+revive released authority or affect a replacement. Expiry or operator cleanup
+that wins first cannot be converted into successful detach.
 
 Only an acknowledged release permits the CLI to report detachment and stop
 renewing as a successful action. A missing or invalid acknowledgement leaves
@@ -78,8 +82,8 @@ policies.
 ### Consequences
 
 Release adds one transient API transition and a writer to existing in-memory
-attachment state under existing locks. Reuse the current expiry owner and
-terminal dependencies; introduce no durable attachment state, migration, worker,
+attachment and lifecycle-control state under existing locks. Reuse the current
+expiry owner and terminal dependencies; introduce no durable attachment state, migration, worker,
 reconnect service or new dependency. Recovery still interrupts runtime rather
 than resuming detached execution after daemon failure. When unused, only the
 existing lease machinery remains active.

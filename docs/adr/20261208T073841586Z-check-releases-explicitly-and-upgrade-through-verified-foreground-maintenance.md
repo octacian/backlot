@@ -2,7 +2,7 @@
 title: "Check releases explicitly and upgrade through verified foreground maintenance"
 date: 2026-12-08
 status: accepted
-implementation: in-progress
+implementation: implemented
 summary: "Refresh advisory release observations in explicit diagnostics and stage consented script or Go upgrades through the existing ownership-held replacement helper."
 tags: [release, installer, cli, compatibility, security]
 supersedes: [/docs/adr/20261028T235219299Z-install-verified-releases-with-bounded-daemon-maintenance.md]

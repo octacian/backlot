@@ -868,7 +868,7 @@ func testInstallTerminal(t *testing.T, fixture func(*testing.T) *installFixture)
 func TestInstallerShellExitStatus(t *testing.T) {
 	for _, status := range []int{0, 23} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			helper := []byte(fmt.Sprintf("#!/bin/sh\n[ \"$2\" != --help ] || exit 0\nexit %d\n", status))
+			helper := []byte(fmt.Sprintf("#!/bin/sh\nfor arg do [ \"$arg\" != --receipt ] || exit 2; done\n[ \"$2\" != --help ] || exit 0\nexit %d\n", status))
 			f := newInstallFixture(t, "", "", installArchive(t, helper, ""))
 			command := exec.Command("sh", f.args()...)
 			command.Env = f.env
@@ -886,6 +886,8 @@ func TestInstallerShellCancellation(t *testing.T) {
 		t.Run(signal.String(), func(t *testing.T) {
 			helper := []byte(`#!/bin/sh
 set -eu
+# This legacy helper rejects the unsupported capability before ordinary help.
+for arg do [ "$arg" != --receipt ] || exit 2; done
 [ "$2" != --help ] || exit 0
 stage=$3
 cancelled=0

@@ -2,14 +2,14 @@
 title: "Publish startup loading pages through exact owned route transitions"
 date: 2026-12-08
 status: accepted
-implementation: in-progress
+implementation: implemented
 summary: "Serve a static startup response through Caddy and replace it at listener readiness using the existing publication journal and exact-effect ownership."
 tags: [gateway, lifecycle, recovery, privacy, compatibility]
 supersedes: []
 superseded_by: []
 related: [/docs/adr/20261028T234801079Z-retain-bounded-attempt-history-and-erase-it-on-successful-destroy.md, /docs/adr/20261022T201438827Z-retain-cumulative-daemon-state-migrations-from-version-9.md]
 tracking: [https://github.com/octacian/backlot/issues/197]
-implemented_by: []
+implemented_by: [https://github.com/octacian/backlot/pull/218]
 ---
 
 # Publish startup loading pages through exact owned route transitions

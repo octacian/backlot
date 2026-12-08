@@ -108,6 +108,9 @@ func upgradeAt(ctx context.Context, c *urfave.Command, version v1.VersionRespons
 			childOut, childErr = c.Writer, c.ErrWriter
 		}
 		err = upgradeChild(ctx, command, environment, childOut, childErr)
+		if installation.Method == "script" {
+			err = installerChildResult(err)
+		}
 		if err != nil && installation.Method == "script" && c.Bool("json") {
 			err = fmt.Errorf("release installer failed; running-daemon shutdown requires separate terminal consent: %w", err)
 		}
@@ -126,7 +129,7 @@ func upgradeAt(ctx context.Context, c *urfave.Command, version v1.VersionRespons
 			err = daemon.Install(ctx, daemon.InstallOptions{Directory: dir, Stage: filepath.Join(stage, "backlot"), Destination: binary, Version: target, Consent: installConsent(ctx, c)})
 		}
 		if err != nil {
-			var unsettled *upgradeSettlementError
+			var unsettled *native.ChildSettlementError
 			if errors.As(err, &unsettled) {
 				removeStage = false
 				err = fmt.Errorf("%w; inputs retained at %s", err, stage)
@@ -160,7 +163,7 @@ func upgradeAt(ctx context.Context, c *urfave.Command, version v1.VersionRespons
 		} else {
 			if err := upgradeChild(ctx, skillArguments(target), nil, c.Writer, c.ErrWriter); err != nil {
 				record.Skills = "failed"
-				var unsettled *upgradeSettlementError
+				var unsettled *native.ChildSettlementError
 				if errors.As(err, &unsettled) {
 					removeStage = false
 					err = fmt.Errorf("%w; inputs retained at %s", err, stage)
@@ -177,12 +180,12 @@ func upgradeAt(ctx context.Context, c *urfave.Command, version v1.VersionRespons
 func installedVersion(ctx context.Context, binary string) string {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, binary, "version", "--json")
-	command.Env = append(os.Environ(), "BACKLOT_NO_UPDATE_CHECK=1")
+	command := exec.Command(binary, "version", "--json")
+	command.Env = update.ProbeEnvironment(os.Environ(), true)
 	command.WaitDelay = time.Second
 	var capture limitedUpgradeOutput
 	command.Stdout = &capture
-	err := command.Run()
+	err := native.RunChild(ctx, command, 0)
 	data := capture.Bytes()
 	var version v1.VersionResponse
 	if err != nil || len(data) > 8192 || json.Unmarshal(data, &version) != nil {
@@ -243,14 +246,6 @@ func upgradeChild(ctx context.Context, args, environment []string, stdout, stder
 	return upgradeChildWithGrace(ctx, args, environment, stdout, stderr, 5*time.Second)
 }
 
-// upgradeSettlementError means cleanup could not be proved; inputs must survive.
-type upgradeSettlementError struct{ cause error }
-
-func (e *upgradeSettlementError) Error() string {
-	return "owned upgrade group settlement unknown; preserve private inputs: " + e.cause.Error()
-}
-func (e *upgradeSettlementError) Unwrap() error { return e.cause }
-
 func upgradeChildWithGrace(ctx context.Context, args, environment []string, stdout, stderr io.Writer, grace time.Duration) (result error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
@@ -273,36 +268,7 @@ func upgradeChildWithGrace(ctx context.Context, args, environment []string, stdo
 		return err
 	}
 	defer func() { result = errors.Join(result, restore()) }()
-	if err := command.Start(); err != nil {
-		return err
-	}
-	tick := time.NewTicker(20 * time.Millisecond)
-	defer tick.Stop()
-	var observation error
-	for {
-		exited, err := native.UnreapedChildExited(command.Process)
-		if err != nil {
-			observation = err
-			break
-		}
-		if exited {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			observation = ctx.Err()
-		case <-tick.C:
-		}
-		if observation != nil {
-			break
-		}
-	}
-	// invariant: Wait cannot run before group settlement; reaping the leader would
-	// release the identity that authorizes these group signals.
-	if err := native.SettleChildGroup(command.Process, grace); err != nil {
-		return &upgradeSettlementError{cause: errors.Join(observation, err)}
-	}
-	if err := errors.Join(observation, command.Wait()); err != nil {
+	if err := native.RunChild(ctx, command, grace); err != nil {
 		return fmt.Errorf("%s failed: %w", args[0], err)
 	}
 	return nil

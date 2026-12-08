@@ -19,6 +19,7 @@ import (
 	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/localipc"
 	"github.com/octacian/backlot/internal/manifest"
+	"github.com/octacian/backlot/internal/native"
 	"github.com/octacian/backlot/internal/update"
 )
 
@@ -267,12 +268,12 @@ func (b *installOutput) Write(p []byte) (int, error) {
 func installCLI(ctx context.Context, binary string, result any, args ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, binary, append(args, "--json")...)
-	command.Env = append(os.Environ(), "BACKLOT_NO_UPDATE_CHECK=1")
+	command := exec.Command(binary, append(args, "--json")...)
+	command.Env = update.ProbeEnvironment(os.Environ(), len(args) > 0 && args[0] == "version")
 	var data installOutput
 	command.Stdout = &data
 	command.WaitDelay = time.Second
-	if err := command.Run(); err != nil {
+	if err := native.RunChild(ctx, command, 0); err != nil {
 		return fmt.Errorf("compatible CLI %s failed; preserve selected state and diagnose with old executable: %w", args[0], err)
 	}
 	if err := manifest.Decode(data.Bytes(), ".json", result); err != nil {

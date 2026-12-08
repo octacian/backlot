@@ -67,30 +67,43 @@ tar -xzf "$work/archive.tar.gz" -C "$work" backlot
 chmod 700 "$work/backlot"
 # Old releases cannot safely provide the lock-held replacement capability.
 "$work/backlot" install-replace --help > /dev/null 2>&1 || fail 'release lacks installer support; use manual verified archive installation'
+receipt=0
+if "$work/backlot" install-replace --receipt --help > /dev/null 2>&1; then receipt=1; fi
 parent=$(dirname "$destination")
 mkdir -p "$parent"
 stage=$(mktemp -d "$parent/.backlot-install.XXXXXXXX")
 cp "$work/backlot" "$stage/backlot"
 chmod 755 "$stage/backlot"
+finish_helper() {
+    status=0
+    wait "$helper" || status=$?
+    # Private install-replace transport: settlement is unknown, so inputs stay.
+    if [ "$status" = 125 ]; then
+        printf 'backlot installer: settlement unknown; inputs retained at %s and %s\n' "$work" "$stage" >&2
+        trap - EXIT
+        exit 125
+    fi
+    return "$status"
+}
 cancel_helper() {
     trap '' HUP INT TERM
     kill -TERM "$helper" 2>/dev/null || :
-    wait "$helper" || :
+    finish_helper || :
     exit 1
 }
 # An asynchronous child lets wait run traps promptly; keep launch-time cancellation.
 cancelled=0
 trap 'cancelled=1' HUP INT TERM
-if [ -n "$state" ]; then
-    "$work/backlot" install-replace --stage "$stage/backlot" --destination "$destination" --version "$version" --receipt --state-dir "$state" <&0 &
-else
-    "$work/backlot" install-replace --stage "$stage/backlot" --destination "$destination" --version "$version" --receipt <&0 &
-fi
+set -- install-replace --stage "$stage/backlot" --destination "$destination" --version "$version"
+if [ "$receipt" = 1 ]; then set -- "$@" --receipt; fi
+if [ -n "$state" ]; then set -- "$@" --state-dir "$state"; fi
+"$work/backlot" "$@" <&0 &
 helper=$!
 trap cancel_helper HUP INT TERM
 [ "$cancelled" = 0 ] || cancel_helper
-wait "$helper"
+finish_helper
 trap 'exit 1' HUP INT TERM
+if [ "$receipt" = 0 ]; then printf '%s\n' 'This release helper does not support receipts; no installation provenance was recorded. Use the official installer for future binary maintenance.'; fi
 printf 'Backlot %s installed at %s\n' "$version" "$destination"
 selected=$(command -v backlot || :)
 if [ "$selected" != "$destination" ]; then printf 'PATH selects %s; add %s to PATH or invoke %s explicitly.\n' "${selected:-no backlot}" "$parent" "$destination"; fi

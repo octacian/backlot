@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -161,6 +162,54 @@ func TestGoUpgradeStaging(t *testing.T) {
 	if err != nil || len(stages) != 0 {
 		t.Fatal("stages retained", stages, err)
 	}
+	t.Run("script-unknown-settlement-retains-stage", func(t *testing.T) {
+		previousBin := bin
+		defer func() { bin = previousBin }()
+		home := filepath.Join(root, "script-home")
+		bin = filepath.Join(home, ".local", "bin")
+		if err := os.MkdirAll(bin, 0700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", home)
+		t.Setenv("GOBIN", bin)
+		installOld()
+		binary := filepath.Join(bin, "backlot")
+		data, err := os.ReadFile(binary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := update.WriteReceipt(binary, "v0.3.0", fmt.Sprintf("%x", sha256.Sum256(data))); err != nil {
+			t.Fatal(err)
+		}
+		// The shell boundary's separate regression proves preservation of its two
+		// stages. Here its reserved status must preserve the outer upgrade stage too.
+		shim := filepath.Join(tools, "sh")
+		if err := os.WriteFile(shim, []byte("#!/bin/sh\nexit 125\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = os.Remove(shim) }()
+		out, err := invoke("--json")
+		if err == nil || !strings.Contains(out, "settlement unknown") || !strings.Contains(out, "inputs retained at") {
+			t.Fatal(err, out)
+		}
+		stages, err := filepath.Glob(filepath.Join(bin, ".backlot-upgrade-*"))
+		if err != nil || len(stages) != 1 || !strings.Contains(out, stages[0]) {
+			t.Fatal("installer unknown erased outer inputs", stages, err, out)
+		}
+		var records []v1.UpgradeRecord
+		decoder := json.NewDecoder(strings.NewReader(out))
+		for decoder.More() {
+			var record v1.UpgradeRecord
+			if err := decoder.Decode(&record); err != nil {
+				t.Fatal(err, out)
+			}
+			records = append(records, record)
+		}
+		if len(records) != 2 || records[1].Installed || records[1].Failure == "" {
+			t.Fatal("unknown reported successful installation", out)
+		}
+	})
+
 	// A child that leaves its private group makes settlement unknown. Preserve
 	// the actual upgrade stage rather than deleting potentially live inputs.
 	installOld()

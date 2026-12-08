@@ -18,6 +18,7 @@ import (
 	"time"
 
 	v1 "github.com/octacian/backlot/api/v1"
+	"github.com/octacian/backlot/internal/native"
 )
 
 const modulePath = "github.com/octacian/backlot"
@@ -120,12 +121,12 @@ func Detect(ctx context.Context, binary, version string) v1.InstallationObservat
 	}
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	command := exec.CommandContext(ctx, "go", "env", "-json", "GOBIN", "GOPATH")
-	command.Env = append(os.Environ(), "GOTOOLCHAIN=local", "GO111MODULE=off", "GOWORK=off")
+	command := exec.Command("go", "env", "-json", "GOBIN", "GOPATH")
+	command.Env = append(ProbeEnvironment(os.Environ(), false), "GOTOOLCHAIN=local", "GO111MODULE=off", "GOWORK=off")
 	command.WaitDelay = time.Second
 	var output environmentOutput
 	command.Stdout = &output
-	err = command.Run()
+	err = native.RunChild(ctx, command, 0)
 	data := output.Bytes()
 	if err != nil {
 		result.Reason = "cannot resolve active Go bin directory; use manual installation"

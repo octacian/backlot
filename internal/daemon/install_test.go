@@ -182,3 +182,28 @@ func TestInstallStatusIsComplete(t *testing.T) {
 		}
 	}
 }
+
+func TestInstallCLIRequestsIdentityOnlyForVersion(t *testing.T) {
+	t.Setenv(update.IdentityOnlyEnvironment, "inherited")
+	binary := filepath.Join(t.TempDir(), "backlot")
+	script := `#!/bin/sh
+case "$1" in
+version) [ "$BACKLOT_VERSION_IDENTITY_ONLY" = 1 ] || exit 2;;
+*) [ -z "${BACKLOT_VERSION_IDENTITY_ONLY+x}" ] || exit 3;;
+esac
+if read line; then exit 4; fi
+printf '{"version":"v0.3.0"}'
+`
+	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"version"}, {"daemon", "status"}} {
+		var result v1.VersionResponse
+		if err := installCLI(context.Background(), binary, &result, args...); err != nil || result.Version != "v0.3.0" {
+			t.Fatal(args, result, err)
+		}
+	}
+	if os.Getenv(update.IdentityOnlyEnvironment) != "inherited" {
+		t.Fatal("parent environment changed")
+	}
+}

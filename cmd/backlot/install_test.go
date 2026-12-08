@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -277,6 +278,45 @@ func TestInstaller(t *testing.T) {
 			t.Fatal(got)
 		}
 
+	})
+
+	t.Run("legacy-helper-without-receipt", func(t *testing.T) {
+		f := fixture(t)
+		f.installOld()
+		// This shim guards only capability routing. Published v0.8.0 is separately
+		// exercised as actual release evidence, never inferred from these labels.
+		shim := []byte("#!/bin/sh\nfor arg do if [ \"$arg\" = --receipt ]; then exit 2; fi; done\ncase \"$*\" in *--help*) exit 0;; esac\nprintf legacy > \"$FIXTURE_ROOT/legacy-invoked\"\nexit 17\n")
+		f.putAsset(installArchive(t, shim, ""))
+		f.run(false)
+		if string(mustInstallRead(t, f.root+"/legacy-invoked")) != "legacy" {
+			t.Fatal("legacy helper was not routed without receipt")
+		}
+		if _, err := os.Stat(update.ReceiptPath(f.root + "/bin/backlot")); !os.IsNotExist(err) {
+			t.Fatal("unsupported helper acquired provenance", err)
+		}
+		f.preserved()
+	})
+
+	t.Run("unknown-helper-settlement-retains-inputs", func(t *testing.T) {
+		f := fixture(t)
+		shim := []byte("#!/bin/sh\ncase \"$*\" in *--help*) exit 0;; esac\nexit 125\n")
+		f.putAsset(installArchive(t, shim, ""))
+		command := exec.Command("sh", f.args()...)
+		command.Env = f.env
+		output, err := command.CombinedOutput()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 125 || !strings.Contains(string(output), "settlement unknown; inputs retained at") {
+			t.Fatal(err, string(output))
+		}
+		for _, pattern := range []string{f.root + "/temp/backlot-install.*", f.root + "/bin/.backlot-install.*"} {
+			matches, err := filepath.Glob(pattern)
+			if err != nil || len(matches) != 1 {
+				t.Fatal("unknown helper erased inputs", matches, err)
+			}
+			if !strings.Contains(string(output), matches[0]) {
+				t.Fatal("missing retained path", string(output))
+			}
+		}
 	})
 
 	t.Run("receipts-and-bootstrap", func(t *testing.T) {

@@ -5,14 +5,18 @@ package cli
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
 
 	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/daemon"
+	"github.com/octacian/backlot/internal/native"
 	urfave "github.com/urfave/cli/v3"
 	"golang.org/x/term"
 )
@@ -28,8 +32,29 @@ func installCommand() *urfave.Command {
 		}
 		ctx, cancel := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer cancel()
-		return daemon.Install(ctx, daemon.InstallOptions{Directory: directory, Stage: c.String("stage"), Destination: c.String("destination"), Version: c.String("version"), Receipt: c.Bool("receipt"), Consent: installConsent(ctx, c)})
+		return installHelperResult(c.ErrWriter, daemon.Install(ctx, daemon.InstallOptions{Directory: directory, Stage: c.String("stage"), Destination: c.String("destination"), Version: c.String("version"), Receipt: c.Bool("receipt"), Consent: installConsent(ctx, c)}))
 	}}
+}
+
+// installUnknownExit is private transport through install.sh, not a general
+// interpretation of arbitrary child exit codes.
+const installUnknownExit = 125
+
+func installHelperResult(stderr io.Writer, err error) error {
+	var unsettled *native.ChildSettlementError
+	if errors.As(err, &unsettled) {
+		_, writeErr := fmt.Fprintln(stderr, err)
+		return errors.Join(&ExitError{Code: installUnknownExit}, writeErr)
+	}
+	return err
+}
+
+func installerChildResult(err error) error {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == installUnknownExit {
+		return &native.ChildSettlementError{Err: err}
+	}
+	return err
 }
 
 func installConsent(ctx context.Context, c *urfave.Command) func([]v1.ActivityResponse) error {

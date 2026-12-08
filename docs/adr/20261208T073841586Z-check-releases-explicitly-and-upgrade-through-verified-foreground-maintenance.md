@@ -65,8 +65,11 @@ plan before execution; child text cannot enter its structured stream.
 
 Permit script self-upgrade only at the standard user installation path with a
 safe installer receipt matching the executable path, version and digest. An
-official installer rerun can establish a missing receipt only after verifying
-the installed bytes against its verified selected release. Permit Go self-upgrade
+official installer rerun with a receipt-capable verified helper can establish a
+missing receipt only after verifying the installed bytes against its verified
+selected release. Older supporting helpers retain verified installation and
+maintenance without minting provenance; later upgrades use the official installer.
+Permit Go self-upgrade
 only for an unreplaced, stable module installation at the active Go bin path.
 Refuse ambiguous, custom, package-managed, pseudo-version and development builds
 with manual instructions. Receipts record local installation provenance, not

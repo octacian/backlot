@@ -6,11 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"regexp"
 	"strings"
 
 	"github.com/octacian/backlot"
 	apiv1 "github.com/octacian/backlot/api/v1"
+	"github.com/octacian/backlot/internal/update"
 	urfave "github.com/urfave/cli/v3"
 )
 
@@ -52,7 +54,15 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 				if command.Args().Len() != 0 {
 					return output(command, nil, &apiv1.PlanError{Code: "invalid_arguments", Message: "version takes no arguments"})
 				}
-				observed := diagnosticVersion(ctx, version)
+				observed := version
+				// Internal version children request build identity only, preventing
+				// nested tool probes from outliving the outer inspection budget.
+				if os.Getenv(update.IdentityOnlyEnvironment) == "1" {
+					observed.Release = nil
+					observed.Installation = nil
+				} else {
+					observed = diagnosticVersion(ctx, version)
+				}
 				if command.Bool("json") {
 					return json.NewEncoder(command.Writer).Encode(observed)
 				}

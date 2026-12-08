@@ -28,11 +28,15 @@ installs accept only latest-stable updates: explicit versions and downgrades are
 refused; a verified same-version rerun is a no-op. Other installations and project
 pins are unchanged.
 
-Successful script installation records `.backlot-receipt.json` beside the binary,
+With a receipt-capable release helper, successful script installation records `.backlot-receipt.json` beside the binary,
 with its destination, version and SHA-256 digest. A same-version rerun establishes
 a missing receipt only when the installed bytes match the verified archive.
 A receipt-write failure after replacement reports that the binary was installed;
 rerun the verified installer to restore provenance. Do not manufacture receipts.
+Older supporting helpers still install verified releases but cannot record provenance;
+the installer reports this limitation. Use the official installer for later maintenance
+until a receipt-capable release has been installed; unsupported helpers cannot bootstrap
+authorization for `backlot upgrade`.
 `--expected-version TAG` requires the resolved latest release to equal a previously
 reviewed target; a changed latest release fails before replacement.
 

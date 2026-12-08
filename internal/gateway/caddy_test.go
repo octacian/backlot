@@ -65,8 +65,12 @@ func TestConcurrentPublicationAndOwnership(t *testing.T) {
 	}))
 	defer server.Close()
 	a, b := testIntent(server.URL, "a.example.test", "a"), testIntent(server.URL, "b.example.test", "b")
+	loading, err := NewLoadingIntent(v1.CaddyConfig{Endpoint: server.URL, Scope: "backlot"}, a.Host, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
 	var joined sync.WaitGroup
-	for _, intent := range []Intent{a, b} {
+	for _, intent := range []Intent{loading, b} {
 		joined.Go(func() {
 			if err := Publish(context.Background(), intent); err != nil {
 				t.Error(err)
@@ -74,6 +78,31 @@ func TestConcurrentPublicationAndOwnership(t *testing.T) {
 		})
 	}
 	joined.Wait()
+	a.PreviousRoute = loading.Route
+	mu.Lock()
+	children := root["routes"].([]any)[0].(map[string]any)["handle"].([]any)[0].(map[string]any)["routes"].([]any)
+	var predecessor map[string]any
+	for _, child := range children {
+		object := child.(map[string]any)
+		if object["@id"] == a.ID {
+			predecessor = object
+		}
+	}
+	predecessor["terminal"] = false
+	mu.Unlock()
+	if err := Publish(context.Background(), a); err == nil {
+		t.Fatal("changed predecessor was replaced")
+	}
+	if err := Remove(context.Background(), a); err == nil {
+		t.Fatal("changed predecessor was removed")
+	}
+	mu.Lock()
+	predecessor["terminal"] = true
+	retries = 0
+	mu.Unlock()
+	if err := Publish(context.Background(), a); err != nil {
+		t.Fatal("loading replacement", err)
+	}
 	if err := Publish(context.Background(), a); err != nil {
 		t.Fatal("idempotent publish", err)
 	}
@@ -87,7 +116,7 @@ func TestConcurrentPublicationAndOwnership(t *testing.T) {
 		}
 	}
 	mu.Lock()
-	children := root["routes"].([]any)[0].(map[string]any)["handle"].([]any)[0].(map[string]any)["routes"].([]any)
+	children = root["routes"].([]any)[0].(map[string]any)["handle"].([]any)[0].(map[string]any)["routes"].([]any)
 	if len(children) != 1 || !hasID(children[0], b.ID) || root["unrelated"] != "concurrent edit" {
 		t.Fatal("lost unrelated or concurrent configuration", root)
 	}

@@ -222,6 +222,22 @@ func TestCaddyAmbiguousMutationRecovery(t *testing.T) {
 			t.Fatal("cleanup after lost response was not idempotent", err)
 		}
 	}
+	unavailable.Store(false)
+	loading, err := NewLoadingIntent(v1.CaddyConfig{Endpoint: f.Endpoint, Scope: "backlot"}, intent.Host, "ambiguous-owned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Publish(context.Background(), loading); err != nil {
+		t.Fatal(err)
+	}
+	intent.PreviousRoute = loading.Route
+	clean.PreviousRoute = loading.Route
+	if err := Publish(context.Background(), intent); err == nil {
+		t.Fatal("lost replacement response falsely succeeded")
+	}
+	if err := Remove(context.Background(), clean); err != nil {
+		t.Fatal("pending dual-effect cleanup", err)
+	}
 	t.Log("real Caddy intent-only absence, lost publish response/effect recovery and lost cleanup response/idempotent recovery verified")
 }
 

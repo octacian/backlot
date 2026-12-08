@@ -72,6 +72,14 @@ func decodeRuntime(data []byte) (r runtimeRecord, err error) {
 	if !jsonObject(data) || json.Unmarshal(data, &r) != nil {
 		return r, problem("state_corrupt", "invalid runtime record shape; preserved")
 	}
+	if g := r.Gateway; g != nil && len(g.PreviousRoute) > 0 {
+		var previous, current struct {
+			ID string `json:"@id"`
+		}
+		if g.Loading || g.Applied || g.ID == "" || json.Unmarshal(g.PreviousRoute, &previous) != nil || json.Unmarshal(g.Route, &current) != nil || previous.ID != g.ID || current.ID != g.ID {
+			return r, problem("state_corrupt", "invalid pending gateway transition; preserved")
+		}
+	}
 	if r.Release != nil && !r.Release.valid() {
 		return r, problem("state_corrupt", "invalid consumer release fact; preserved")
 	}

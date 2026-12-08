@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -118,7 +119,7 @@ func TestShutdownRetainsUnavailableRecoveredRoute(t *testing.T) {
 
 func TestGatewayJournalRecovery(t *testing.T) {
 	f := gatewaytest.Start(t, "fixture.test")
-	for _, stage := range []string{"gateway-intent", "gateway-effect", "completed"} {
+	for _, stage := range []string{"gateway-loading-intent", "gateway-loading-effect", "gateway-intent", "gateway-effect", "completed"} {
 		t.Run(stage, func(t *testing.T) {
 			root, directory := shortTemp(t), shortTemp(t)
 			config := writeFixture(t, root)
@@ -143,7 +144,7 @@ func TestGatewayJournalRecovery(t *testing.T) {
 			snapshot.Plan.Publish = &v1.Publication{Resource: "origin", Routes: []v1.Route{{Path: "/", Service: "web", Port: "http", Prefix: "preserve"}}}
 			snapshot.Plan.Components = []v1.PlannedComponent{{Name: "web", Ports: map[string]v1.ServicePort{"http": {Resource: "port"}}}}
 			result := &v1.ExecutionResult{Attempt: newID(), Origin: "https://bl-" + id[:40] + ".fixture.test", Components: []v1.ComponentResult{}, Ports: map[string]int{"port": 1234}}
-			journal := runtimeRecord{Attempt: result.Attempt}
+			journal := runtimeRecord{Attempt: result.Attempt, NativeNotStarted: true}
 			if _, err := state.acceptExecution(id, journal, result, false); err != nil {
 				t.Fatal(err)
 			}
@@ -163,13 +164,22 @@ func TestGatewayJournalRecovery(t *testing.T) {
 				}
 				return nil
 			}
-			err = svc.publish(context.Background(), id, snapshot, result, &journal)
+			if strings.HasPrefix(stage, "gateway-loading-") {
+				err = svc.publishPhase(context.Background(), id, snapshot, result, &journal, true)
+			} else {
+				if err = svc.publishPhase(context.Background(), id, snapshot, result, &journal, true); err == nil {
+					err = svc.publish(context.Background(), id, snapshot, result, &journal)
+				}
+			}
 			if (err == nil) != (stage == "completed") {
 				t.Fatal(stage, err)
 			}
 			durable, err := state.runtime(id)
 			if err != nil || durable.Gateway == nil || durable.Gateway.Applied != (stage == "completed") {
 				t.Fatal("intent/completion persistence", stage, err)
+			}
+			if (stage == "gateway-intent" || stage == "gateway-effect") && len(durable.Gateway.PreviousRoute) == 0 {
+				t.Fatal("replacement lost predecessor authority")
 			}
 			if err := state.db.Close(); err != nil {
 				t.Fatal(err)

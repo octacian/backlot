@@ -49,22 +49,27 @@ func TestMixedReferenceAddresses(t *testing.T) {
 }
 
 func TestAggregateRequiresPublishedRoute(t *testing.T) {
-	for _, owned := range []bool{false, true} {
-		t.Run(map[bool]string{false: "unrelated-success", true: "published-success"}[owned], func(t *testing.T) {
+	for _, kind := range []string{"unrelated-success", "loading", "published-success"} {
+		t.Run(kind, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if owned {
+				if kind == "published-success" {
 					w.Header().Set("Backlot-Instance", "127.0.0.1")
+				}
+				if kind == "loading" {
+					w.Header().Set("Backlot-Loading", "true")
+					w.WriteHeader(503)
+					return
 				}
 				w.WriteHeader(200)
 			}))
 			defer server.Close()
 			budget := "50ms"
-			if owned {
+			if kind == "published-success" {
 				budget = "15s"
 			}
 			err := awaitPublication(context.Background(), server.URL, budget, nil)
-			if (err == nil) != owned {
-				t.Fatal("unrelated fallback satisfied publication readiness", owned, err)
+			if (err == nil) != (kind == "published-success") {
+				t.Fatal("unrelated fallback satisfied publication readiness", kind, err)
 			}
 		})
 	}

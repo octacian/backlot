@@ -601,3 +601,65 @@ func TestSharedGenerationMigrationRollback(t *testing.T) {
 		t.Fatal("failed migration changed predecessor", err)
 	}
 }
+
+func TestRetainedStateEighteen(t *testing.T) {
+	dir := copyStateFixture(t, "testdata/state/v18/state.db")
+	db, err := bolt.Open(filepath.Join(dir, "state.db"), 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := stateContents(t, &store{db: db})
+	_ = db.Close()
+	before["meta"]["version"] = strconv.Itoa(v1.StateVersion)
+	for range 2 {
+		state, err := openStore(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after := stateContents(t, state)
+		if err := state.db.Update(func(tx *bolt.Tx) error { return openStateVersion(tx, 18, stateMigrations) }); err == nil {
+			t.Fatal("old writer accepted transition-capable state")
+		}
+		if !reflect.DeepEqual(after, stateContents(t, state)) {
+			t.Fatal("old writer rejection changed state")
+		}
+		_ = state.db.Close()
+		if !reflect.DeepEqual(before, after) {
+			t.Fatal("route transition fence changed historical records or reopen")
+		}
+	}
+}
+
+func TestStateEighteenRejectsTransitionAuthorityUnchanged(t *testing.T) {
+	dir := copyStateFixture(t, "testdata/state/v18/state.db")
+	db, err := bolt.Open(filepath.Join(dir, "state.db"), 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Update(func(tx *bolt.Tx) error {
+		c := tx.Bucket([]byte("runtime")).Cursor()
+		key, raw := c.First()
+		var row map[string]any
+		if err := json.Unmarshal(raw, &row); err != nil {
+			return err
+		}
+		row["gateway"] = map[string]any{"loading": true}
+		return put(tx, "runtime", string(key), row)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := stateContents(t, &store{db: db})
+	_ = db.Close()
+	if state, err := openStore(dir); err == nil {
+		_ = state.db.Close()
+		t.Fatal("predecessor accepted new route authority")
+	}
+	db, err = bolt.Open(filepath.Join(dir, "state.db"), 0600, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	if !reflect.DeepEqual(before, stateContents(t, &store{db: db})) {
+		t.Fatal("rejected predecessor changed")
+	}
+}

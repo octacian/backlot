@@ -3,16 +3,21 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -394,6 +399,121 @@ func TestPublicationReadinessSignals(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.absent()
+		})
+	}
+}
+
+// TestLoadingPublicationCancellation holds only the initial Caddy HTTP read.
+// It proves the real CLI signal exit and conservative cleanup without a workload,
+// provider installation or global gateway; later reads inspect an empty scope.
+func TestLoadingPublicationCancellation(t *testing.T) {
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+	for _, cleanupFailure := range []bool{false, true} {
+		name := "clean"
+		if cleanupFailure {
+			name = "cleanup-failure"
+		}
+		t.Run(name, func(t *testing.T) {
+			started, release := make(chan struct{}), make(chan struct{})
+			var released sync.Once
+			var reads, patches atomic.Int32
+			var failCleanup atomic.Bool
+			failCleanup.Store(cleanupFailure)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/config/" {
+					patches.Add(1)
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				if reads.Add(1) == 1 {
+					close(started)
+					<-release
+				} else if failCleanup.Load() {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				w.Header().Set("Etag", `"/config fixture"`)
+				_, _ = io.WriteString(w, `{"handler":"subroute","@id":"scope","routes":[]}`)
+			}))
+			t.Cleanup(server.Close)
+			h := newNativeHarness(t, binary, "30s")
+			// Heal only after observing the cancellation result, so harness shutdown can
+			// reconcile the deliberately failed cleanup using the retained exact intent.
+			defer func() { failCleanup.Store(false); released.Do(func() { close(release) }) }()
+			h.manifest.Resources["origin"] = v1.Resource{Kind: "origin"}
+			scene := h.manifest.Scenes["test"]
+			scene.Resources = append(scene.Resources, "origin")
+			origin := fixtureRef("resource", "origin", "url")
+			scene.Publish = &v1.Publication{Resource: "origin", Routes: []v1.Route{{Path: "/", Service: "server", Port: "http", Prefix: "preserve"}}, Probe: v1.Probe{Kind: "http", Target: &origin, Timeout: "15s"}}
+			h.manifest.Scenes["test"] = scene
+			h.write()
+			config := filepath.Join(h.project, "machine.json")
+			raw, err := json.Marshal(v1.MachineConfig{Version: v1.ManifestVersion, Caddy: &v1.CaddyConfig{Mode: "external", Endpoint: server.URL, Scope: "scope", DomainSuffix: "fixture.localhost", HostAddress: "127.0.0.1"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(config, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(binary, "run", "test", "--project", h.project, "--config", config, "--state-dir", h.dir, "--stop-grace", "50ms", "--json")
+			var out, diagnostic bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &out, &diagnostic
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			joined := false
+			defer func() {
+				if !joined {
+					_ = cmd.Process.Kill()
+					<-done
+				}
+			}()
+			select {
+			case <-started:
+			case <-time.After(30 * time.Second):
+				t.Fatal("loading config read did not reach barrier")
+			}
+			if err := cmd.Process.Signal(os.Interrupt); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case err = <-done:
+				joined = true
+			case <-time.After(30 * time.Second):
+				t.Fatal("cancelled CLI did not join")
+			}
+			var exit *exec.ExitError
+			want := 130
+			if cleanupFailure {
+				want = 1
+			}
+			if !errors.As(err, &exit) || exit.ExitCode() != want {
+				t.Fatalf("CLI exit: %v; want %d; %s", err, want, diagnostic.String())
+			}
+			var result v1.InstanceResponse
+			if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			execution := result.Instance.Execution
+			wantStatus := v1.Cancelled
+			if cleanupFailure {
+				wantStatus = v1.Failed
+			}
+			if execution == nil {
+				t.Fatal("missing cancelled execution")
+			}
+			if result.Instance.Status != wantStatus || !execution.Cancelled || execution.Failure != "" || execution.CollectionFailure != "" || len(execution.Components) != 0 || execution.TerminalExitCode != nil || patches.Load() != 0 {
+				t.Fatalf("cancellation status=%s cancelled=%t failure=%q collection=%q components=%d terminal=%v mutations=%d", result.Instance.Status, execution.Cancelled, execution.Failure, execution.CollectionFailure, len(execution.Components), execution.TerminalExitCode, patches.Load())
+			}
+			if cleanupFailure {
+				if execution.CleanupFailure == "" || len(execution.CleanupDetails) == 0 || execution.CleanupDetails[0].Code != "gateway_unavailable" {
+					t.Fatal("cleanup failure was hidden", execution)
+				}
+			} else if execution.CleanupFailure != "" || execution.Settlement == nil || execution.Settlement.State != v1.ConsumerSettled {
+				t.Fatal("clean cancellation did not settle", execution)
+			}
 		})
 	}
 }

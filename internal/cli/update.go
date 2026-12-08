@@ -30,7 +30,7 @@ func diagnosticVersion(ctx context.Context, version v1.VersionResponse) v1.Versi
 	return version
 }
 
-func versionDetails(w io.Writer, version v1.VersionResponse) error {
+func versionDetails(w io.Writer, version v1.VersionResponse, verbose bool) error {
 	if version.Release != nil {
 		latest := version.Release.Latest
 		if latest == "" {
@@ -40,8 +40,20 @@ func versionDetails(w io.Writer, version v1.VersionResponse) error {
 			return err
 		}
 	}
+	if verbose && version.Release != nil && version.Release.CheckedAt != "" {
+		if _, err := fmt.Fprintf(w, "release checked: %s\n", version.Release.CheckedAt); err != nil {
+			return err
+		}
+	}
 	if version.Installation != nil {
-		_, err := fmt.Fprintf(w, "installation: %s %s %s\n", version.Installation.Method, version.Installation.Path, version.Installation.Reason)
+		detail := version.Installation.Method
+		if verbose && version.Installation.Path != "" {
+			detail += " " + version.Installation.Path
+		}
+		if version.Installation.Reason != "" {
+			detail += "; " + version.Installation.Reason
+		}
+		_, err := fmt.Fprintf(w, "installation: %s\n", detail)
 		return err
 	}
 	return nil

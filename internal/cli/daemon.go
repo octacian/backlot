@@ -295,7 +295,7 @@ func outputWithAttempt(c *urfave.Command, value any, err error, historicalAttemp
 			if _, err := fmt.Fprintf(c.Writer, "caller: backlot %s\n", result.Executable.Version); err != nil {
 				return err
 			}
-			if err := versionDetails(c.Writer, *result.Executable); err != nil {
+			if err := versionDetails(c.Writer, *result.Executable, c.Bool("verbose")); err != nil {
 				return err
 			}
 		}

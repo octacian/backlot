@@ -852,13 +852,14 @@ to the same observed facts; detailed read views may use indented, safe JSON.
 | `secret` | Existing explicitly requested disclosure | Same output |
 | `logs`, `logs --page` | Existing log content/context; page gaps, warnings, completeness and continuation | Same output |
 | `export` | ID/status, publication, independent failures/exits, destination/open path, completeness | Attempt and successful components; omissions remain in the report |
-| `doctor` | Observed health, failed/unknown checks, native cleanup context and confidence limits (including `ok` observations), unavailable paths | Other successful checks and present paths |
+| `doctor` | Caller version, advisory latest release/install method, observed health, failed/unknown checks, native cleanup context and confidence limits (including `ok` observations), unavailable paths | Caller installation path/observation time, other successful checks and present paths |
 | `daemon start/status/stop` | Daemon status; existing shutdown progress and completion | API/state/PID; start retains recovery wait progress |
 | `infra start/status` | Scope/readiness, daemon/gateway status, blockers and partial-failure guidance | Detailed gateway/activity observations |
 | `gateway start/restart/status/stop` | Existing compact gateway and trust observations, warnings and trust command | Same output |
 | `gateway trust status/install/retire` | Exact root/store, host/effective proof limits, effects, receipt, warnings/errors and unresolved retained intents | Completed receipt/source history |
 | `shared list/inspect/start/restart/stop/destroy` | Service identity/status, allocation/release counts, retired/cleanup state, failures | Transition history |
-| `version` | Executable/API version | Build/state identity |
+| `upgrade` | Reviewed target/path, commands and selected state scope; independent binary, receipt and skills outcomes | Same output |
+| `version` | Executable/API version, advisory latest release/status and install method; manual-install reasons remain visible | Build/state identity, installation path and observation time |
 | Help, root/group help, completion, `licenses`, `schema`, `mcp`, `daemon serve`, `install-replace` | Existing help, script, raw/protocol, foreground-service or consent contract | Same output |
 
 Human output uses `--color auto|always|never` (default `auto`). Auto color

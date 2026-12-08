@@ -67,6 +67,8 @@ func installConsent(ctx context.Context, c *urfave.Command) func([]v1.ActivityRe
 					for _, page := range pages {
 						detail := *c
 						detail.Writer = humanOutputWriter(c, tty)
+						// authz: l retains the installer's full consent-review exception.
+						detail.Name = "install-replace"
 						if err := activityOutput(&detail, page); err != nil {
 							return err
 						}

@@ -63,7 +63,7 @@ func NewCommand(version apiv1.VersionResponse, stdout, stderr io.Writer) *urfave
 				if err != nil {
 					return err
 				}
-				return versionDetails(command.Writer, observed)
+				return versionDetails(command.Writer, observed, command.Bool("verbose"))
 			},
 		}),
 	}

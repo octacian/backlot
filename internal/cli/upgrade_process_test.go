@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/octacian/backlot"
+	v1 "github.com/octacian/backlot/api/v1"
+	urfave "github.com/urfave/cli/v3"
 	"golang.org/x/sys/unix"
 )
 
@@ -147,7 +149,8 @@ func TestUpgradeTerminalFixture(t *testing.T) {
 		return
 	}
 	if mode == "consent" {
-		if err := installConsent(context.Background())(nil); err != nil {
+		pages := []v1.ActivityResponse{{APIVersion: v1.Version, Complete: true, Entries: []v1.ActivityEntry{{Key: "workload/" + strings.Repeat("a", 64), ID: strings.Repeat("a", 64), Project: "fixture", Scene: "dev", Checkout: "consent-checkout-witness", Status: "ready", Owner: "joined"}}}}
+		if err := installConsent(context.Background(), &urfave.Command{Name: "upgrade", Writer: os.Stdout, ErrWriter: os.Stderr})(pages); err != nil {
 			t.Fatal(err)
 		}
 		fmt.Println("consent accepted")

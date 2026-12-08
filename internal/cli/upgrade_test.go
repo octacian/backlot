@@ -321,3 +321,30 @@ func TestCachedNoticesRespectMachineAndOptOut(t *testing.T) {
 		t.Fatal("repeated human notice", diag)
 	}
 }
+
+func TestReleaseObservationsRespectVerbosity(t *testing.T) {
+	identity := v1.VersionResponse{Release: &v1.ReleaseObservation{Latest: "v1.0.0", Status: "stale", CheckedAt: "2026-12-01T00:00:00Z"}, Installation: &v1.InstallationObservation{Method: "unknown", Path: "/safe/install/location", Reason: "rerun the official installer"}}
+	for _, verbose := range []bool{false, true} {
+		var out bytes.Buffer
+		if err := versionDetails(&out, identity, verbose); err != nil {
+			t.Fatal(err)
+		}
+		text := out.String()
+		if !strings.Contains(text, "v1.0.0") || !strings.Contains(text, "stale") || !strings.Contains(text, "unknown") || !strings.Contains(text, identity.Installation.Reason) {
+			t.Fatal("lost release/eligibility observations", text)
+		}
+		if strings.Contains(text, identity.Installation.Path) != verbose || strings.Contains(text, identity.Release.CheckedAt) != verbose {
+			t.Fatal("installation provenance verbosity", verbose, text)
+		}
+	}
+}
+
+func TestVerboseVersionIncludesCallerObservations(t *testing.T) {
+	t.Setenv("BACKLOT_NO_UPDATE_CHECK", "1")
+	var out bytes.Buffer
+	err := NewCommand(v1.VersionResponse{Version: "v0.3.0", APIVersion: v1.Version}, &out, &out).Run(context.Background(), []string{"backlot", "version", "--verbose"})
+	var result v1.VersionResponse
+	if err != nil || json.Unmarshal(out.Bytes(), &result) != nil || result.Release == nil || result.Release.Status != "disabled" || result.Installation == nil {
+		t.Fatal("verbose version lost caller observations", err, out.String())
+	}
+}

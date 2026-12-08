@@ -610,10 +610,20 @@ path. Stripping `/` leaves the path intact. Application-generated redirects,
 cookies and WebSocket upgrades pass through Caddy; applications remain responsible
 for using their canonical origin and compatible base paths.
 
-Service listener probes must become ready independently of publication. Routes
-are registered once all routed services are listener-ready, before later dependent
-client jobs. The aggregate HTTPS probe runs before a disposable terminal job and
-before persistent readiness. Make origin-dependent jobs depend on the routed
+After accepting a published start, Backlot registers a static loading response
+before resource/component startup. GET requests explicitly accepting HTML receive
+a non-cacheable 503 page; other requests receive a plain-text 503. The page checks
+the same URL automatically and displays a ready message before reloading the
+original full URL when application publication appears, including a redirect.
+Lost markers or repeated connection failures stop checking with generic unavailable
+feedback; inspect private Backlot status for diagnosis. JavaScript-disabled clients
+can reload manually. The page cannot cover unavailable DNS, certificate trust,
+gateway startup or publication failure, and does not mask later application outages.
+
+Service listener probes must become ready independently of publication. Normal
+proxy routes replace the loading response once all routed services are
+listener-ready, before later dependent client jobs. The aggregate HTTPS probe runs
+before a disposable terminal job and before persistent readiness. Make origin-dependent jobs depend on the routed
 services so they cannot run before publication exists. This permits SSR through
 the origin without requiring an SSR request to satisfy a service listener probe.
 
@@ -634,8 +644,12 @@ Ancestor wildcard delegation is allowed; foreign hostname claims fail without
 takeover. Unrelated configuration and other instances remain intact.
 
 The private journal records the exact ownership-marked route intent before the
-external mutation and completion afterward. Stop, failed startup, disposable
-completion, shutdown and crash recovery remove only that exact owned effect.
+external mutation and completion afterward. Loading-to-application replacement
+retains both exact authorized effects until acknowledgement, so interrupted
+replacement can clean up either without adopting foreign changes. Loading effects
+are removed on terminal cleanup even when failed disposable workloads are kept.
+Stop, failed startup, disposable completion, shutdown and crash recovery remove
+only that exact owned effect.
 Removal is idempotent even when a mutation response/completion record was lost.
 Changed/moved routes or unavailable APIs produce explicit cleanup failure and
 preserve uncertain configuration for diagnosis. Fix the provider or inspect the

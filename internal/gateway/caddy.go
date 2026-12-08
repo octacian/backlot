@@ -28,6 +28,10 @@ type Intent struct {
 	Host     string          `json:"host"`
 	Route    json.RawMessage `json:"route"`
 	Applied  bool            `json:"applied,omitempty"`
+	// PreviousRoute retains the exact predecessor until replacement is acknowledged.
+	PreviousRoute json.RawMessage `json:"previous_route,omitempty"`
+	// Loading distinguishes startup presentation from application publication.
+	Loading bool `json:"loading,omitempty"`
 }
 
 // NewIntent constructs a literal segment-prefix route tree. Ports are host mapped
@@ -120,6 +124,16 @@ func mutate(ctx context.Context, intent Intent, remove bool) (result error) {
 		if !ok || expectedObject["@id"] != intent.ID {
 			return diagnostic("gateway_ownership", "publication route and ownership ID disagree; preserved")
 		}
+		var previous any
+		if len(intent.PreviousRoute) > 0 {
+			if json.Unmarshal(intent.PreviousRoute, &previous) != nil {
+				return diagnostic("gateway_ownership", "invalid predecessor route; preserved")
+			}
+			object, ok := previous.(map[string]any)
+			if !ok || object["@id"] != intent.ID {
+				return diagnostic("gateway_ownership", "predecessor ownership ID disagrees; preserved")
+			}
+		}
 		if countID(root, intent.ID) > 1 {
 			return diagnostic("gateway_ownership", "publication ownership ID is duplicated; preserved")
 		}
@@ -127,7 +141,7 @@ func mutate(ctx context.Context, intent Intent, remove bool) (result error) {
 		for index, child := range children {
 			object, _ := child.(map[string]any)
 			if object["@id"] == intent.ID {
-				if found >= 0 || !equalJSON(child, expected) {
+				if found >= 0 || !equalJSON(child, expected) && (previous == nil || !equalJSON(child, previous)) {
 					return diagnostic("gateway_ownership", "owned route differs from recorded effect; preserved for operator diagnosis")
 				}
 				found = index
@@ -148,9 +162,16 @@ func mutate(ctx context.Context, intent Intent, remove bool) (result error) {
 				return diagnostic("gateway_conflict", "hostname or ownership ID already exists in Caddy; no takeover performed")
 			}
 			if found >= 0 {
-				return nil
+				if equalJSON(children[found], expected) {
+					return nil
+				}
+				children[found] = expected
+			} else {
+				if previous != nil {
+					return diagnostic("gateway_ownership", "predecessor route is absent or moved; replacement refused")
+				}
+				children = append(children, expected)
 			}
-			children = append(children, expected)
 		} else {
 			children = append(children[:found:found], children[found+1:]...)
 		}

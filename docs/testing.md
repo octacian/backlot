@@ -461,6 +461,16 @@ relevant inputs, failures/skips and cleanup; follow the
 [diagnostic guide](release-acceptance/README.md). Mock success cannot establish
 operator acceptance.
 
+The Linux runtime browser step also runs `TestStartupLoadingRuntime` with its
+existing Caddy, Chromium and certutil opt-ins. It holds native listener startup
+and application navigation through owned Unix barriers, checks direct and opaque
+redirect handoffs, preserves the original request URL, and verifies unavailable
+feedback plus loading-route removal on a kept disposable startup failure. This
+adds three short browser launches; no missing opt-in establishes browser evidence.
+Run it alone with `BACKLOT_CADDY_TEST_BINARY`, `BACKLOT_BROWSER_TEST_BINARY` and
+`BACKLOT_CERTUTIL_TEST_BINARY` set to explicit stock executable paths, using
+`go test -race ./internal/daemon -run '^TestStartupLoadingRuntime$' -count=1 -v`.
+
 ## Managed local-CA gateway integration
 
 Run the native managed suite with the same exclusive owned fixture grant:

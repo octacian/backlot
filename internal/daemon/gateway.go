@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	v1 "github.com/octacian/backlot/api/v1"
@@ -23,6 +24,10 @@ func routesReady(publication v1.Publication, services map[string]workload) bool 
 }
 
 func (s *service) publish(ctx context.Context, id string, snapshot plan.Snapshot, result *v1.ExecutionResult, journal *runtimeRecord) error {
+	return s.publishPhase(ctx, id, snapshot, result, journal, false)
+}
+
+func (s *service) publishPhase(ctx context.Context, id string, snapshot plan.Snapshot, result *v1.ExecutionResult, journal *runtimeRecord, loading bool) error {
 	origin, err := url.Parse(result.Origin)
 	if err != nil {
 		return err
@@ -35,22 +40,39 @@ func (s *service) publish(ctx context.Context, id string, snapshot plan.Snapshot
 		}
 		config = managedCaddy(record)
 	}
-	intent, err := gateway.NewIntent(config, origin.Hostname(), newID(), *snapshot.Plan.Publish, snapshot.Plan.Components, result.Ports)
+	token := newID()
+	if journal.Gateway != nil {
+		token = strings.TrimPrefix(journal.Gateway.ID, "backlot-")
+	}
+	var intent gateway.Intent
+	if loading {
+		intent, err = gateway.NewLoadingIntent(config, origin.Hostname(), token)
+	} else {
+		intent, err = gateway.NewIntent(config, origin.Hostname(), token, *snapshot.Plan.Publish, snapshot.Plan.Components, result.Ports)
+	}
 	if err != nil {
 		return err
 	}
+	if journal.Gateway != nil {
+		// invariant: retain the predecessor before Caddy can replace it, including reply loss.
+		intent.PreviousRoute = journal.Gateway.Route
+	}
 	journal.Gateway = &intent
+	phase := "gateway"
+	if loading {
+		phase = "gateway-loading"
+	}
 	if err := s.store.saveRuntime(id, *journal); err != nil {
 		return err
 	}
 	if s.checkpoint != nil {
-		if err := s.checkpoint("gateway-intent"); err != nil {
+		if err := s.checkpoint(phase + "-intent"); err != nil {
 			return err
 		}
 	}
 	if err := gateway.Publish(ctx, intent); err != nil {
 		var detail *v1.PlanError
-		if errors.As(err, &detail) && detail.Code != "gateway_uncertain" {
+		if errors.As(err, &detail) && detail.Code != "gateway_uncertain" && len(intent.PreviousRoute) == 0 {
 			// These failures precede an effect (including Caddy's atomic rejected
 			// mutations and precondition retries). Clear rejected intent so cleanup
 			// never treats an observed foreign hostname as an owned allocation.
@@ -63,11 +85,12 @@ func (s *service) publish(ctx context.Context, id string, snapshot plan.Snapshot
 		return err
 	}
 	if s.checkpoint != nil {
-		if err := s.checkpoint("gateway-effect"); err != nil {
+		if err := s.checkpoint(phase + "-effect"); err != nil {
 			return err
 		}
 	}
 	journal.Gateway.Applied = true
+	journal.Gateway.PreviousRoute = nil
 	return s.store.saveRuntime(id, *journal)
 }
 

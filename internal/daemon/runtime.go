@@ -821,7 +821,7 @@ func (s *service) execute(ctx context.Context, id string, snapshot plan.Snapshot
 			cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cleanupCancel()
 			var err error
-			if !keep {
+			if !keep || journal.Gateway != nil && (journal.Gateway.Loading || len(journal.Gateway.PreviousRoute) > 0) {
 				err = s.store.removeGateway(cleanupCtx, id, &journal)
 			}
 			cleanupMu.Lock()
@@ -952,6 +952,11 @@ func (s *service) execute(ctx context.Context, id string, snapshot plan.Snapshot
 	}()
 	startup, cancel := withDeadline(ctx, d.startup)
 	defer cancel()
+	if snapshot.Plan.Publish != nil {
+		if failure = s.publishPhase(startup, id, snapshot, result, &journal, true); failure != nil {
+			return
+		}
+	}
 	if !entry.borrowed {
 		if failure = s.store.outputConflict(snapshot.Plan); failure != nil {
 			return

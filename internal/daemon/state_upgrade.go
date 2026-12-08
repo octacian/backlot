@@ -15,7 +15,7 @@ type stateMigration struct {
 
 // Retain each real step from v9 onward. Source checks belong to the step,
 // before conversion; current layout/authority checks run only after the chain.
-var stateMigrations = []stateMigration{{9, 10, migrateStateNine}, {10, 11, migrateStateTen}, {11, 12, migrateStateEleven}, {12, 13, migrateStateTwelve}, {13, 14, migrateStateThirteen}, {14, 15, migrateStateFourteen}, {15, 16, migrateStateFifteen}, {16, 17, migrateStateSixteen}, {17, 18, migrateStateSeventeen}}
+var stateMigrations = []stateMigration{{9, 10, migrateStateNine}, {10, 11, migrateStateTen}, {11, 12, migrateStateEleven}, {12, 13, migrateStateTwelve}, {13, 14, migrateStateThirteen}, {14, 15, migrateStateFourteen}, {15, 16, migrateStateFifteen}, {16, 17, migrateStateSixteen}, {17, 18, migrateStateSeventeen}, {18, 19, migrateStateEighteen}}
 
 // migrateStateSixteen fences readers that discard unknown container creates.
 // Legacy missing-ID intents stay unknown; no provider effects run in migration.
@@ -269,5 +269,28 @@ func migrateStateSeventeen(tx *bolt.Tx) error {
 			return err
 		}
 		return put(tx, "shared_services", string(key), r)
+	})
+}
+
+// migrateStateEighteen fences writers that discard pending route replacement authority.
+// Legacy route effects remain byte-for-byte intact; no provider effects occur here.
+func migrateStateEighteen(tx *bolt.Tx) error {
+	bucket := tx.Bucket([]byte("runtime"))
+	if bucket == nil {
+		return problem("state_corrupt", "version 18 runtime bucket missing; preserved")
+	}
+	return bucket.ForEach(func(_, raw []byte) error {
+		var source struct {
+			Gateway map[string]json.RawMessage `json:"gateway"`
+		}
+		if !jsonObject(raw) || json.Unmarshal(raw, &source) != nil {
+			return problem("state_corrupt", "invalid version 18 runtime record")
+		}
+		for _, field := range []string{"previous_route", "loading"} {
+			if _, exists := source.Gateway[field]; exists {
+				return problem("state_corrupt", "version 18 contains startup publication authority")
+			}
+		}
+		return nil
 	})
 }

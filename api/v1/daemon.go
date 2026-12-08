@@ -1,7 +1,7 @@
 package v1
 
 // StateVersion identifies the supported durable database format.
-const StateVersion = 18
+const StateVersion = 19
 
 // InstanceStatus distinguishes metadata preparation from observed execution.
 type InstanceStatus string

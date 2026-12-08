@@ -197,6 +197,24 @@ func TestNativeFixtureProcess(t *testing.T) {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
+		if path := os.Getenv("FIXTURE_NAVIGATION_GATE"); path != "" && request.Method == "GET" && (request.URL.Path == "/slow" || request.URL.Path == "/redirect") {
+			conn, err := net.DialTimeout("unix", path, time.Second)
+			if err != nil {
+				w.WriteHeader(500)
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			_, _ = io.WriteString(conn, request.URL.RequestURI()+"\n")
+			var release [1]byte
+			if _, err := conn.Read(release[:]); err != io.EOF {
+				w.WriteHeader(500)
+				return
+			}
+		}
+		if os.Getenv("FIXTURE_NAVIGATION_GATE") != "" && request.URL.Path == "/redirect" {
+			http.Redirect(w, request, "/landed", http.StatusFound)
+			return
+		}
 		if os.Getenv("HTTP_STATUS") == "503" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 		}

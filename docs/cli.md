@@ -22,7 +22,7 @@ accept `--state-dir PATH` and operate only in that daemon's scope.
 | `scene describe SCENE [--project PATH]` | Offline graph and named prerequisites, without values or readiness claims |
 | `config show [--project PATH] [--config PATH] [--state-dir PATH]` | Validated safe caller layers/candidates and prospective defaults; no executable/provider probes |
 | `project setup [--project PATH] [--config PATH]` | First terminal setup enrolls private inputs/tools; existing setup inspects. See edit options below |
-| `project diagnose [--project PATH] [--config PATH]` | Read-only recorded/current identity, retained owners and blockers |
+| `project diagnose [--project PATH] [--config PATH] [--section SECTION] [--limit N] [--cursor TOKEN]` | Bounded recovery candidates, exact preview commands and safe blocker remedies |
 | `project reassociate --project PATH --checkout-id CHECKOUT_ID [--project-id PROJECT_ID] [--config PATH]` | Read-only exact-owner repair preview; explicit `--apply --preview DIGEST` commits daemon associations |
 | `plan SCENE [--project PATH] [--config PATH] [-- ARGS...]` | Offline selected input/seed/tool resolution; no daemon/provider effects |
 | `prepare SCENE [--project PATH] [--config PATH]` | Daemon records metadata only; returns disposable lease when applicable |
@@ -459,7 +459,50 @@ backlot project reassociate --project /destination --project-id PROJECT_ID --che
 backlot project reassociate --project /destination --project-id PROJECT_ID --checkout-id CHECKOUT_ID --config /private/machine.yaml --apply --preview DIGEST --json
 ```
 
-Diagnosis/preview is read-only. Select exact retained IDs from diagnosis, stop/join
+Diagnosis is a separate read-only query (`project-diagnosis/v1`), not repair consent.
+It shows related checkout candidates, match/conflict facts, exact read-only preview
+commands and blockers identifying the affected instance, scene and checkout. It
+offers copied-marker conflicts' exact `--fresh-identity-at` preview choices,
+explaining retained ownership and private setup before any explicit apply. It
+never reads out private input values or credentials. Use these public commands;
+agents should not inspect daemon databases or private registry files to recover.
+A new project with no retained candidates needs normal setup/start, not repair.
+If recovery evidence is insufficient, restore the original metadata/location or
+supply an exact owner ID from an earlier public result. Without prior IDs, use
+`list --project ORIGINAL_RECORDED_PATH --limit 20`, then `inspect INSTANCE_ID`
+to obtain `association.checkout_parent` for `project diagnose --checkout-id`.
+The original path may be missing; names alone do not select retained data.
+
+Default `--section all` puts blockers for the matching or explicitly selected
+checkout before candidates and affected consumers. Other candidates' hypothetical
+repair blockers and settled history remain in their explicit detail sections.
+Blocker totals count all candidate previews; `alternative_blockers` identifies
+those omitted from the default view. Each reason identifies both its preview
+candidate and the affected consumer checkout. Matching path/marker facts do not
+prove repair eligibility. Select `candidates`, `blockers`, `consumers` or
+`history` for detail. Pages default to 20 entries, accept `--limit 1` through `100`,
+and cap encoded entry detail at 128 KiB. JSON reports section totals, all-category
+counts and `next`; human output supplies a continuation command. Continue with
+`--cursor TOKEN` and the same selectors, section and limit. A changed observation
+or daemon returns `stale_cursor`; restart without the cursor. Pagination limits
+returned detail, not total database scanning. Blocked diagnosis succeeds; invalid
+queries and failed/stale retrieval return an error. On older daemons, unsupported
+diagnosis fails explicitly; it never falls back to reading private state.
+
+Suggested actions preserve the daemon, registry and explicit machine selection.
+JSON uses argument vectors and names caller-supplied placeholders; terminal
+commands quote each argument. Replace export destinations/private-file placeholders
+before running them. Prefer restoring compatible sources/configuration. Where
+cleanup is an alternative, stop/join producers and preserve available exact-attempt
+evidence first; interrupted/incomplete evidence may require `--allow-partial`.
+Expired or absent evidence cannot be recovered this way, and an export is not an
+application data backup. Cleanup guidance opens a **checkout-wide** preview that
+can include other consumers, never an automatic destroy; review its full loss and
+explicit confirmation digest before applying.
+
+Complete reassociation previews remain unpaged and may be large because they bind
+repair acknowledgement and affected-consumer locking. Select exact retained IDs
+from diagnosis, stop/join
 all affected consumers, resolve blockers and acknowledge a fresh preview. The SQL
 server may stay live. Apply preserves IDs, data, credentials, allocations and cleanup
 authority; it never automatically adopts, merges, renames or cleans up projects.

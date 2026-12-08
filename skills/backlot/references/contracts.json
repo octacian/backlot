@@ -9,6 +9,10 @@
   ],
   "contracts": [
     {
+      "id": "project-diagnosis/v1",
+      "mode": "finite"
+    },
+    {
       "id": "activity/v1",
       "mode": "finite"
     },

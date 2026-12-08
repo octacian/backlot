@@ -325,6 +325,7 @@ missing-volume caveats and explicit retry.
 | Symptom | Diagnosis and next action |
 | --- | --- |
 | Cannot contact daemon | Use the same `--state-dir`; run `daemon status`/`doctor`, inspect the private startup log, then explicitly start. Never delete a live or uncertain socket/lock. |
+| Missing/conflicting project identity | Use `project diagnose --project PATH --config MACHINE --section candidates` for exact retained IDs and read-only preview commands, or `--section blockers` for remedies. A new project without retained candidates needs normal setup/start. Recover using public list/inspect/diagnose responses; never read private state/registry files for IDs or values. See [recovery diagnosis](cli.md#reassociate-retained-project-data). |
 | Missing tool/input/seed | Compare offline `plan` paths with `doctor --project PATH --scene NAME` in the daemon context; errors show the attempted tool and declaration source. For a local tool override use `project setup --edit`; configure required inputs/seeds explicitly. |
 | Image unavailable | Explicitly pull/build the declared image with Docker tooling, then start the failed persistent scene again. For a pinned build image, restore it or follow its restart guidance. Backlot never pulls implicitly. |
 | Database TCP ready but application unavailable | Use application preparation or a command probe that verifies credentials/schema; do not equate an open port with application readiness. |

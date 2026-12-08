@@ -361,6 +361,19 @@ func consumerOwnEligibility(tx *bolt.Tx, f consumerFacts, boot string, budget ..
 // consumerEligibility reads all independent obligations in one supplied transaction.
 // Actual mutation callers must separately join their in-memory owner under existing locks.
 func consumerEligibility(tx *bolt.Tx, r record, currentBoot string, budget ...*scanBudget) (v1.ConsumerSettlement, error) {
+	s, err := consumerEligibilityFacts(tx, r, currentBoot, budget...)
+	if err != nil {
+		return s, err
+	}
+	if len(s.Blockers) > 100 {
+		s.OmittedBlockers = len(s.Blockers) - 100
+		s.Blockers = s.Blockers[:100]
+	}
+	return s, s.Validate()
+}
+
+// consumerEligibilityFacts retains all reasons for callers that page their own output.
+func consumerEligibilityFacts(tx *bolt.Tx, r record, currentBoot string, budget ...*scanBudget) (v1.ConsumerSettlement, error) {
 	f, err := consumerRecords(tx, r, budget...)
 	if err != nil {
 		return v1.ConsumerSettlement{}, err
@@ -426,10 +439,6 @@ func consumerEligibility(tx *bolt.Tx, r record, currentBoot string, budget ...*s
 		return strings.Compare(a.Code+"/"+a.InstanceID+"/"+a.Component, b.Code+"/"+b.InstanceID+"/"+b.Component)
 	})
 	s.Blockers = slices.Compact(s.Blockers)
-	if len(s.Blockers) > 100 {
-		s.OmittedBlockers = len(s.Blockers) - 100
-		s.Blockers = s.Blockers[:100]
-	}
 	if s.State == v1.ConsumerUnsettled {
 		for _, b := range s.Blockers {
 			if b.Code == "active_consumer" {
@@ -443,7 +452,7 @@ func consumerEligibility(tx *bolt.Tx, r record, currentBoot string, budget ...*s
 	if err := chargeScan(budget, 0); err != nil {
 		return s, err
 	}
-	return s, s.Validate()
+	return s, nil
 }
 
 // consumerEffectRevision binds a producer's release fact to exact current effects.

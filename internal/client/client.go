@@ -372,6 +372,19 @@ func mutationError(path string, request any, err error) error {
 	return err
 }
 
+// Diagnose retrieves a bounded recovery page without mutation or repair consent.
+func (c *Client) Diagnose(ctx context.Context, request v1.DiagnosisRequest) (v1.DiagnosisResponse, error) {
+	var response v1.DiagnosisResponse
+	if err := request.Validate(); err != nil {
+		return response, err
+	}
+	err := c.call(ctx, http.MethodPost, "/v1/projects/diagnose", request, &response)
+	if err == nil {
+		err = response.Validate()
+	}
+	return response, err
+}
+
 // Reassociate previews or explicitly applies current associations to retained ownership.
 func (c *Client) Reassociate(ctx context.Context, request v1.ReassociationRequest) (v1.ReassociationResponse, error) {
 	var response v1.ReassociationResponse

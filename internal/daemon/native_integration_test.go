@@ -618,6 +618,12 @@ func TestNativeRuntime(t *testing.T) {
 	for _, kind := range []string{"tcp", "http"} {
 		t.Run("dual-stack-wildcard-"+kind, func(t *testing.T) {
 			h := newNativeHarness(t, binary)
+			t.Cleanup(func() {
+				// Keep listener stderr after normal owner cleanup for socket-failure diagnosis.
+				if t.Failed() {
+					h.preserveFailureEvidence = true
+				}
+			})
 			c := h.manifest.Components["server"]
 			c.Environment.Assign["BIND_HOST"] = v1.Value{Literal: ptr("::")}
 			if kind == "http" {

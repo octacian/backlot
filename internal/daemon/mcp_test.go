@@ -76,6 +76,18 @@ func runMCPFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
+	// The shared-service fixture rejects adapter calls until its readiness probe
+	// has succeeded, independently of MCP initialization or caller-local state.
+	var sharedReady atomic.Bool
+	var sharedCalls atomic.Int64
+	mux.HandleFunc("/shared-ready", func(http.ResponseWriter, *http.Request) { sharedReady.Store(true) })
+	mux.HandleFunc("/shared", func(w http.ResponseWriter, _ *http.Request) {
+		if !sharedReady.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = fmt.Fprintf(w, "%d:%d", os.Getpid(), sharedCalls.Add(1))
+	})
 	mux.Handle("/mcp", handler)
 	mux.HandleFunc("/pending-status", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, pending.Load()) })
 	mux.HandleFunc("/release-listener", func(w http.ResponseWriter, _ *http.Request) {

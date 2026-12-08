@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -103,6 +104,164 @@ func runMCPFixture(t *testing.T) {
 	if serveErr != nil && !errors.Is(serveErr, net.ErrClosed) && !errors.Is(serveErr, http.ErrServerClosed) {
 		t.Fatal(serveErr)
 	}
+}
+
+// TestMCPDeferredBinding exercises the agent-facing CLI protocol, including the
+// distinction between an empty project and an ambiguous project at admission.
+func TestMCPDeferredBinding(t *testing.T) {
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+	h := newNativeHarness(t, binary)
+	manifestPath := filepath.Join(h.project, "backlot.json")
+	if err := os.Remove(manifestPath); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	var stderr bytes.Buffer
+	command := exec.Command(binary, "mcp", "--state-dir", h.dir)
+	command.Dir, command.Stderr = h.project, &stderr
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "agent-host", Version: "1"}, nil).Connect(ctx, &mcp.CommandTransport{Command: command}, nil)
+	if err != nil {
+		t.Fatal("manifest-free CLI handshake failed", err)
+	}
+	t.Cleanup(func() { _ = session.Close() })
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "discover", Arguments: map[string]any{}})
+	if err != nil || result.IsError {
+		t.Fatalf("empty discovery: %+v %v", result, err)
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil || string(raw) != `{"items":[]}` {
+		t.Fatalf("empty backend report: %s %v", raw, err)
+	}
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "describe", Arguments: mcpSelection{Server: "dev/server/primary", Tool: "echo"}})
+	if err == nil && !result.IsError {
+		t.Fatal("empty session accepted a backend selection")
+	}
+	component := h.manifest.Components["server"]
+	component.Command.Args = v1.StringArguments("-test.run=TestNativeFixtureProcess", "--", "mcp")
+	component.MCP = map[string]v1.MCPEndpoint{"primary": {Port: "http", Path: "/mcp"}}
+	h.manifest.Components["server"] = component
+	h.write()
+	first := h.run("dev")
+	h.state(first.Instance.ID, v1.RuntimeReady)
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "discover", Arguments: map[string]any{}})
+	if err != nil || result.IsError {
+		t.Fatalf("later discovery: %+v %v", result, err)
+	}
+	raw, _ = json.Marshal(result.StructuredContent)
+	var page mcpDiscovery
+	if err := json.Unmarshal(raw, &page); err != nil || len(page.Items) != 1 || page.Items[0].ID != "dev/server/primary" {
+		t.Fatalf("new scene not discovered on original connection: %s %v", raw, err)
+	}
+	if err := os.Remove(manifestPath); err != nil {
+		t.Fatal(err)
+	}
+	result, err = session.CallTool(ctx, &mcp.CallToolParams{Name: "call", Arguments: mcpInvocation{Server: "dev/server/primary", Tool: "echo", Arguments: json.RawMessage(`{"value":"bound-after-deletion"}`)}})
+	if err != nil || result.IsError || result.Content[0].(*mcp.TextContent).Text != "bound-after-deletion" {
+		t.Fatalf("manifest deletion lost permanent binding: %+v %v", result, err)
+	}
+	if err := session.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if stderr.Len() != 0 {
+		t.Fatalf("empty session emitted diagnostic: %s", stderr.String())
+	}
+	h.write()
+	if err := os.WriteFile(filepath.Join(h.project, "backlot.yaml"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = h.cli.ConnectMCP(ctx, v1.MCPBinding{APIVersion: v1.Version, CWD: h.project})
+	var failure *v1.PlanError
+	if !errors.As(err, &failure) || failure.Code != "discovery" {
+		t.Fatalf("ambiguous discovery was not rejected: %v", err)
+	}
+	rejected := exec.Command(binary, "mcp", "--state-dir", h.dir)
+	rejected.Dir = h.project
+	unexpected, err := mcp.NewClient(&mcp.Implementation{Name: "agent-host", Version: "1"}, nil).Connect(ctx, &mcp.CommandTransport{Command: rejected}, nil)
+	if err == nil {
+		_ = unexpected.Close()
+		t.Fatal("ambiguous CLI handshake succeeded")
+	}
+}
+
+func TestMCPBindingTransition(t *testing.T) {
+	s, root, _ := sceneFixture(t)
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "backlot.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "launch")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	router, err := s.bindMCP(v1.MCPBinding{APIVersion: v1.Version, CWD: alias})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(t.TempDir(), alias); err != nil {
+		t.Fatal(err)
+	}
+	// A replacement at the same path cannot acquire the original session.
+	anchor := filepath.Join(root, "anchor")
+	if err := os.Mkdir(anchor, 0700); err != nil {
+		t.Fatal(err)
+	}
+	other, err := s.bindMCP(v1.MCPBinding{APIVersion: v1.Version, CWD: anchor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(anchor, anchor+"-original"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(anchor, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := other.binding(); err == nil {
+		t.Fatal("replaced launch directory acquired binding")
+	}
+	if err := os.Remove(anchor); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(anchor+"-original", anchor); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := other.binding(); err == nil {
+		t.Fatal("replacement symlink acquired binding through original inode")
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ambiguous := filepath.Join(root, "backlot.yaml")
+	if err := os.WriteFile(ambiguous, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := router.binding(); err == nil {
+		t.Fatal("late ambiguity treated as absence")
+	}
+	if err := os.Remove(ambiguous); err != nil {
+		t.Fatal(err)
+	}
+	var workers sync.WaitGroup
+	for range 8 {
+		workers.Go(func() {
+			project, checkout, err := router.binding()
+			if err != nil || project != root || checkout.Path != root || checkout.ID == "" {
+				t.Errorf("inconsistent first binding: %q %+v %v", project, checkout, err)
+			}
+		})
+	}
+	workers.Wait()
 }
 
 // TestMCPStreamIsolation guards the private stream, selected schema/result contract,

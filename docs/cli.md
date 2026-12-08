@@ -964,7 +964,9 @@ replacement/removal impact and damaged/legacy/partial recovery.
 ## Project MCP routing
 
 `backlot mcp` serves project tools over stdio, bound to its launch checkout through
-the private daemon. It accepts `--state-dir`, no positional arguments and no
+the private daemon. An accessible daemon is required. Missing manifests allow an
+empty session with request-driven discovery until the first permanent project
+binding. It accepts `--state-dir`, no positional arguments and no
 `--json`. Stdout is MCP protocol; diagnostics go to stderr and failures exit
 nonzero. Closing stdin, losing the daemon connection or receiving SIGINT/SIGTERM
 releases backend sessions without stopping scenes.

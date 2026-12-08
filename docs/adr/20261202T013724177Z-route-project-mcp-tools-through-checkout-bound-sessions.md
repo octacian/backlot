@@ -1,12 +1,12 @@
 ---
 title: "Route project MCP tools through checkout-bound sessions"
 date: 2026-12-02
-status: accepted
-implementation: in-progress
+status: superseded
+implementation: implemented
 summary: "Bind a stdio MCP session to one checkout, discover project tools on demand, and route calls to reusable local HTTP or stdio components."
 tags: [mcp, api, lifecycle, privacy]
 supersedes: []
-superseded_by: []
+superseded_by: [/docs/adr/20261208T073234730Z-allow-deferred-project-binding-for-manifest-free-mcp-sessions.md]
 related: ["/docs/adr/20261007T052013961Z-use-go-with-a-shared-typed-local-api-and-urfave-cli.md"]
 tracking: ["https://github.com/octacian/backlot/issues/170"]
 implemented_by: ["https://github.com/octacian/backlot/pull/178", "https://github.com/octacian/backlot/pull/183"]

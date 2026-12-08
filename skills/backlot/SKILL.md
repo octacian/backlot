@@ -18,6 +18,9 @@ Use explicit `format.template` (`%s` and `%%` only), `host_port`, `url_path` and
 values for endpoint/argv assembly; see [value composition](references/manifest.md#compose-explicit-values).
 Keep each argv entry intact and credentials in sensitive environment assignments.
 
+For project MCP tools, follow [MCP routing](references/mcp.md), including empty
+sessions and discovery after setup. An accessible daemon remains required.
+
 1. From the checkout, read its instructions and discover `scene list --json`,
    `scene describe NAME --json`, then `config show --json`. Use declared names and
    the project's existing tests. Do not rewrite adoption just to run them. If no

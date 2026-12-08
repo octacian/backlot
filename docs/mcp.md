@@ -88,7 +88,18 @@ The host must launch the command in the active worktree, with `backlot` on its
 PATH. Do not set a shared fixed working directory. Reconnect the MCP server after
 configuration changes or when switching worktrees within a host session.
 The connection's checkout binding cannot be changed by tool arguments or roots
-notifications. Missing or ambiguous project discovery fails at connection time.
+notifications. With an accessible daemon, a directory without a Backlot manifest
+still completes initialization: `discover({})` returns `{"items":[]}`, and backend
+selections report unavailable servers. Subsequent tool requests retry discovery
+from the original canonical launch directory until a project is found. Create
+the manifest and explicitly start its scene, then call `discover({})` again;
+the agent host need not restart. Discovery never starts a scene.
+
+The first successful discovery permanently binds the project and checkout.
+Later manifest edits or deletion do not change that binding. Ambiguous manifests,
+inaccessible paths and invalid identities remain errors; replacement of an
+unbound session's launch directory requires reconnection. A running, accessible
+daemon remains required even when there is no manifest.
 
 For a nondefault daemon, append `--state-dir` and its absolute private state path
 to the arguments, and use the same state directory for scene commands. Keep

@@ -19,6 +19,9 @@ Use explicit `format.template` (`%s` and `%%` only), `host_port`, `url_path` and
 values for endpoint/argv assembly; see [value composition](references/manifest.md#compose-explicit-values).
 Keep each argv entry intact and credentials in sensitive environment assignments.
 
+For project MCP tools, follow [MCP routing](references/mcp.md), including discovery
+after creating a manifest without restarting the host. An accessible daemon remains required.
+
 1. Inspect the application's own instructions and working foreground/build/test
    commands. Preserve its tools and argument vectors. Read
    [adoption](references/adoption.md) to map them to components, scene lifetimes,

@@ -56,6 +56,18 @@ func canonical(p string) (string, error) {
 	return filepath.EvalSymlinks(abs)
 }
 
+// ErrNoManifest identifies genuine discovery absence, excluding inspection and
+// ambiguity failures. The wrapped PlanError retains the ordinary CLI diagnostic.
+var ErrNoManifest = errors.New("no Backlot manifest")
+
+type noManifestError struct{ error }
+
+// Is classifies absence without changing the public discovery diagnostic.
+func (e noManifestError) Is(target error) bool { return target == ErrNoManifest }
+
+// Unwrap retains the structured discovery error for CLI and API adapters.
+func (e noManifestError) Unwrap() error { return e.error }
+
 // Discover searches upward, stopping at a Git checkout boundary or filesystem root.
 // Explicit project paths select exactly one directory or a supported manifest file.
 func Discover(start, override string) (string, string, error) {
@@ -80,7 +92,7 @@ func Discover(start, override string) (string, string, error) {
 			return "", "", err
 		}
 		if file == "" {
-			return "", "", problem("discovery", "project", "no manifest in explicit project directory")
+			return "", "", noManifestError{problem("discovery", "project", "no manifest in explicit project directory")}
 		}
 		return file, resolved, nil
 	}
@@ -107,7 +119,7 @@ func Discover(start, override string) (string, string, error) {
 		}
 		directory = parent
 	}
-	return "", "", problem("discovery", "project", "no manifest before checkout root; use --project PATH")
+	return "", "", noManifestError{problem("discovery", "project", "no manifest before checkout root; use --project PATH")}
 }
 
 func findManifest(directory string) (string, error) {

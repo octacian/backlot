@@ -2,7 +2,7 @@
 title: "Separate bounded recovery diagnosis from reassociation authority"
 date: 2026-12-07
 status: accepted
-implementation: in-progress
+implementation: implemented
 summary: "Offer project-scoped, paged recovery advice without truncating the complete reassociation preview or granting mutation authority."
 tags: [recovery, identity, diagnostics, api, privacy]
 supersedes: []

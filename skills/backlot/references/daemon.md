@@ -134,6 +134,11 @@ old client requests cannot affect a replacement attempt. A verified external sto
 exits 0; replacement, daemon change, startup/runtime failure and cleanup/collection
 uncertainty are nonzero. No reconnect or automatic restart is provided.
 
+Attachment deadlines use the daemon's in-memory monotonic clock. Where that clock
+pauses during system sleep, sleep consumes no lease time; the client must still
+renew within the remaining awake-time budget. Scheduling delays can expire the
+attachment, and daemon recovery interrupts it. Sleep continuity is not guaranteed.
+
 Readiness and runtime liveness retain existing detectors; attachment adds no
 continuous health probes. Log delivery uses existing retained pages and gaps,
 selecting the accepted attempt without a new ordering/completeness/replay promise.

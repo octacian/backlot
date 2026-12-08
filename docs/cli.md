@@ -226,8 +226,16 @@ interactive `--skills` is rejected before effects. A failure result returns nonz
 without an additional JSON error document. Human mode displays the plan before
 terminal `y/n`; `--yes` only approves this prompt. The separate running-daemon
 maintenance consent remains mandatory. EOF/interruption cancels before replacement;
-accepted shutdown may still finish. Commands join owned children before stage
-cleanup and each child has a 15-minute execution budget. Success leaves the daemon
+accepted shutdown may still finish. Each child runs in a private process group. The CLI retains its unreaped leader
+through TERM, a five-second grace, KILL when needed and bounded confirmation of
+no live group members before joining it and cleaning stage inputs. This observes
+the owned group, not escaped sessions. Unconfirmed settlement reports failure and
+retains private upgrade inputs for diagnosis instead of deleting possibly live
+inputs. Interactive children receive the caller's foreground terminal temporarily;
+restoration is joined on success, cancellation, failed start and output failure.
+Each child has a 15-minute execution budget. Cleanup retains a five-second
+grace and a separate bounded confirmation budget; terminal restoration is also
+bounded independently. Success leaves the daemon
 stopped. Receipt or skill failure reports an installed binary truthfully and does
 not retry or roll back effects.
 

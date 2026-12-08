@@ -14,8 +14,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -105,12 +107,13 @@ func TestGoUpgradeStaging(t *testing.T) {
 		_, _ = fmt.Fprintf(w, `{"tag_name":%q,"published_at":"2026-12-01T00:00:00Z"}`, target.Load())
 	}))
 	defer server.Close()
+	upgradeContext := context.Background()
 	invoke := func(args ...string) (string, error) {
 		var out bytes.Buffer
 		command := &urfave.Command{Name: "upgrade", Writer: &out, ErrWriter: &out, Flags: append(daemonFlags(false), &urfave.BoolFlag{Name: "json"}, &urfave.BoolFlag{Name: "yes"}, &urfave.BoolFlag{Name: "skills"}), Action: func(ctx context.Context, c *urfave.Command) error {
 			return upgradeAt(ctx, c, v1.VersionResponse{Version: "v0.3.0"}, update.Checker{URL: server.URL}, filepath.Join(bin, "backlot"))
 		}}
-		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		ctx, cancel := context.WithTimeout(upgradeContext, time.Minute)
 		defer cancel()
 		err := command.Run(ctx, append([]string{"upgrade", "--yes", "--state-dir", filepath.Join(root, "state")}, args...))
 		return out.String(), err
@@ -158,6 +161,74 @@ func TestGoUpgradeStaging(t *testing.T) {
 	if err != nil || len(stages) != 0 {
 		t.Fatal("stages retained", stages, err)
 	}
+	// A child that leaves its private group makes settlement unknown. Preserve
+	// the actual upgrade stage rather than deleting potentially live inputs.
+	installOld()
+	goShim := filepath.Join(tools, "go")
+	if err := os.Remove(goShim); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(goShim, []byte("#!/bin/sh\nif [ \"$1\" = env ]; then exec \"$UPGRADE_REAL_GO\" \"$@\"; fi\nexec \"$UPGRADE_TEST_EXECUTABLE\" -test.run=^TestUpgradeEscapedGroupFixture$ -test.timeout=30s\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	fifo := filepath.Join(root, "escape-release")
+	if err := syscall.Mkfifo(fifo, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("UPGRADE_REAL_GO", goTool)
+	t.Setenv("UPGRADE_TEST_EXECUTABLE", os.Args[0])
+	t.Setenv("UPGRADE_ESCAPE_ROOT", root)
+	t.Setenv("UPGRADE_CALLER_GROUP", strconv.Itoa(syscall.Getpgrp()))
+	observed, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	upgradeContext = observed
+	outcome := make(chan string, 1)
+	go func() { out, err := invoke("--json"); outcome <- fmt.Sprint(err, "\n", out) }()
+	pidFile := filepath.Join(root, "escape-pid")
+	tick := time.NewTicker(10 * time.Millisecond)
+	defer tick.Stop()
+	deadline := time.NewTimer(15 * time.Second)
+	defer deadline.Stop()
+	var pid int
+	for pid == 0 {
+		data, _ := os.ReadFile(pidFile)
+		pid, _ = strconv.Atoi(string(data))
+		if pid != 0 {
+			break
+		}
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatal("escape fixture never acquired its barrier")
+		}
+	}
+	t.Cleanup(func() {
+		f, err := os.OpenFile(fifo, os.O_RDWR|syscall.O_NONBLOCK, 0)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		_, _ = fmt.Fprintln(f, "release")
+		_ = f.Close()
+		child, err := os.FindProcess(pid)
+		if err == nil {
+			_, _ = child.Wait()
+		}
+	})
+	cancel()
+	select {
+	case out = <-outcome:
+	case <-time.After(15 * time.Second):
+		t.Fatal("unknown cleanup did not return")
+	}
+	if !strings.Contains(out, "settlement unknown") || !strings.Contains(out, "inputs retained at") {
+		t.Fatal(out)
+	}
+	stages, err = filepath.Glob(filepath.Join(bin, ".backlot-upgrade-*"))
+	if err != nil || len(stages) != 1 {
+		t.Fatal("unconfirmed cleanup erased live upgrade inputs", stages, err)
+	}
+
 }
 
 func writeGoProxy(t *testing.T, proxy, version string) {

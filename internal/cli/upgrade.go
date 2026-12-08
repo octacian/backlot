@@ -21,6 +21,7 @@ import (
 	"github.com/octacian/backlot"
 	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/daemon"
+	"github.com/octacian/backlot/internal/native"
 	"github.com/octacian/backlot/internal/update"
 	urfave "github.com/urfave/cli/v3"
 )
@@ -64,7 +65,12 @@ func upgradeAt(ctx context.Context, c *urfave.Command, version v1.VersionRespons
 	if err != nil {
 		return output(c, nil, err)
 	}
-	defer func() { _ = os.RemoveAll(stage) }()
+	removeStage := true
+	defer func() {
+		if removeStage {
+			_ = os.RemoveAll(stage)
+		}
+	}()
 	record := v1.UpgradeRecord{APIVersion: v1.Version, Type: "plan", Version: target, Installation: installation, StateDirectory: dir, Skills: "skipped"}
 	var command []string
 	if installation.Method == "script" {
@@ -120,6 +126,11 @@ func upgradeAt(ctx context.Context, c *urfave.Command, version v1.VersionRespons
 			err = daemon.Install(ctx, daemon.InstallOptions{Directory: dir, Stage: filepath.Join(stage, "backlot"), Destination: binary, Version: target, Consent: installConsent(ctx, c)})
 		}
 		if err != nil {
+			var unsettled *upgradeSettlementError
+			if errors.As(err, &unsettled) {
+				removeStage = false
+				err = fmt.Errorf("%w; inputs retained at %s", err, stage)
+			}
 			// A receipt error follows rename. Inspect only the selected executable,
 			// never retry effects or infer successful daemon cleanup from absence.
 
@@ -149,6 +160,11 @@ func upgradeAt(ctx context.Context, c *urfave.Command, version v1.VersionRespons
 		} else {
 			if err := upgradeChild(ctx, skillArguments(target), nil, c.Writer, c.ErrWriter); err != nil {
 				record.Skills = "failed"
+				var unsettled *upgradeSettlementError
+				if errors.As(err, &unsettled) {
+					removeStage = false
+					err = fmt.Errorf("%w; inputs retained at %s", err, stage)
+				}
 				return upgradeFailure(c, record, err)
 			}
 			record.Skills = "installed"
@@ -222,34 +238,28 @@ func upgradeFailure(c *urfave.Command, record v1.UpgradeRecord, failure error) e
 	return &v1.PlanError{Code: "upgrade_failed", Message: failure.Error()}
 }
 
-// upgradeChild joins its process and closes inherited pipes before stage cleanup.
-// Group cancellation also reaches toolchain descendants; accepted daemon shutdown
-// remains owned by the existing maintenance helper.
+// upgradeChild retains the unreaped leader as group authority through settlement.
 func upgradeChild(ctx context.Context, args, environment []string, stdout, stderr io.Writer) error {
+	return upgradeChildWithGrace(ctx, args, environment, stdout, stderr, 5*time.Second)
+}
+
+// upgradeSettlementError means cleanup could not be proved; inputs must survive.
+type upgradeSettlementError struct{ cause error }
+
+func (e *upgradeSettlementError) Error() string {
+	return "owned upgrade group settlement unknown; preserve private inputs: " + e.cause.Error()
+}
+func (e *upgradeSettlementError) Unwrap() error { return e.cause }
+
+func upgradeChildWithGrace(ctx context.Context, args, environment []string, stdout, stderr io.Writer, grace time.Duration) (result error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
-	command := exec.CommandContext(ctx, args[0], args[1:]...)
-	// Interactive maintenance and skills inherit the foreground terminal group.
-	// Only the noninteractive Go compiler gets a separately cancellable group.
-	group := args[0] == "go"
-	if group {
-		command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	}
-	command.Env, command.Stdin = environment, os.Stdin
-	command.Cancel = func() error {
-		var err error
-		if group {
-			err = syscall.Kill(-command.Process.Pid, syscall.SIGTERM)
-		} else {
-			err = command.Process.Signal(syscall.SIGTERM)
-		}
-		if errors.Is(err, syscall.ESRCH) {
-			return os.ErrProcessDone
-		}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
+	command := exec.Command(args[0], args[1:]...)
+	command.Env, command.Stdin = environment, os.Stdin
 	command.WaitDelay = 5 * time.Second
-	// Keep subprocess diagnostics private and bounded in machine mode.
 	var capture limitedUpgradeOutput
 	if stdout == nil {
 		stdout = &capture
@@ -258,7 +268,41 @@ func upgradeChild(ctx context.Context, args, environment []string, stdout, stder
 		stderr = &capture
 	}
 	command.Stdout, command.Stderr = stdout, stderr
-	if err := command.Run(); err != nil {
+	restore, err := upgradeTerminal(command)
+	if err != nil {
+		return err
+	}
+	defer func() { result = errors.Join(result, restore()) }()
+	if err := command.Start(); err != nil {
+		return err
+	}
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	var observation error
+	for {
+		exited, err := native.UnreapedChildExited(command.Process)
+		if err != nil {
+			observation = err
+			break
+		}
+		if exited {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			observation = ctx.Err()
+		case <-tick.C:
+		}
+		if observation != nil {
+			break
+		}
+	}
+	// invariant: Wait cannot run before group settlement; reaping the leader would
+	// release the identity that authorizes these group signals.
+	if err := native.SettleChildGroup(command.Process, grace); err != nil {
+		return &upgradeSettlementError{cause: errors.Join(observation, err)}
+	}
+	if err := errors.Join(observation, command.Wait()); err != nil {
 		return fmt.Errorf("%s failed: %w", args[0], err)
 	}
 	return nil

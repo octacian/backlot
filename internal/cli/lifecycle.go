@@ -93,7 +93,7 @@ func lifecycleInterruption(err error) bool {
 
 // observeLifecycle only owns signal intent and observation. Domain adapters retain
 // their existing requests, output and lease/attachment rules; no effects are retried.
-func observeLifecycle(ctx context.Context, c *urfave.Command, cli *client.Client, kind string, run func(context.Context, *urfave.Command, *v1.LifecycleIdentity) error, provided ...<-chan os.Signal) error {
+func observeLifecycle(ctx context.Context, c *urfave.Command, cli *client.Client, kind string, run func(context.Context, *urfave.Command, *v1.LifecycleIdentity) error, provided ...<-chan os.Signal) (resultErr error) {
 	var signals <-chan os.Signal
 	if len(provided) > 0 {
 		signals = provided[0]
@@ -127,8 +127,20 @@ func observeLifecycle(ctx context.Context, c *urfave.Command, cli *client.Client
 		}
 		return &ExitError{Code: 130}
 	}
+	var presentation *attachedPresentation
+	if c.Bool("attached") && !c.Bool("json") {
+		presentation = newAttachedPresentation(c)
+		if presentation.sink != nil {
+			defer closeAttachedPresentation(presentation, &resultErr)
+			ctx = context.WithValue(ctx, attachedPresentationKey{}, presentation)
+			c = presentation.outputCommand()
+		}
+	}
 	observation, stop := context.WithCancel(ctx)
 	defer stop()
+	if presentation != nil {
+		presentation.outputContext = observation
+	}
 	state := &lifecycleObservation{attached: c.Bool("attached")}
 	observation = context.WithValue(observation, lifecycleObservationKey{}, state)
 	var outputMu sync.Mutex
@@ -173,7 +185,12 @@ func observeLifecycle(ctx context.Context, c *urfave.Command, cli *client.Client
 				if complete {
 					completion = "known"
 				}
-				bestEffortBulkWarning(c.ErrWriter, fmt.Sprintf("Observation abandoned; cancellation %s; completion %s; cleanup may continue. Inspect known targets in the same state directory.\n", status, completion))
+				message := fmt.Sprintf("Observation abandoned; cancellation %s; completion %s; cleanup may continue. Inspect known targets in the same state directory.", status, completion)
+				if presentation != nil && presentation.sink != nil {
+					presentation.notice(message + "\n")
+				} else {
+					bestEffortBulkWarning(c.ErrWriter, message+"\n")
+				}
 				if outputMu.TryLock() {
 					if c.Bool("json") {
 						data, _ := json.Marshal(v1.LifecycleObservation{APIVersion: v1.Version, Type: "observation", Identity: control.Identity, Observation: v1.BulkObservation{Cancellation: status, Completion: completion, Escaped: true}})
@@ -224,7 +241,11 @@ func observeLifecycle(ctx context.Context, c *urfave.Command, cli *client.Client
 			if status == "observation_only" {
 				stop()
 			}
-			bestEffortBulkWarning(c.ErrWriter, fmt.Sprintf("Cancellation %s; waiting for safe settlement.\n", status))
+			if presentation != nil && presentation.sink != nil {
+				presentation.notice(fmt.Sprintf("Cancellation %s; waiting for safe settlement.", status))
+			} else {
+				bestEffortBulkWarning(c.ErrWriter, fmt.Sprintf("Cancellation %s; waiting for safe settlement.\n", status))
+			}
 		case err := <-done:
 			result, settled = err, true
 			done = nil

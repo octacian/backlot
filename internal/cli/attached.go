@@ -14,6 +14,7 @@ import (
 	"github.com/octacian/backlot/internal/client"
 	"github.com/octacian/backlot/internal/daemon"
 	urfave "github.com/urfave/cli/v3"
+	"golang.org/x/term"
 )
 
 func attachedRecord(c *urfave.Command, record v1.AttachedRecord) error {
@@ -49,6 +50,18 @@ func attachedRecord(c *urfave.Command, record v1.AttachedRecord) error {
 func cleanupWait(grace time.Duration) time.Duration { return daemon.OwnerJoin(grace) + 10*time.Second }
 
 func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, graceText string, start func(context.Context) (v1.InstanceResponse, error)) (err error) {
+	presentation, _ := ctx.Value(attachedPresentationKey{}).(*attachedPresentation)
+	present := func(record v1.AttachedRecord) error {
+		if presentation != nil {
+			return presentation.Present(record)
+		}
+		return attachedRecord(c, record)
+	}
+	resize := make(chan os.Signal, 1)
+	if presentation != nil && presentation.sink != nil {
+		signal.Notify(resize, syscall.SIGWINCH)
+		defer signal.Stop(resize)
+	}
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(signals)
@@ -91,7 +104,7 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 			}
 			observed := lastObserved(response, cause)
 			observed.Error = nil
-			if writeErr := attachedRecord(c, v1.AttachedRecord{APIVersion: v1.Version, Type: "failure", Result: &observed, Error: observationError(cause)}); writeErr != nil {
+			if writeErr := present(v1.AttachedRecord{APIVersion: v1.Version, Type: "failure", Result: &observed, Error: observationError(cause)}); writeErr != nil {
 				err = errors.Join(err, writeErr)
 			}
 		}
@@ -100,7 +113,7 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 		}
 	}()
 	emit := func(kind string, result *v1.InstanceResponse, log *v1.LogRecord, gap string) error {
-		return attachedRecord(c, v1.AttachedRecord{APIVersion: v1.Version, Type: kind, Result: result, Log: log, Gap: gap})
+		return present(v1.AttachedRecord{APIVersion: v1.Version, Type: kind, Result: result, Log: log, Gap: gap})
 	}
 	lease, _ := time.ParseDuration(a.LeaseDuration)
 	interval := min(100*time.Millisecond, lease/4)
@@ -253,6 +266,18 @@ func runAttached(ctx context.Context, c *urfave.Command, cli *client.Client, gra
 		timer := time.NewTimer(interval)
 		select {
 		case <-timer.C:
+		case <-resize:
+			timer.Stop()
+			if presentation != nil {
+				f := terminalFile(presentation.sink)
+				width, height, sizeErr := term.GetSize(int(f.Fd()))
+				if sizeErr != nil {
+					width, height = 0, 0
+				}
+				if resizeErr := presentation.Resize(width, height); resizeErr != nil {
+					return resizeErr
+				}
+			}
 		case received := <-signals:
 			timer.Stop()
 			pendingCode = 130

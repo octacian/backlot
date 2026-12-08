@@ -610,8 +610,17 @@ cleanup remains available independently of current sources.
 other applicable finite budgets and leases still apply. Stop grace is finite and
 nonnegative. `run --keep-on-failure` is disposable only; success still cleans up.
 `run --attached` and `scene start --attached` own a new persistent attempt until
-client cancellation/loss; no tails or keep-on-failure. `restart --allow-image-change`
-explicitly accepts changed build-image compatibility risk. See
+client cancellation/loss; no tails or keep-on-failure. On a usable terminal shared
+by stdout and stderr, attached output keeps the full instance ID, public scene
+URL when available, all authorized startup details and a Ctrl+C legend pinned
+below scrolling logs. The footer wraps and reflows on resize. If it cannot fit
+alongside log output, an explicit terminal-too-small notice precedes complete
+plain details; enlarging the terminal restores pinning. Redirected, split,
+unknown-size and dumb destinations retain append-only output; JSON/NDJSON is
+unchanged. Input is not captured. Ctrl+C still stops the owned attempt.
+
+`restart --allow-image-change` explicitly accepts changed build-image compatibility
+risk. See
 [lifecycle/drift](daemon.md#identity-and-lifecycle) before restart/reset.
 
 Persistent `run` and `scene start` wait for starting work or return an already-ready

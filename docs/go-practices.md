@@ -134,3 +134,12 @@ wrapping engine, screen state or event loop. Standard-library `text/tabwriter`
 aligns text but supplies neither the fit decision nor the lossless fallback.
 Conservative Unicode cell budgets may choose labelled records earlier; they
 preserve complete values without adding a grapheme-width dependency.
+
+Attached presentation is the single owner of both streams when they share a
+usable terminal. Consume typed attached records and the shared semantic layouts;
+keep renderer-owned cursor controls in its dedicated sink, never application
+text or another spinner. Resize reflows the transient authorized view without
+private reads. Wrap complete fields, or explicitly fall back to complete plain
+output when terminal height cannot fit the footer and logs. Restore the scrolling
+region and styles before final diagnostics. Input and runtime authority remain
+with the lifecycle coordinator; a legend describes only controls it supplies.

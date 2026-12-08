@@ -32,19 +32,24 @@ type attachedPresentation struct {
 
 type attachedPresentationKey struct{}
 
-// terminalFile unwraps only the repository's known output adapters.
-func terminalFile(w io.Writer) *os.File {
+// outputFile unwraps only the repository's known output adapters, including pipes.
+func outputFile(w io.Writer) *os.File {
 	switch w := w.(type) {
 	case humanWriter:
-		return terminalFile(w.writer)
+		return outputFile(w.writer)
 	case lifecycleWriter:
-		return terminalFile(w.writer)
+		return outputFile(w.writer)
 	case attachedOutput:
-		return terminalFile(w.presentation.sink)
+		return outputFile(w.presentation.sink)
 	case *os.File:
-		if term.IsTerminal(int(w.Fd())) {
-			return w
-		}
+		return w
+	}
+	return nil
+}
+
+func terminalFile(w io.Writer) *os.File {
+	if file := outputFile(w); file != nil && term.IsTerminal(int(file.Fd())) {
+		return file
 	}
 	return nil
 }
@@ -269,6 +274,10 @@ func (p *attachedPresentation) append(text string) error {
 func (p *attachedPresentation) raw(text string) error {
 	// Trusted line breaks must also work when the input owner disables OPOST.
 	text = strings.ReplaceAll(text, "\n", "\r\n")
+	return p.writeRaw(text)
+}
+
+func (p *attachedPresentation) writeRaw(text string) error {
 	// A foreground terminal write must not defeat the observer's second-signal
 	// escape. Poll backpressure on the existing writer, without a worker, and
 	// honor observation cancellation. Restore descriptor flags before returning.
@@ -359,19 +368,26 @@ func (p *attachedPresentation) Close() error {
 // finalSummary runs after input/screen restoration and worker settlement. Even
 // append-only split-stream output borrows the same owner's bounded terminal sink.
 func (p *attachedPresentation) finalSummary(text string) error {
+	return p.finalOutput(p.command.Writer, text)
+}
+
+// finalOutput retains the closed owner's bounded file-descriptor path for both
+// the summary and main's diagnostic. Pipes keep their ordinary LF framing.
+func (p *attachedPresentation) finalOutput(w io.Writer, text string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.sink == nil {
-		out := terminalFile(p.command.Writer)
-		if out == nil {
-			_, err := writeHuman(p.command.Writer, text)
-			return err
-		}
-		p.sink = out
-		defer func() { p.sink = nil }()
+	saved := p.sink
+	defer func() { p.sink = saved }()
+	file := outputFile(w)
+	p.sink = w
+	if file != nil {
+		p.sink = file
 	}
 	p.immediate = true
-	return p.raw(text)
+	if file != nil && term.IsTerminal(int(file.Fd())) {
+		return p.raw(text)
+	}
+	return p.writeRaw(text)
 }
 
 // notice is used by the outer observer, which must remain able to escape blocked

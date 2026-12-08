@@ -18,6 +18,20 @@ import (
 )
 
 type lifecycleObservationKey struct{}
+
+// releasedOutputError carries only the closed output owner to main. Unwrap keeps
+// the original classification; it grants no runtime or cancellation authority.
+type releasedOutputError struct {
+	cause error
+	owner *attachedPresentation
+}
+
+// Error retains the original diagnostic text without exposing the owner.
+func (e *releasedOutputError) Error() string { return e.cause.Error() }
+
+// Unwrap retains the original exit and error classification.
+func (e *releasedOutputError) Unwrap() error { return e.cause }
+
 type lifecycleObservation struct {
 	mu               sync.Mutex
 	failed, complete bool
@@ -116,6 +130,9 @@ func observeLifecycle(ctx context.Context, c *urfave.Command, cli *client.Client
 				_, err = writeHuman(summaryCommand.Writer, text)
 			}
 			resultErr = errors.Join(resultErr, err)
+			if resultErr != nil && presentation != nil {
+				resultErr = &releasedOutputError{cause: resultErr, owner: presentation}
+			}
 		}
 	}()
 	var signals <-chan os.Signal

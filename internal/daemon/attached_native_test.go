@@ -27,6 +27,7 @@ func TestAttachedNativeCLI(t *testing.T) {
 		t.Fatal(err, string(out))
 	}
 	t.Setenv("BACKLOT_PROJECT_CONFIG_DIR", filepath.Join(shortTemp(t), "registry"))
+	t.Run("detach-shared-terminal", func(t *testing.T) { testAttachedSharedTerminal(t, binary) })
 	t.Run("api-detach", func(t *testing.T) {
 		h := newNativeHarness(t, binary)
 		gatePath := filepath.Join(h.project, "bind-gate.sock")

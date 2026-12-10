@@ -23,9 +23,9 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-func historyFixture(t *testing.T) (*service, string) {
+func historyFixture(t *testing.T, stateDirectory ...string) (*service, string) {
 	t.Helper()
-	s, root, config := sceneFixture(t)
+	s, root, config := sceneFixture(t, stateDirectory...)
 	s.directory = s.store.directory
 	return s, scenePrepare(t, s, root, config).Instance.ID
 }

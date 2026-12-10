@@ -551,6 +551,7 @@ func newNativeHarnessConfigured(t *testing.T, binary, budget string, faults bool
 
 func TestNativeRuntime(t *testing.T) {
 	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+	t.Run("kept-authority-retirement-retry", func(t *testing.T) { testKeptAuthorityRetirementRetry(t, binary) })
 	t.Run("authority-receipt-recovery", func(t *testing.T) { testAuthorityReceiptRecovery(t, binary) })
 	t.Run("uncertainty-cleanup-after-fatal", func(t *testing.T) {
 		record := filepath.Join(t.TempDir(), "record")

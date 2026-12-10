@@ -89,8 +89,21 @@ func TestAuthorityDestroyRetryAndPruning(t *testing.T) {
 	}
 }
 
+// authorityRuntimeFixture preserves authority paths when a native join is uncertain.
+func authorityRuntimeFixture(t *testing.T) (*service, string, *nativeHarness) {
+	t.Helper()
+	directory, err := os.MkdirTemp("/tmp", "bl-authority-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := &nativeHarness{t: t, dir: directory, waited: true}
+	owner.registerStateCleanup(directory, false)
+	s, id := historyFixture(t, directory)
+	return s, id, owner
+}
+
 func testAuthorityReceiptRecovery(t *testing.T, binary string) {
-	s, id := historyFixture(t)
+	s, id, owner := authorityRuntimeFixture(t)
 	a := acceptHistory(t, s, id, v1.Starting, -1)
 	storage := native.Storage{Directory: s.directory, Owner: id}
 	log, err := os.Create(filepath.Join(s.directory, "fixture-output"))
@@ -99,18 +112,23 @@ func testAuthorityReceiptRecovery(t *testing.T, binary string) {
 	}
 	defer func() { _ = log.Close() }()
 	group, err := native.StartApplication(binary, log, log, "app", a.Result.Attempt, storage)
-	if err != nil {
-		t.Fatal(err)
-	}
 	stopped := false
-	t.Cleanup(func() {
-		if !stopped {
-			if err := group.Stop(0); err != nil {
-				t.Error("owned guardian cleanup", err)
+	if group != nil {
+		t.Cleanup(func() {
+			if !stopped {
+				if err := group.Stop(0); err != nil {
+					owner.cleanupUnverified = true
+					t.Error("owned guardian cleanup uncertain; preserving private authority state", err)
+					return
+				}
+				if group.Alive() {
+					owner.cleanupUnverified = true
+					t.Error("owned guardian join uncertain; preserving private authority state")
+				}
 			}
-		}
-	})
-	if err := group.Activate(native.Spec{Executable: "/bin/sleep", Args: []string{"60"}, Directory: s.directory, Environment: os.Environ(), Component: "app", Attempt: a.Result.Attempt}); err != nil {
+		})
+	}
+	if err != nil {
 		t.Fatal(err)
 	}
 	journal, err := s.store.runtime(id)
@@ -119,6 +137,9 @@ func testAuthorityReceiptRecovery(t *testing.T, binary string) {
 	}
 	journal.Groups = []native.Identity{group.Identity}
 	if err := s.store.saveRuntime(id, journal); err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Activate(native.Spec{Executable: "/bin/sleep", Args: []string{"60"}, Directory: s.directory, Environment: os.Environ(), Component: "app", Attempt: a.Result.Attempt}); err != nil {
 		t.Fatal(err)
 	}
 	if err := group.Stop(0); err != nil {
@@ -247,5 +268,212 @@ func TestAuthorityPathRejectsBeforeLaunchIntent(t *testing.T) {
 	}
 	if group != nil || journal.LaunchPending || !journal.NativeNotStarted || len(entry.groups) != 0 {
 		t.Fatal("path overflow consumed the prelaunch boundary")
+	}
+}
+
+func testKeptAuthorityRetirementRetry(t *testing.T, binary string) {
+	for _, drift := range []string{"none", "generation", "effect", "local-owner", "attempt", "cancelled", "recovery"} {
+		t.Run(drift, func(t *testing.T) {
+			s, id, owner := authorityRuntimeFixture(t)
+			a := acceptHistory(t, s, id, v1.Failed, 0)
+			result := a.Result
+			result.Kept = true
+			result.CollectionFailure = "original fixture collection gap"
+			if _, err := s.store.execution(id, v1.Failed, &result); err != nil {
+				t.Fatal(err)
+			}
+			storage := native.Storage{Directory: s.directory, Owner: id}
+			log, err := os.Create(filepath.Join(s.directory, "fixture-output"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = log.Close() }()
+			entry := &execution{attempt: a.Result.Attempt, kept: true}
+			joined := false
+			// Every returned owner is retained, including a partial launch error.
+			t.Cleanup(func() {
+				if joined {
+					return
+				}
+				for _, group := range entry.groups {
+					if err := group.Stop(0); err != nil {
+						owner.cleanupUnverified = true
+						t.Error("owned kept guardian cleanup uncertain; preserving authority", err)
+					}
+				}
+			})
+			journal, err := s.store.runtime(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				group, err := native.StartApplication(binary, log, log, "app", a.Result.Attempt, storage)
+				if group != nil {
+					entry.groups = append(entry.groups, group)
+					journal.Groups = append(journal.Groups, group.Identity)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.store.saveRuntime(id, journal); err != nil {
+				t.Fatal(err)
+			}
+			releasedOutputs := 0
+			entry.outputRelease = func() { releasedOutputs++ }
+			blocked := filepath.Dir(journal.Groups[1].Control)
+			if err := os.Chmod(blocked, 0755); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.stopKept(id, entry); err == nil {
+				t.Fatal("partial retirement unexpectedly succeeded")
+			}
+			saved, err := s.store.runtime(id)
+			if err != nil || saved.Release == nil {
+				t.Fatal("retirement failure preceded durable release", err)
+			}
+			// The actual producer committed release after joining both exact guardians.
+			for _, group := range entry.groups {
+				if group.Alive() {
+					t.Fatal("release preceded guardian join")
+				}
+			}
+			joined = true
+			firstReceipt := filepath.Join(filepath.Dir(journal.Groups[0].Control), "receipt.json")
+			if _, err := os.Stat(firstReceipt); !os.IsNotExist(err) {
+				t.Fatal("partial retirement did not erase the first proof", err)
+			}
+			if !entry.kept || releasedOutputs != 0 {
+				t.Fatal("failed retirement released kept/output ownership")
+			}
+			if err := os.Chmod(blocked, 0700); err != nil {
+				t.Fatal(err)
+			}
+			resources, err := s.store.resources(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch drift {
+			case "local-owner":
+				entry.groups[0].Identity.Birth = "changed local owner"
+			case "generation":
+				changed := resources
+				changed.ID, changed.Resources, changed.Initialized = newID(), map[string]ownedResource{}, map[string]bool{}
+				if err := s.store.saveResources(id, changed); err != nil {
+					t.Fatal(err)
+				}
+			case "effect":
+				changed := saved
+				changed.Groups = append([]native.Identity(nil), saved.Groups...)
+				changed.Groups[0].Birth = "changed"
+				if err := s.store.saveRuntime(id, changed); err != nil {
+					t.Fatal(err)
+				}
+			case "attempt":
+				changed := result
+				changed.Attempt = newID()
+				if _, err := s.store.replaceTestExecution(id, v1.Failed, &changed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if drift != "none" && drift != "recovery" {
+				checkpoints := []func() bool{}
+				if drift == "cancelled" {
+					checkpoints = append(checkpoints, func() bool { return false })
+				}
+				if _, err := s.stopKept(id, entry, checkpoints...); err == nil {
+					t.Fatal("changed or cancelled release bypassed native proof")
+				}
+				if !entry.kept || releasedOutputs != 0 {
+					t.Fatal("mismatched release relinquished owners")
+				}
+				if drift == "attempt" {
+					// Accepting a successor advances the durable sequence. Restoring an
+					// old result must not revive its release or discharge this stale owner.
+					return
+				}
+				entry.groups[0].Identity = journal.Groups[0]
+				if err := s.store.saveResources(id, resources); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.store.saveRuntime(id, saved); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.store.replaceTestExecution(id, v1.Failed, &result); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if drift == "recovery" {
+				if err := s.store.recoverExecution(id); err != nil {
+					t.Fatal("released recovery retry failed", err)
+				}
+				current, err := s.store.inspect(id)
+				if err != nil || current.Execution.Kept || current.Execution.CleanupFailure != "" {
+					t.Fatal("recovery failed to settle retired proof", err)
+				}
+			} else {
+				final, err := s.stopKept(id, entry)
+				if err != nil || entry.kept || final.Execution.Kept || releasedOutputs != 1 || final.Execution.CollectionFailure != result.CollectionFailure {
+					t.Fatal("repaired retirement retry failed to settle kept/output owners", err)
+				}
+			}
+			if _, err := os.Stat(blocked); !os.IsNotExist(err) {
+				t.Fatal("successful retry left pending authority retirement", err)
+			}
+		})
+	}
+}
+
+func TestAuthorityPartialLaunchFailureChild(t *testing.T) {
+	binary := os.Getenv("BACKLOT_AUTHORITY_PARTIAL_LAUNCH")
+	if binary == "" {
+		return
+	}
+	testAuthorityReceiptRecovery(t, binary)
+}
+
+func TestAuthorityPartialLaunchPreservesPrivateState(t *testing.T) {
+	directory := shortTemp(t)
+	binary := filepath.Join(directory, "inactive-guardian")
+	// Reading the initialization frame synchronizes exit after native identity
+	// capture. This owned helper never activates or launches application work.
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nIFS= read -r initialization\nexit 17\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	command := exec.Command(self, "-test.run=^TestAuthorityPartialLaunchFailureChild$", "-test.v")
+	command.Env = append(os.Environ(), "BACKLOT_AUTHORITY_PARTIAL_LAUNCH="+binary)
+	output, err := command.CombinedOutput()
+	if err == nil || !bytes.Contains(output, []byte("native application guardian could not start")) || !bytes.Contains(output, []byte("owned guardian cleanup uncertain; preserving private authority state")) {
+		t.Fatalf("partial launch did not run retained cleanup: %v %s", err, output)
+	}
+	retained := ""
+	for _, line := range strings.Split(string(output), "\n") {
+		if _, tail, ok := strings.Cut(line, "preserved owned fixture state "); ok {
+			fields := strings.Fields(tail)
+			if len(fields) > 0 {
+				retained = fields[0]
+			}
+		}
+	}
+	if !strings.HasPrefix(retained, "/tmp/bl-authority-") {
+		t.Fatalf("partial launch lost its private diagnostic root: %s", output)
+	}
+	// Start returned only after this no-workload helper exited and joined. The
+	// failed child retained state despite missing proof; the owning parent can now
+	// remove this exact diagnostic fixture without inferring workload absence.
+	t.Cleanup(func() {
+		if err := os.RemoveAll(retained); err != nil {
+			t.Error(err)
+		}
+	})
+	if info, err := os.Lstat(retained); err != nil || !info.IsDir() {
+		t.Fatal("uncertain cleanup erased private state", err)
+	}
+	if _, err := os.Stat(filepath.Join(retained, "n")); err != nil {
+		t.Fatal("partial launch erased its authority boundary", err)
 	}
 }

@@ -183,15 +183,20 @@ func TestApplicationSessionAndStrictHelperPolicies(t *testing.T) {
 	t.Run("application-reaches-child-group", func(t *testing.T) {
 		ready := filepath.Join(root, "ready")
 		expired := filepath.Join(root, "expired")
-		group, err := StartApplication(binary, log, log, "app", strings.Repeat("a", 64))
+		storage, releaseStorage := testAuthorityStorage(t)
+		group, err := StartApplication(binary, log, log, "app", strings.Repeat("a", 64), storage)
+		if group != nil {
+			t.Cleanup(func() {
+				if err := group.Stop(0); err != nil {
+					t.Error("retained session cleanup; authority preserved", err)
+					return
+				}
+				releaseStorage()
+			})
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			if err := group.Stop(0); err != nil {
-				t.Error("retained session cleanup", err)
-			}
-		})
 		activated := time.Now()
 		err = group.Activate(Spec{Executable: self, Args: []string{"-test.run=^TestSessionFixture$"}, Environment: append(os.Environ(), "BACKLOT_SESSION_FIXTURE=1", "BACKLOT_SESSION_READY="+ready, "BACKLOT_SESSION_EXPIRED="+expired), Directory: root, Component: "app", Attempt: strings.Repeat("a", 64)})
 		if err != nil {
@@ -240,7 +245,17 @@ func TestApplicationSessionAndStrictHelperPolicies(t *testing.T) {
 		}
 	})
 	t.Run("inactive-application-no-fabricated-scans", func(t *testing.T) {
-		group, err := StartApplication(binary, log, log, "app", strings.Repeat("a", 64))
+		storage, releaseStorage := testAuthorityStorage(t)
+		group, err := StartApplication(binary, log, log, "app", strings.Repeat("a", 64), storage)
+		if group != nil {
+			t.Cleanup(func() {
+				if err := group.Stop(0); err != nil {
+					t.Error("inactive application cleanup; authority preserved", err)
+					return
+				}
+				releaseStorage()
+			})
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -252,15 +267,20 @@ func TestApplicationSessionAndStrictHelperPolicies(t *testing.T) {
 		}
 	})
 	t.Run("strict-helper-retains-strong-proof", func(t *testing.T) {
-		group, err := Start(binary, log, log)
+		storage, releaseStorage := testAuthorityStorage(t)
+		group, err := Start(binary, log, log, storage)
+		if group != nil {
+			t.Cleanup(func() {
+				if err := group.Stop(0); err != nil {
+					t.Error("strict helper cleanup; authority preserved", err)
+					return
+				}
+				releaseStorage()
+			})
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			if err := group.Stop(0); err != nil {
-				t.Error(err)
-			}
-		})
 		if err := group.Activate(Spec{Executable: "/bin/sleep", Args: []string{"15"}, Directory: root, Environment: os.Environ()}); err != nil {
 			t.Fatal(err)
 		}

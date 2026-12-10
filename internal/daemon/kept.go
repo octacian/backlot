@@ -3,11 +3,14 @@ package daemon
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
 	v1 "github.com/octacian/backlot/api/v1"
+	"github.com/octacian/backlot/internal/native"
 	"github.com/octacian/backlot/internal/plan"
+	bolt "go.etcd.io/bbolt"
 )
 
 func healthyService(entry *execution, work workload) bool {
@@ -35,6 +38,9 @@ func (s *service) stopKept(id string, entry *execution, checkpoints ...func() bo
 	if err != nil {
 		return instance, err
 	}
+	if instance.Execution == nil || entry.attempt != instance.Execution.Attempt || journal.Attempt != entry.attempt {
+		return instance, problem("conflict", "retained execution attempt changed; owners preserved")
+	}
 	var cleanup error
 	fail := func(cause error) (v1.Instance, error) {
 		instance.Execution.CleanupFailure = "retained runtime cleanup failed"
@@ -48,8 +54,40 @@ func (s *service) stopKept(id string, entry *execution, checkpoints ...func() bo
 		_, saveErr := s.store.execution(id, instance.Status, instance.Execution)
 		return instance, errors.Join(context.Canceled, saveErr)
 	}
+	if !stopCheckpoint(checkpoints) {
+		return interrupted()
+	}
+	var released bool
+	if err := s.store.db.View(func(tx *bolt.Tx) error {
+		current, err := load(tx, id)
+		if err != nil {
+			return err
+		}
+		facts, err := consumerRecords(tx, current)
+		if err == nil {
+			released = executionAttempt(facts.record.Instance) == entry.attempt && facts.runtime.Attempt == journal.Attempt && slices.Equal(facts.runtime.Groups, journal.Groups) && consumerReleaseMatches(tx, facts)
+		}
+		return err
+	}); err != nil {
+		return instance, err
+	}
+	// A committed exact release already attests joined native owners. Retirement
+	// can fail partway through deleting their receipts; never request those again.
+	// Containers, publication and provider absence are still rechecked below.
+	if released {
+		identities := make([]native.Identity, len(entry.groups))
+		for i, group := range entry.groups {
+			identities[i] = group.Identity
+		}
+		if !slices.Equal(identities, journal.Groups) {
+			return fail(problem("cleanup_failed", "retained native owners differ from durable release; preserved"))
+		}
+	}
 
 	for _, group := range entry.groups {
+		if released {
+			break
+		}
 		if !stopCheckpoint(checkpoints) {
 			if cleanup != nil {
 				return fail(cleanup)
@@ -81,7 +119,9 @@ func (s *service) stopKept(id string, entry *execution, checkpoints ...func() bo
 		return interrupted()
 	}
 	cleanup = errors.Join(cleanup, s.store.removeGateway(ctx, id, &journal))
-	cleanup = errors.Join(cleanup, verifyNativeRelease(journal, instance.Execution))
+	if !released {
+		cleanup = errors.Join(cleanup, verifyNativeRelease(journal, instance.Execution))
+	}
 	if cleanup == nil && entry.resources != nil {
 		if !stopCheckpoint(checkpoints) {
 			if cleanup != nil {

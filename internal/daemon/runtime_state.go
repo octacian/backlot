@@ -369,6 +369,9 @@ func (s *store) recoverExecutionContext(ctx context.Context, id string, cause v1
 		return err
 	}
 	if !needed {
+		if released {
+			return (native.Storage{Directory: s.directory, Owner: id}).Retire(r.Groups)
+		}
 		return nil
 	}
 	result := *instance.Execution
@@ -488,6 +491,9 @@ func (s *store) recoverExecutionContext(ctx context.Context, id string, cause v1
 		ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		cleanup = s.recordConsumerRelease(ctx, id, r, cause, pendingAbsent || emptyVerified)
 		cancel()
+	}
+	if cleanup == nil && released {
+		cleanup = (native.Storage{Directory: s.directory, Owner: id}).Retire(r.Groups)
 	}
 	// Reassess transient non-native failures; retain native fences through their
 	// typed observations rather than making an old mixed error string sticky.

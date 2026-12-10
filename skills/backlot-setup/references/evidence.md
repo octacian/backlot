@@ -172,8 +172,9 @@ preserve the same export, ownership, shared-server and evidence-erasure boundari
 
 Explicit stop or daemon shutdown stops verified kept runtime while retaining data.
 Explicit destroy removes owned runtime/data after verified stop, then irreversibly
-erases this instance's attempt results, logs, artifacts and private original-result
-copies. Stop retains history and evidence. Export needed diagnostics before destroy;
+erases this instance's attempt results, logs, artifacts, private original-result
+copies and new state-relative native authority files, including prior-attempt
+residuals. Stop retains history and evidence. Export needed diagnostics before destroy;
 caller-owned exports survive. Failed or uncertain runtime/data cleanup retains
 diagnostics, and file-erasure failures return nonzero with retryable deletion intent. Daemon crash recovery stops only verifiably owned
 survivors, retains data/evidence and reports interruption/collection gaps. Diagnose

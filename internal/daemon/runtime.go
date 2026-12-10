@@ -1315,6 +1315,11 @@ func (s *service) launch(ctx context.Context, id, name, executable string, comma
 		_ = file.Close()
 		return nil, err
 	}
+	storage := native.Storage{Directory: s.directory, Owner: id}
+	if err := storage.Prepare(); err != nil {
+		_ = file.Close()
+		return nil, err
+	}
 	journal.NativeNotStarted = false
 	journal.LaunchPurpose = "application"
 	journal.LaunchPending, journal.PendingBoot = true, boot
@@ -1325,9 +1330,9 @@ func (s *service) launch(ctx context.Context, id, name, executable string, comma
 	var group *native.Group
 	var startErr error
 	if len(protocol) == 2 {
-		group, startErr = native.StartProtocol(self, file, protocol[0], protocol[1], name, result.Attempt)
+		group, startErr = native.StartProtocol(self, file, protocol[0], protocol[1], name, result.Attempt, storage)
 	} else {
-		group, startErr = native.StartApplication(self, file, file, name, result.Attempt)
+		group, startErr = native.StartApplication(self, file, file, name, result.Attempt, storage)
 	}
 	// Once created, return the authority even on failure so lazy callers can
 	// roll it back without waiting for scene teardown. The journal retains it.

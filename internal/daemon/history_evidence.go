@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/octacian/backlot/internal/native"
 	"io"
 	"io/fs"
 	"os"
@@ -16,6 +15,7 @@ import (
 
 	v1 "github.com/octacian/backlot/api/v1"
 	"github.com/octacian/backlot/internal/localipc"
+	"github.com/octacian/backlot/internal/native"
 	bolt "go.etcd.io/bbolt"
 )
 
@@ -133,6 +133,9 @@ func (s *service) finishEvidenceDeletion(d evidenceDeletion) error {
 		return err
 	}
 	if d.Attempt == "" {
+		if err := (native.Storage{Directory: s.directory, Owner: d.InstanceID}).Erase(); err != nil {
+			return err
+		}
 		if err := s.removeEvidence(d.InstanceID); err != nil {
 			return err
 		}

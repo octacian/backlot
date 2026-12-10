@@ -21,7 +21,7 @@ import (
 	bolt "go.etcd.io/bbolt"
 )
 
-func sceneFixture(t *testing.T) (*service, string, string) {
+func sceneFixture(t *testing.T, stateDirectory ...string) (*service, string, string) {
 	t.Helper()
 	// Multiple project fixtures share one explicitly owned registry, even when
 	// writeFixture changes its isolated HOME for each project.
@@ -29,7 +29,13 @@ func sceneFixture(t *testing.T) (*service, string, string) {
 	root := shortTemp(t)
 	git(t, root, "init", "-q")
 	config := writeFixture(t, root)
-	store, err := openStore(shortTemp(t))
+	directory := ""
+	if len(stateDirectory) != 0 {
+		directory = stateDirectory[0]
+	} else {
+		directory = shortTemp(t)
+	}
+	store, err := openStore(directory)
 	if err != nil {
 		t.Fatal(err)
 	}

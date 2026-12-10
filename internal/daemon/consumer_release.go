@@ -51,6 +51,23 @@ func consumerReleaseMatches(tx *bolt.Tx, f consumerFacts, budget ...*scanBudget)
 	return err == nil && revision == receipt.EffectRevision
 }
 
+// hasConsumerRelease rechecks the exact current attempt, generation and effects.
+// A present but stale release never protects changed ownership from force policy.
+func (s *store) hasConsumerRelease(id, attempt string) (released bool, err error) {
+	err = s.db.View(func(tx *bolt.Tx) error {
+		r, err := load(tx, id)
+		if err != nil || executionAttempt(r.Instance) != attempt {
+			return err
+		}
+		facts, err := consumerRecords(tx, r)
+		if err == nil {
+			released = facts.runtime.Attempt == attempt && consumerReleaseMatches(tx, facts)
+		}
+		return err
+	})
+	return released, err
+}
+
 // verifyNativeRelease rechecks every exact launch, independently of worst history.
 func verifyNativeRelease(j runtimeRecord, result *v1.ExecutionResult) error {
 	if result == nil || j.Attempt != result.Attempt || j.LaunchPending {
@@ -144,7 +161,7 @@ func (s *store) recordConsumerRelease(ctx context.Context, id string, j runtimeR
 	if !release.valid() {
 		return problem("state_corrupt", "invalid consumer release operation; preserved")
 	}
-	return s.db.Update(func(tx *bolt.Tx) error {
+	err = s.db.Update(func(tx *bolt.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -195,4 +212,8 @@ func (s *store) recordConsumerRelease(ctx context.Context, id string, j runtimeR
 		journal.Release = release
 		return put(tx, "runtime", id, journal)
 	})
+	if err != nil {
+		return err
+	}
+	return (native.Storage{Directory: s.directory, Owner: id}).Retire(j.Groups)
 }

@@ -173,6 +173,12 @@ func (s *service) stopRuntimeRequest(ctx context.Context, request v1.StopRequest
 	if before.Execution == nil {
 		return instance, err
 	}
+	// A committed release can be followed by failed filesystem retirement. Force
+	// cannot turn already-retired proof into unknown native work or clear its journal.
+	released, releaseErr := s.store.hasConsumerRelease(request.InstanceID, before.Execution.Attempt)
+	if releaseErr != nil || released {
+		return instance, errors.Join(err, releaseErr)
+	}
 	instance, err = s.store.abandonNative(ctx, request.InstanceID, before.Execution.Attempt)
 	if err == nil && entry != nil {
 		entry.mu.Lock()
@@ -207,6 +213,12 @@ func (s *store) abandonNative(ctx context.Context, id, attempt string) (v1.Insta
 	}
 	if instance.Execution == nil || instance.Execution.Attempt != attempt || journal.Attempt != attempt {
 		return instance, problem("conflict", "native waiver target attempt changed or journal mismatched; preserved")
+	}
+	if released, err := s.hasConsumerRelease(id, attempt); err != nil || released {
+		if err != nil {
+			return instance, err
+		}
+		return instance, problem("cleanup_failed", "native consumers already durably released; retry remaining filesystem cleanup")
 	}
 	var networkFailure *v1.PlanError
 	for _, detail := range instance.Execution.CleanupDetails {

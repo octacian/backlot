@@ -551,6 +551,8 @@ func newNativeHarnessConfigured(t *testing.T, binary, budget string, faults bool
 
 func TestNativeRuntime(t *testing.T) {
 	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
+	t.Run("kept-authority-retirement-retry", func(t *testing.T) { testKeptAuthorityRetirementRetry(t, binary) })
+	t.Run("authority-receipt-recovery", func(t *testing.T) { testAuthorityReceiptRecovery(t, binary) })
 	t.Run("uncertainty-cleanup-after-fatal", func(t *testing.T) {
 		record := filepath.Join(t.TempDir(), "record")
 		self, err := os.Executable()
@@ -953,7 +955,7 @@ func TestNativeRuntime(t *testing.T) {
 		h.write()
 		r := h.run("dev")
 		h.state(r.Instance.ID, v1.RuntimeReady)
-		h.retainGuardianCleanup(r.Instance.ID)
+		releaseGuardian := h.retainGuardianCleanup(r.Instance.ID)
 		if err := h.process.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
@@ -969,14 +971,7 @@ func TestNativeRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 		original := append([]native.Identity(nil), journal.Groups...)
-		t.Cleanup(func() {
-			for _, group := range original {
-				if err := native.Stop(group, 0); err != nil {
-					h.cleanupUnverified = true
-					t.Error(err)
-				}
-			}
-		})
+
 		// Successful sibling cleanup must never overwrite any binding refusal.
 		for range 32 {
 			mismatch := original[0]
@@ -1013,6 +1008,7 @@ func TestNativeRuntime(t *testing.T) {
 		}
 		_ = state.db.Close()
 		h.start()
+		releaseGuardian()
 		h.absent()
 	})
 	t.Run("uncertain-recovery-preserves-group", func(t *testing.T) {
@@ -1196,12 +1192,13 @@ func TestNativeRuntime(t *testing.T) {
 		if !jobRunning {
 			t.Fatal("job never observed running before root-crash")
 		}
-		h.retainGuardianCleanup(r.Instance.ID)
+		releaseGuardian := h.retainGuardianCleanup(r.Instance.ID)
 		h.fixtureAction("root-crash")
 		final := h.state(r.Instance.ID, v1.Failed)
 		if final.Instance.Execution.Components[1].ExitCode == nil {
 			t.Fatal("cancelled job original status missing")
 		}
+		releaseGuardian()
 		h.absent()
 	})
 	t.Run("guardian-crash-terminates-descendants-and-allows-restart", func(t *testing.T) {
@@ -1328,7 +1325,11 @@ func TestNativeRuntime(t *testing.T) {
 
 		identity := h.guardianCapability(r.Instance.ID)
 		moved := identity.Control + ".retained"
+		cleaned := false
 		t.Cleanup(func() {
+			if cleaned {
+				return
+			}
 			if _, err := os.Lstat(moved); err == nil {
 				if err := os.Rename(moved, identity.Control); err != nil {
 					t.Error(err)
@@ -1354,6 +1355,7 @@ func TestNativeRuntime(t *testing.T) {
 		if err := native.Stop(identity, 0); err != nil {
 			t.Fatal("restored authenticated cleanup failed", err)
 		}
+		cleaned = true
 		h.absent()
 		// Independent receipt proof, unlike waiver, now permits destructive cleanup.
 		if _, err := h.cli.Destroy(context.Background(), r.Instance.ID); err != nil {
@@ -1367,22 +1369,28 @@ func TestNativeRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = output.Close() })
-		group, err := native.Start(binary, output, output)
+		storage, releaseStorage := testAuthorityStorage(t)
+		group, err := native.Start(binary, output, output, storage)
 		if group != nil {
 			t.Cleanup(func() {
-				_ = group.Stop(0)
+				if err := group.Stop(0); err == nil {
+					releaseStorage()
+					return
+				}
 				group.Relinquish()
 				deadline := time.Now().Add(3 * time.Second)
-				for (group.Alive() || group.PGID() > 0 && syscall.Kill(-group.PGID(), 0) != syscall.ESRCH) && time.Now().Before(deadline) {
+				for !strictFixtureGroupAbsent(group) && time.Now().Before(deadline) {
 					time.Sleep(20 * time.Millisecond)
 				}
-				if group.Alive() || group.PGID() > 0 && syscall.Kill(-group.PGID(), 0) != syscall.ESRCH {
+				if !strictFixtureGroupAbsent(group) {
 					t.Error("fixture absence unverified; control preserved")
 					return
 				}
 				if err := os.RemoveAll(filepath.Dir(group.Identity.Control)); err != nil {
 					t.Error(err)
+					return
 				}
+				releaseStorage()
 			})
 		}
 		if err != nil {
@@ -1439,7 +1447,7 @@ func TestNativeRuntime(t *testing.T) {
 			time.Sleep(20 * time.Millisecond)
 		}
 		// Activation follows the saved ownership effect; the blocked probe cannot relaunch before the fault.
-		h.retainGuardianCleanup(r.Instance.ID)
+		releaseGuardian := h.retainGuardianCleanup(r.Instance.ID)
 		if err := h.process.Process.Kill(); err != nil {
 			t.Fatal(err)
 		}
@@ -1447,6 +1455,7 @@ func TestNativeRuntime(t *testing.T) {
 		h.waited = true
 		h.start()
 		h.state(r.Instance.ID, v1.Interrupted)
+		releaseGuardian()
 		h.absent()
 	})
 	t.Run("probe-timeout-with-unlimited-startup", func(t *testing.T) {
@@ -1648,7 +1657,17 @@ func TestNativeRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 3 {
-			group, err := native.Start(binary, file, file)
+			storage, releaseStorage := testAuthorityStorage(t)
+			group, err := native.Start(binary, file, file, storage)
+			if group != nil {
+				t.Cleanup(func() {
+					if err := group.Stop(0); err != nil {
+						t.Error("activation cleanup; authority preserved", err)
+						return
+					}
+					releaseStorage()
+				})
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1665,13 +1684,14 @@ func TestNativeRuntime(t *testing.T) {
 		h := newNativeHarness(t, binary)
 		r := h.run("dev")
 		h.state(r.Instance.ID, v1.RuntimeReady)
-		h.retainGuardianCleanup(r.Instance.ID)
+		releaseGuardian := h.retainGuardianCleanup(r.Instance.ID)
 		h.fixtureAction("child-crash") // root owns and joins its unreaped direct child
 		time.Sleep(100 * time.Millisecond)
 		h.state(r.Instance.ID, v1.RuntimeReady)
 		if _, err := h.cli.StopExecution(context.Background(), r.Instance.ID); err != nil {
 			t.Fatal(err)
 		}
+		releaseGuardian()
 		h.absent()
 	})
 
@@ -1758,12 +1778,15 @@ func TestNativeRuntime(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = file.Close() })
-				group, err := native.Start(binary, file, file)
+				storage, releaseStorage := testAuthorityStorage(t)
+				group, err := native.Start(binary, file, file, storage)
 				if group != nil {
 					t.Cleanup(func() {
 						if err := group.Stop(0); err != nil {
-							t.Error("inactive guardian cleanup", err)
+							t.Error("inactive guardian cleanup; authority preserved", err)
+							return
 						}
+						releaseStorage()
 					})
 				}
 				if err != nil {
@@ -1787,6 +1810,9 @@ func TestNativeRuntime(t *testing.T) {
 					if time.Now().After(aliveDeadline) {
 						t.Fatal("never-activated guardian still joined after stop")
 					}
+				}
+				if strictFixtureGroupAbsent(group) {
+					t.Fatal("zero group binding established independent fixture absence")
 				}
 				if time.Since(start) > 10*time.Second {
 					t.Fatal("inactive cancellation did not join promptly")
@@ -1930,10 +1956,24 @@ func (h *nativeHarness) guardianCapability(id string) native.Identity {
 	return h.guardianCapabilities(id)[0]
 }
 
-func (h *nativeHarness) retainGuardianCleanup(id string) {
+// strictFixtureGroupAbsent is only for fixed fixtures that keep every child in
+// their original strict group. Join status ownership before using this observation
+// for fixture erasure. Missing binding is unknown; this never authorizes signals.
+func strictFixtureGroupAbsent(group *native.Group) bool {
+	pgid := group.PGID()
+	return pgid > 0 && !group.Alive() && syscall.Kill(-pgid, 0) == syscall.ESRCH
+}
+
+// The returned closure discharges retained fallback cleanup only after the caller
+// has verified durable release; retired receipts are no longer reusable proof.
+func (h *nativeHarness) retainGuardianCleanup(id string) func() {
 	h.t.Helper()
 	identities := h.guardianCapabilities(id)
+	released := false
 	h.t.Cleanup(func() {
+		if released {
+			return
+		}
 		for _, identity := range identities {
 			if err := native.Stop(identity, 0); err != nil {
 				h.cleanupUnverified = true
@@ -1942,6 +1982,14 @@ func (h *nativeHarness) retainGuardianCleanup(id string) {
 		}
 		h.absent()
 	})
+	return func() {
+		h.t.Helper()
+		current, err := h.cli.Inspect(context.Background(), id)
+		if err != nil || current.Instance.Execution == nil || current.Instance.Execution.Attempt != identities[0].Attempt || current.Instance.Execution.Settlement == nil || current.Instance.Execution.Settlement.State != v1.ConsumerSettled {
+			h.t.Fatal("retained guardian cleanup requires exact durable consumer release", err)
+		}
+		released = true
+	}
 }
 
 // The generic fault fixture has one authenticated group containing its root and

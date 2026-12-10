@@ -497,12 +497,15 @@ func TestMCPProtocolRootExitClosesOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = reader.Close(); _ = output.Close() }()
-	group, err := native.StartProtocol(self, log, input, output, "protocol", strings.Repeat("a", 64), testAuthorityStorage(t))
+	storage, releaseStorage := testAuthorityStorage(t)
+	group, err := native.StartProtocol(self, log, input, output, "protocol", strings.Repeat("a", 64), storage)
 	if group != nil {
 		t.Cleanup(func() {
 			if err := group.Stop(0); err != nil {
-				t.Error(err)
+				t.Error("protocol cleanup; authority preserved", err)
+				return
 			}
+			releaseStorage()
 		})
 	}
 	if err != nil {

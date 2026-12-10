@@ -7,18 +7,29 @@ import (
 	"testing"
 )
 
-func testAuthorityStorage(t *testing.T) Storage {
+// The returned callback discharges the root only after joined cleanup or owned-fixture absence.
+func testAuthorityStorage(t *testing.T) (Storage, func()) {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "bls-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	return Storage{Directory: root, Owner: t.Name()}
+	verified := false
+	t.Cleanup(func() {
+		if !verified {
+			t.Log("preserved owned native authority fixture", root)
+			return
+		}
+		if err := os.RemoveAll(root); err != nil {
+			t.Error(err)
+		}
+	})
+	return Storage{Directory: root, Owner: t.Name()}, func() { verified = true }
 }
 
 func TestAuthorityStorageOwnershipAndRetirement(t *testing.T) {
-	storage := testAuthorityStorage(t)
+	storage, releaseStorage := testAuthorityStorage(t)
+	t.Cleanup(releaseStorage) // This fixture only writes files, never launches work.
 	child, err := storage.allocate()
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +87,7 @@ func TestAuthorityStorageOwnershipAndRetirement(t *testing.T) {
 func TestAuthorityStorageRejectsUnsafeLaunch(t *testing.T) {
 	for _, kind := range []string{"long-path", "permissions", "symlink"} {
 		t.Run(kind, func(t *testing.T) {
-			storage := testAuthorityStorage(t)
+			storage, releaseStorage := testAuthorityStorage(t)
 			switch kind {
 			case "long-path":
 				storage.Directory = filepath.Join(storage.Directory, strings.Repeat("x", 108))
@@ -93,15 +104,26 @@ func TestAuthorityStorageRejectsUnsafeLaunch(t *testing.T) {
 				t.Fatal("unsafe placement accepted")
 			}
 			group, err := Start("/never-executed", nil, nil, storage)
+			if group != nil {
+				t.Cleanup(func() {
+					if err := group.Stop(0); err != nil {
+						t.Error("unexpected guardian cleanup; authority preserved", err)
+						return
+					}
+					releaseStorage()
+				})
+			}
 			if group != nil || err == nil {
 				t.Fatal("unsafe storage reached guardian launch", err)
 			}
+			releaseStorage()
 		})
 	}
 }
 
 func TestAuthorityStorageEraseRetriesEmptyMarkerBoundary(t *testing.T) {
-	storage := testAuthorityStorage(t)
+	storage, releaseStorage := testAuthorityStorage(t)
+	t.Cleanup(releaseStorage) // This fixture only writes files, never launches work.
 	if err := storage.Prepare(); err != nil {
 		t.Fatal(err)
 	}
@@ -110,5 +132,31 @@ func TestAuthorityStorageEraseRetriesEmptyMarkerBoundary(t *testing.T) {
 	}
 	if err := storage.Erase(); err != nil {
 		t.Fatal("empty marker-unlink crash boundary", err)
+	}
+}
+
+func TestAuthorityStorageCleanupOwnership(t *testing.T) {
+	for _, verified := range []bool{false, true} {
+		var root string
+		t.Run(map[bool]string{false: "unverified", true: "verified"}[verified], func(t *testing.T) {
+			storage, releaseStorage := testAuthorityStorage(t)
+			root = storage.Directory
+			if err := os.WriteFile(filepath.Join(root, "witness"), []byte("owned fixture"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if verified {
+				releaseStorage()
+			} // Independent zero-launch fixture ownership.
+		})
+		// This parent created files only; no process owner exists in either branch.
+		t.Cleanup(func() {
+			if err := os.RemoveAll(root); err != nil {
+				t.Error(err)
+			}
+		})
+		_, err := os.Stat(filepath.Join(root, "witness"))
+		if verified && !os.IsNotExist(err) || !verified && err != nil {
+			t.Fatal("authority root cleanup ignored ownership", verified, err)
+		}
 	}
 }

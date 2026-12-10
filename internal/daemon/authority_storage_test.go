@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	v1 "github.com/octacian/backlot/api/v1"
+	bolt "go.etcd.io/bbolt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -19,14 +21,16 @@ import (
 	"github.com/octacian/backlot/internal/plan"
 )
 
-func testAuthorityStorage(t *testing.T) native.Storage {
+// The returned callback discharges the root only after joined cleanup or owned-fixture absence.
+func testAuthorityStorage(t *testing.T) (native.Storage, func()) {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "bls-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(root) })
-	return native.Storage{Directory: root, Owner: t.Name()}
+	owner := &nativeHarness{t: t, dir: root, waited: true, cleanupUnverified: true}
+	owner.registerStateCleanup(root, false)
+	return native.Storage{Directory: root, Owner: t.Name()}, func() { owner.cleanupUnverified = false }
 }
 
 // seedAuthority is a private filesystem residue, not a fabricated cleanup proof.
@@ -272,7 +276,7 @@ func TestAuthorityPathRejectsBeforeLaunchIntent(t *testing.T) {
 }
 
 func testKeptAuthorityRetirementRetry(t *testing.T, binary string) {
-	for _, drift := range []string{"none", "generation", "effect", "local-owner", "attempt", "cancelled", "recovery"} {
+	for _, drift := range []string{"none", "generation", "effect", "local-owner", "attempt", "cancelled", "recovery", "force"} {
 		t.Run(drift, func(t *testing.T) {
 			s, id, owner := authorityRuntimeFixture(t)
 			a := acceptHistory(t, s, id, v1.Failed, 0)
@@ -346,6 +350,38 @@ func testKeptAuthorityRetirementRetry(t *testing.T, binary string) {
 			if !entry.kept || releasedOutputs != 0 {
 				t.Fatal("failed retirement released kept/output ownership")
 			}
+			if drift == "force" {
+				entry.done = make(chan struct{})
+				close(entry.done)
+				s.executions = map[string]*execution{id: entry}
+				forced, forceErr := s.stopRuntimeRequest(context.Background(), v1.StopRequest{APIVersion: v1.Version, InstanceID: id, ExpectedAttempt: a.Result.Attempt, Force: true})
+				retained, readErr := s.store.runtime(id)
+				matches := false
+				if readErr == nil {
+					readErr = s.store.db.View(func(tx *bolt.Tx) error {
+						r, err := load(tx, id)
+						if err != nil {
+							return err
+						}
+						facts, err := consumerRecords(tx, r)
+						if err == nil {
+							matches = consumerReleaseMatches(tx, facts)
+						}
+						return err
+					})
+				}
+				if forceErr == nil || readErr != nil || len(forced.NativeOwnershipWarnings) != 0 || !reflect.DeepEqual(retained.Groups, saved.Groups) || !matches || !entry.kept || releasedOutputs != 0 {
+					t.Fatalf("force converted committed retirement into abandonment: err=%v read=%v warnings=%d groups=%d matches=%v", forceErr, readErr, len(forced.NativeOwnershipWarnings), len(retained.Groups), matches)
+				}
+				if _, err := s.store.abandonNative(context.Background(), id, a.Result.Attempt); err == nil {
+					t.Fatal("direct waiver discarded an exact committed release")
+				}
+				retained, err = s.store.runtime(id)
+				if err != nil || !reflect.DeepEqual(retained.Groups, saved.Groups) {
+					t.Fatal("direct waiver changed released native groups", err)
+				}
+
+			}
 			if err := os.Chmod(blocked, 0700); err != nil {
 				t.Fatal(err)
 			}
@@ -376,7 +412,7 @@ func testKeptAuthorityRetirementRetry(t *testing.T, binary string) {
 					t.Fatal(err)
 				}
 			}
-			if drift != "none" && drift != "recovery" {
+			if drift != "none" && drift != "recovery" && drift != "force" {
 				checkpoints := []func() bool{}
 				if drift == "cancelled" {
 					checkpoints = append(checkpoints, func() bool { return false })
@@ -412,7 +448,13 @@ func testKeptAuthorityRetirementRetry(t *testing.T, binary string) {
 					t.Fatal("recovery failed to settle retired proof", err)
 				}
 			} else {
-				final, err := s.stopKept(id, entry)
+				var final v1.Instance
+				var err error
+				if drift == "force" {
+					final, err = s.stopRuntimeRequest(context.Background(), v1.StopRequest{APIVersion: v1.Version, InstanceID: id})
+				} else {
+					final, err = s.stopKept(id, entry)
+				}
 				if err != nil || entry.kept || final.Execution.Kept || releasedOutputs != 1 || final.Execution.CollectionFailure != result.CollectionFailure {
 					t.Fatal("repaired retirement retry failed to settle kept/output owners", err)
 				}
@@ -475,5 +517,31 @@ func TestAuthorityPartialLaunchPreservesPrivateState(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(retained, "n")); err != nil {
 		t.Fatal("partial launch erased its authority boundary", err)
+	}
+}
+
+func TestAuthorityStorageCleanupOwnership(t *testing.T) {
+	for _, verified := range []bool{false, true} {
+		var root string
+		t.Run(map[bool]string{false: "unverified", true: "verified"}[verified], func(t *testing.T) {
+			storage, releaseStorage := testAuthorityStorage(t)
+			root = storage.Directory
+			if err := os.WriteFile(filepath.Join(root, "witness"), []byte("owned fixture"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if verified {
+				releaseStorage()
+			} // Independent zero-launch fixture ownership.
+		})
+		// This parent created files only; no process owner exists in either branch.
+		t.Cleanup(func() {
+			if err := os.RemoveAll(root); err != nil {
+				t.Error(err)
+			}
+		})
+		_, err := os.Stat(filepath.Join(root, "witness"))
+		if verified && !os.IsNotExist(err) || !verified && err != nil {
+			t.Fatal("authority root cleanup ignored ownership", verified, err)
+		}
 	}
 }

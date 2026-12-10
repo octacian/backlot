@@ -1369,22 +1369,28 @@ func TestNativeRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = output.Close() })
-		group, err := native.Start(binary, output, output, testAuthorityStorage(t))
+		storage, releaseStorage := testAuthorityStorage(t)
+		group, err := native.Start(binary, output, output, storage)
 		if group != nil {
 			t.Cleanup(func() {
-				_ = group.Stop(0)
+				if err := group.Stop(0); err == nil {
+					releaseStorage()
+					return
+				}
 				group.Relinquish()
 				deadline := time.Now().Add(3 * time.Second)
-				for (group.Alive() || group.PGID() > 0 && syscall.Kill(-group.PGID(), 0) != syscall.ESRCH) && time.Now().Before(deadline) {
+				for !strictFixtureGroupAbsent(group) && time.Now().Before(deadline) {
 					time.Sleep(20 * time.Millisecond)
 				}
-				if group.Alive() || group.PGID() > 0 && syscall.Kill(-group.PGID(), 0) != syscall.ESRCH {
+				if !strictFixtureGroupAbsent(group) {
 					t.Error("fixture absence unverified; control preserved")
 					return
 				}
 				if err := os.RemoveAll(filepath.Dir(group.Identity.Control)); err != nil {
 					t.Error(err)
+					return
 				}
+				releaseStorage()
 			})
 		}
 		if err != nil {
@@ -1651,7 +1657,17 @@ func TestNativeRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 		for range 3 {
-			group, err := native.Start(binary, file, file, testAuthorityStorage(t))
+			storage, releaseStorage := testAuthorityStorage(t)
+			group, err := native.Start(binary, file, file, storage)
+			if group != nil {
+				t.Cleanup(func() {
+					if err := group.Stop(0); err != nil {
+						t.Error("activation cleanup; authority preserved", err)
+						return
+					}
+					releaseStorage()
+				})
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1762,12 +1778,15 @@ func TestNativeRuntime(t *testing.T) {
 					t.Fatal(err)
 				}
 				t.Cleanup(func() { _ = file.Close() })
-				group, err := native.Start(binary, file, file, testAuthorityStorage(t))
+				storage, releaseStorage := testAuthorityStorage(t)
+				group, err := native.Start(binary, file, file, storage)
 				if group != nil {
 					t.Cleanup(func() {
 						if err := group.Stop(0); err != nil {
-							t.Error("inactive guardian cleanup", err)
+							t.Error("inactive guardian cleanup; authority preserved", err)
+							return
 						}
+						releaseStorage()
 					})
 				}
 				if err != nil {
@@ -1791,6 +1810,9 @@ func TestNativeRuntime(t *testing.T) {
 					if time.Now().After(aliveDeadline) {
 						t.Fatal("never-activated guardian still joined after stop")
 					}
+				}
+				if strictFixtureGroupAbsent(group) {
+					t.Fatal("zero group binding established independent fixture absence")
 				}
 				if time.Since(start) > 10*time.Second {
 					t.Fatal("inactive cancellation did not join promptly")
@@ -1932,6 +1954,14 @@ func (h *nativeHarness) guardianCapabilities(id string) []native.Identity {
 func (h *nativeHarness) guardianCapability(id string) native.Identity {
 	h.t.Helper()
 	return h.guardianCapabilities(id)[0]
+}
+
+// strictFixtureGroupAbsent is only for fixed fixtures that keep every child in
+// their original strict group. Join status ownership before using this observation
+// for fixture erasure. Missing binding is unknown; this never authorizes signals.
+func strictFixtureGroupAbsent(group *native.Group) bool {
+	pgid := group.PGID()
+	return pgid > 0 && !group.Alive() && syscall.Kill(-pgid, 0) == syscall.ESRCH
 }
 
 // The returned closure discharges retained fallback cleanup only after the caller

@@ -73,7 +73,8 @@ func TestManagedForceRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = log.Close() })
-	group, err := native.Start(binary, log, log, testAuthorityStorage(t))
+	storageFixture, releaseStorage := testAuthorityStorage(t)
+	group, err := native.Start(binary, log, log, storageFixture)
 	cleaned := false
 	if group != nil {
 		t.Cleanup(func() {
@@ -92,7 +93,9 @@ func TestManagedForceRestart(t *testing.T) {
 			}
 			if err := os.RemoveAll(filepath.Dir(group.Identity.Control)); err != nil {
 				t.Error(err)
+				return
 			}
+			releaseStorage()
 		})
 	}
 	if err != nil {
@@ -109,6 +112,7 @@ func TestManagedForceRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	cleaned = true
+	releaseStorage()
 	identity.Boot = ""
 	r.Identity = &identity
 	r.Status = "uncertain"

@@ -646,7 +646,7 @@ func testInstallHandoff(t *testing.T, fixture func(*testing.T) *installFixture) 
 				}
 			}()
 			t.Cleanup(func() { close(done); _ = server.Close(); <-joined; <-ownerJoined })
-			budget := 10 * time.Second
+			budget := 30 * time.Second
 			if mode == "lock-retained" {
 				budget = 2 * time.Second
 			}

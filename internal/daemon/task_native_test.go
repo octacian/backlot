@@ -364,8 +364,8 @@ func TestTaskParentMutationFences(t *testing.T) {
 				h.state(parent.ID, v1.Failed)
 				h.state(task.Instance.ID, v1.Cancelled)
 			case "crash-recovery":
-				h.retainGuardianCleanup(parent.ID)
-				h.retainGuardianCleanup(task.Instance.ID)
+				releaseParent := h.retainGuardianCleanup(parent.ID)
+				releaseTask := h.retainGuardianCleanup(task.Instance.ID)
 				if err := h.process.Process.Kill(); err != nil {
 					t.Fatal(err)
 				}
@@ -374,6 +374,8 @@ func TestTaskParentMutationFences(t *testing.T) {
 				h.start()
 				h.state(task.Instance.ID, v1.Interrupted)
 				h.state(parent.ID, v1.Interrupted)
+				releaseParent()
+				releaseTask()
 			}
 		})
 	}
@@ -413,8 +415,8 @@ func TestTaskUnknownRecoveryRemainsInspectable(t *testing.T) {
 	if !launched {
 		t.Fatal("real task launch missing")
 	}
-	h.retainGuardianCleanup(parent.ID)
-	h.retainGuardianCleanup(child.ID)
+	releaseParent := h.retainGuardianCleanup(parent.ID)
+	releaseChild := h.retainGuardianCleanup(child.ID)
 	fixtures, err := h.cli.Fixtures(context.Background(), v1.FixturesRequest{APIVersion: v1.Version, InstanceID: parent.ID, Component: "server"})
 	if err != nil || len(fixtures.Fixtures) != 1 {
 		t.Fatal("parent data fixture unavailable", err)
@@ -522,6 +524,8 @@ func TestTaskUnknownRecoveryRemainsInspectable(t *testing.T) {
 			t.Fatal("restored exact launch authority failed to settle independently", err)
 		}
 	}
+	releaseParent()
+	releaseChild()
 	if _, err := h.cli.Destroy(context.Background(), parent.ID); err != nil {
 		t.Fatal("verified parent/child fixture cleanup failed", err)
 	}

@@ -75,16 +75,16 @@ type Group struct {
 }
 
 // Start creates an inactive authority; no application starts before Activate.
-func Start(executable string, stdout, stderr *os.File) (*Group, error) {
-	return start(executable, stdout, stderr, "strict", "", "", nil)
+func Start(executable string, stdout, stderr *os.File, storage Storage) (*Group, error) {
+	return start(executable, stdout, stderr, "strict", "", "", nil, storage)
 }
 
 // StartApplication creates an inactive session authority for one application attempt.
-func StartApplication(executable string, stdout, stderr *os.File, component, attempt string) (*Group, error) {
+func StartApplication(executable string, stdout, stderr *os.File, component, attempt string, storage Storage) (*Group, error) {
 	if component == "" || attempt == "" {
 		return nil, errors.New("application attempt identity missing")
 	}
-	group, err := start(executable, stdout, stderr, "application", component, attempt, nil)
+	group, err := start(executable, stdout, stderr, "application", component, attempt, nil, storage)
 	if err != nil {
 		err = &authorityError{message: "native application guardian could not start; preserve uncertain launch ownership", cause: err}
 	}
@@ -93,22 +93,28 @@ func StartApplication(executable string, stdout, stderr *os.File, component, att
 
 // StartProtocol creates an inactive application authority with private protocol pipes.
 // The caller owns all supplied files and must journal Identity before activation.
-func StartProtocol(executable string, log, input, output *os.File, component, attempt string) (*Group, error) {
+func StartProtocol(executable string, log, input, output *os.File, component, attempt string, storage Storage) (*Group, error) {
 	if component == "" || attempt == "" {
 		return nil, errors.New("application attempt identity missing")
 	}
-	return start(executable, log, log, "application", component, attempt, []*os.File{input, output})
+	return start(executable, log, log, "application", component, attempt, []*os.File{input, output}, storage)
 }
 
-func start(executable string, stdout, stderr *os.File, purpose, component, attempt string, protocol []*os.File) (*Group, error) {
+func start(executable string, stdout, stderr *os.File, purpose, component, attempt string, protocol []*os.File, storage Storage) (*Group, error) {
 	boot, err := CurrentBoot()
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp("/tmp", "blctl-")
+	dir, err := storage.allocate()
 	if err != nil {
 		return nil, err
 	}
+	spawned := false
+	defer func() {
+		if !spawned {
+			_ = os.Remove(dir)
+		}
+	}()
 	token := make([]byte, 32)
 	if _, err = rand.Read(token); err != nil {
 		return nil, err
@@ -137,12 +143,13 @@ func start(executable string, stdout, stderr *os.File, purpose, component, attem
 		_ = events.Close()
 		return nil, err
 	}
+	spawned = true
 	id, identityErr := identify(cmd.Process.Pid)
 	if identityErr != nil {
 		id.PID = cmd.Process.Pid
 	}
 	id.Protocol, id.Purpose, id.Component, id.Attempt = 1, purpose, component, attempt
-	id.Control = filepath.Join(dir, "control.sock")
+	id.Control = filepath.Join(dir, "s")
 	id.Token = hex.EncodeToString(token)
 	id.Boot = boot
 	g := &Group{Identity: id, control: control, events: events, done: make(chan struct{}), statusDone: make(chan struct{}), ready: make(chan struct{}), anchorReady: make(chan struct{})}

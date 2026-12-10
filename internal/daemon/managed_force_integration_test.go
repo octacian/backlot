@@ -73,7 +73,7 @@ func TestManagedForceRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = log.Close() })
-	group, err := native.Start(binary, log, log)
+	group, err := native.Start(binary, log, log, testAuthorityStorage(t))
 	cleaned := false
 	if group != nil {
 		t.Cleanup(func() {

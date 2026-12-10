@@ -356,7 +356,7 @@ func TestNativeRecoveryRetainsObservations(t *testing.T) {
 			h.write()
 			ready := h.state(h.run("dev").Instance.ID, v1.RuntimeReady).Instance
 			id := ready.ID
-			h.retainGuardianCleanup(id)
+			releaseGuardians := h.retainGuardianCleanup(id)
 			authorities := h.guardianCapabilities(id)
 			if len(authorities) < 2 {
 				t.Fatal("readiness and application authorities not exercised")
@@ -452,6 +452,12 @@ func TestNativeRecoveryRetainsObservations(t *testing.T) {
 				t.Fatal(err)
 			}
 			restored = true
+			for _, authority := range authorities {
+				observed, err := native.StopResult(authority, 0)
+				if err != nil || observed == nil || observed.Confidence != v1.ObservedEmpty {
+					t.Fatal("exact launch receipt not independently verified", err)
+				}
+			}
 			released, err := h.cli.StopExecution(context.Background(), id)
 			if err != nil {
 				t.Fatal("independent all-launch proof did not release", err)
@@ -460,12 +466,7 @@ func TestNativeRecoveryRetainsObservations(t *testing.T) {
 			if current == nil || current.Settlement == nil || current.Settlement.State != v1.ConsumerSettled || current.Settlement.Cause != v1.SettlementExplicitStop || current.Settlement.ObservedAt == "" || current.CleanupFailure != "" || len(current.NativeCleanup) != 1 || current.NativeCleanup[0] != observation || current.CompletedAt != completion || current.CollectionFailure != gap || released.Instance.Status != v1.Interrupted || current.Outcome != v1.Interrupted || len(released.Instance.NativeOwnershipWarnings) != 0 {
 				t.Fatal("verified current release rewrote history or required force")
 			}
-			for _, authority := range authorities {
-				observed, err := native.StopResult(authority, 0)
-				if err != nil || observed == nil || observed.Confidence != v1.ObservedEmpty {
-					t.Fatal("exact launch receipt not independently verified", err)
-				}
-			}
+			releaseGuardians()
 			h.absent()
 			doctor, err := h.cli.Doctor(context.Background(), v1.DoctorRequest{APIVersion: v1.Version, InstanceID: id})
 			if err != nil {

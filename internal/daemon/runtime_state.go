@@ -369,6 +369,9 @@ func (s *store) recoverExecutionContext(ctx context.Context, id string, cause v1
 		return err
 	}
 	if !needed {
+		if released {
+			return (native.Storage{Directory: s.directory, Owner: id}).Retire(r.Groups)
+		}
 		return nil
 	}
 	result := *instance.Execution

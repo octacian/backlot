@@ -171,7 +171,7 @@ func (s *store) recoverManaged() error {
 		return err
 	}
 	if r.Identity == nil && !r.Pending {
-		return nil
+		return s.retireManagedStorage(r)
 	}
 	if err := s.stopManaged(&r, nil); err != nil {
 		r.Status = "uncertain"
@@ -181,6 +181,15 @@ func (s *store) recoverManaged() error {
 		r.Failure = "daemon interruption; explicit gateway start required"
 	}
 	return s.saveManaged(r)
+}
+
+// retireManagedStorage preserves relinquished authorities: a waiver is not proof
+// that their guardians have exited. Current authenticated launches retire separately.
+func (s *store) retireManagedStorage(r managedRecord) error {
+	if len(r.NativeAbandonments) != 0 {
+		return nil
+	}
+	return (native.Storage{Directory: s.directory, Owner: native.ManagedOwner}).Erase()
 }
 
 func (s *store) stopManaged(r *managedRecord, group *native.Group) error {
@@ -198,6 +207,7 @@ func (s *store) stopManaged(r *managedRecord, group *native.Group) error {
 		// The intent predates this boot; no inactive helper can have survived.
 		r.Pending, r.PendingBoot = false, ""
 	}
+	retired := r.Identity
 	if r.Identity != nil {
 		if (r.Identity.Protocol != 0 && (r.Identity.Purpose != "strict" || r.Identity.Protocol != 1)) || group != nil && group.Identity != *r.Identity {
 			return problem("gateway_ownership", "managed guardian strict policy binding mismatch; preserve uncertain resources")
@@ -214,7 +224,15 @@ func (s *store) stopManaged(r *managedRecord, group *native.Group) error {
 		r.Identity = nil
 	}
 	r.Status, r.Failure = "stopped", ""
-	return s.saveManaged(*r)
+	if err := s.saveManaged(*r); err != nil {
+		return err
+	}
+	if retired != nil {
+		if err := (native.Storage{Directory: s.directory, Owner: native.ManagedOwner}).Retire([]native.Identity{*retired}); err != nil {
+			return err
+		}
+	}
+	return s.retireManagedStorage(*r)
 }
 
 func (s *service) gatewayControl(ctx context.Context, action string, request v1.GatewayRequest) (v1.GatewayResponse, error) {
@@ -340,7 +358,7 @@ func (s *service) gatewayControlLocked(ctx context.Context, action string, reque
 		}
 		expected := r
 		if err := s.store.stopManaged(&r, s.gatewayGroup); err != nil {
-			if !request.Force {
+			if !request.Force || r.Identity == nil && !r.Pending {
 				return v1.GatewayResponse{}, err
 			}
 			nativeResult := (*native.Exit)(nil)
@@ -521,6 +539,17 @@ func (s *service) startManaged(ctx context.Context, r *managedRecord) (result er
 	if _, err := exec.LookPath(r.Config.Executable); err != nil {
 		return problem("gateway_config", "configured native Caddy executable is unavailable or not executable")
 	}
+	authorityStorage := native.Storage{Directory: s.directory, Owner: native.ManagedOwner}
+	// A stopped gateway may have residual authorities after a retirement failure.
+	if r.Identity != nil || r.Pending {
+		return problem("gateway_ownership", "previous guardian ownership remains; stop before starting replacement")
+	}
+	if err := s.store.retireManagedStorage(*r); err != nil {
+		return err
+	}
+	if err := authorityStorage.Prepare(); err != nil {
+		return err
+	}
 	root, saved, storage := managedPaths(s.directory)
 	u, _ := url.Parse(r.Config.Endpoint)
 	// Bind checks are observations, never reservations. Subsequent guardian
@@ -587,7 +616,7 @@ func (s *service) startManaged(ctx context.Context, r *managedRecord) (result er
 	if err := s.store.saveManaged(*r); err != nil {
 		return err
 	}
-	group, startErr := native.Start(executable, log, log)
+	group, startErr := native.Start(executable, log, log, authorityStorage)
 	if group == nil {
 		r.Pending, r.PendingBoot = false, ""
 		return errors.Join(startErr, s.store.saveManaged(*r))

@@ -144,7 +144,7 @@ func (s *store) recordConsumerRelease(ctx context.Context, id string, j runtimeR
 	if !release.valid() {
 		return problem("state_corrupt", "invalid consumer release operation; preserved")
 	}
-	return s.db.Update(func(tx *bolt.Tx) error {
+	err = s.db.Update(func(tx *bolt.Tx) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -195,4 +195,8 @@ func (s *store) recordConsumerRelease(ctx context.Context, id string, j runtimeR
 		journal.Release = release
 		return put(tx, "runtime", id, journal)
 	})
+	if err != nil {
+		return err
+	}
+	return (native.Storage{Directory: s.directory, Owner: id}).Retire(j.Groups)
 }

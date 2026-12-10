@@ -183,7 +183,7 @@ func TestApplicationSessionAndStrictHelperPolicies(t *testing.T) {
 	t.Run("application-reaches-child-group", func(t *testing.T) {
 		ready := filepath.Join(root, "ready")
 		expired := filepath.Join(root, "expired")
-		group, err := StartApplication(binary, log, log, "app", strings.Repeat("a", 64))
+		group, err := StartApplication(binary, log, log, "app", strings.Repeat("a", 64), testAuthorityStorage(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -240,7 +240,7 @@ func TestApplicationSessionAndStrictHelperPolicies(t *testing.T) {
 		}
 	})
 	t.Run("inactive-application-no-fabricated-scans", func(t *testing.T) {
-		group, err := StartApplication(binary, log, log, "app", strings.Repeat("a", 64))
+		group, err := StartApplication(binary, log, log, "app", strings.Repeat("a", 64), testAuthorityStorage(t))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +252,7 @@ func TestApplicationSessionAndStrictHelperPolicies(t *testing.T) {
 		}
 	})
 	t.Run("strict-helper-retains-strong-proof", func(t *testing.T) {
-		group, err := Start(binary, log, log)
+		group, err := Start(binary, log, log, testAuthorityStorage(t))
 		if err != nil {
 			t.Fatal(err)
 		}

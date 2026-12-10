@@ -106,7 +106,13 @@ Actual state/lease/evidence policy comes from daemon startup flags, not machine
 `storage` declarations. Inspect it with `daemon config`; see
 [effective versus reserved settings](manifest.md#machine-schema-and-results).
 Unix socket paths have OS length limits: choose a short private directory if a
-long configured path cannot bind.
+long configured path cannot bind. Native guardian sockets require additional path
+space and reject an overlong path before guardian launch. Select persistent state
+storage outside automatically cleaned temporary directories. New native authorities
+and authenticated cleanup receipts live privately below `STATE_DIR/n`; old recorded
+control paths remain recoverable in place. Receipts remain until durable consumer
+release. Released files are retired during cleanup; successful instance destroy also
+erases residual authorities from earlier attempts through its existing erasure retry.
 
 The directory must be user-owned and private (0700); socket, database, lock and
 startup log are private (0600). Unsafe existing permissions, symlinked final state

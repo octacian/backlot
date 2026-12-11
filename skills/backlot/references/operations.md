@@ -86,7 +86,7 @@ Go installs into `GOBIN` when set, otherwise into `bin` under the first `GOPATH`
 directory (default `$HOME/go/bin`). Put that directory on PATH if it is not already
 there. This path downloads and builds the command without a repository checkout,
 Make or a separate `go mod download` step. It does not install the example files;
-the [macOS quickstart](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/macos-quickstart/README.md#prepare-once) explains
+the [macOS quickstart](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/macos-quickstart/README.md#prepare-once) explains
 how to obtain those.
 
 `@latest` follows Go's version selection: before a release exists it resolves to
@@ -347,7 +347,7 @@ To refresh the daemon's startup PATH after changing shell/tool setup, stop it
 normally, wait for exit/lock release, then explicitly start it from the intended
 context with the same `--state-dir`. Keep the state directory and retained data.
 Recheck scoped doctor; apply changed selection to a scene only through its existing
-explicit start/restart lifecycle. See [daemon commands](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/daemon.md#commands).
+explicit start/restart lifecycle. See [daemon commands](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/daemon.md#commands).
 
 Never remove retained data while a consumer may still run. A cleanup failure is a
 failure, with remaining handles preserved for recovery. Private state and captured

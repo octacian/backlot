@@ -146,7 +146,7 @@ Readiness and runtime liveness retain existing detectors; attachment adds no
 continuous health probes. Log delivery uses existing retained pages and gaps,
 selecting the accepted attempt without a new ordering/completeness/replay promise.
 Standalone status-follow/logs remain observers. See the
-[attached execution decision](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261022T194804759Z-bind-attached-persistent-execution-to-one-daemon-owned-attempt.md).
+[attached execution decision](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/adr/20261022T194804759Z-bind-attached-persistent-execution-to-one-daemon-owned-attempt.md).
 
 ### Recorded selection and stop
 
@@ -170,7 +170,7 @@ recorded IDs. No force or path-only adoption exists. Project subdirectories with
 an unchanged Git checkout have no separately persisted inode identity; selection
 uses their recorded canonical location. Non-Git projects use the recorded project
 root as checkout identity; before any record exists, supply `--project` explicitly.
-See the [selection rationale and stored-state boundaries](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261021T000615495Z-resolve-persistent-scenes-from-recorded-identity-and-sample-status.md).
+See the [selection rationale and stored-state boundaries](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/adr/20261021T000615495Z-resolve-persistent-scenes-from-recorded-identity-and-sample-status.md).
 
 Finite named start/status/stop results are `SceneResponse`: API/daemon generation, outcome, optional
 `result: InstanceResponse`, and canonical checkout/selector metadata. `not_found`
@@ -391,7 +391,7 @@ copy metadata remain supported. Version9 fences older readers; downgrade is unsu
 
 Persistent startup can show declared fixture details, including selected secrets.
 See [selection, output and lifecycle behavior](manifest.md#components-and-scenes)
-and the [seeded example](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/macos-quickstart/README.md#seeded-demo-account).
+and the [seeded example](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/macos-quickstart/README.md#seeded-demo-account).
 
 ## Bounded recorded discovery and active policy
 
@@ -426,6 +426,6 @@ changed membership can be missed. They are neither snapshots nor mutation author
 lease and evidence retention from captured **daemon-startup policy**. It does not
 reload files or invent original flag provenance. `daemon start` against a running
 daemon leaves that policy unchanged; inspect it, then explicitly stop/start to
-apply different settings. See [local composition](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/manifest.md#discover-declarations-before-setup)
+apply different settings. See [local composition](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/manifest.md#discover-declarations-before-setup)
 for prospective caller settings. New read contracts on an older daemon fail with
 `unsupported_feature`; no autostart, retry or fallback mutation occurs.

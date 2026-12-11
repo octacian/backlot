@@ -4,7 +4,7 @@
 
 This reference describes the current executable. Use `backlot COMMAND --help`
 for its complete options. Contributor build/test tooling lives in
-[Testing and tooling](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/testing.md#commands).
+[Testing and tooling](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/testing.md#commands).
 
 Manifest argv entries may be scalar strings or [explicit composed values](manifest.md#compose-explicit-values),
 with one resolved value per argument. Arguments forwarded after `--` stay literal;
@@ -763,7 +763,7 @@ claims with survivor risk. `destroy --force ID` and `shared destroy --force SERV
 waive shared ownership proof only; consumer/native/private-resource fences remain
 unless separately authorized by their dedicated acknowledgement.
 These are distinct recovery decisions, not general cleanup bypasses. Read
-[native recovery](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/daemon.md#native-execution) and [shared force cleanup](containers.md#explicit-operator-force-cleanup)
+[native recovery](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/daemon.md#native-execution) and [shared force cleanup](containers.md#explicit-operator-force-cleanup)
 before use. Normal cleanup always uses authenticated recorded ownership.
 
 `shared destroy SERVICE_ID` retires the selected physical generation after
@@ -982,7 +982,7 @@ This inventory is not a command/flag catalog. `version --json` additionally carr
 
 `schema` emits the exact embedded Draft 2020-12 document in both human and JSON
 modes, a finite raw-schema exception to ordinary result envelopes. Runtime strict
-validation remains authoritative. See [declaration/configuration discovery](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/manifest.md#discover-declarations-before-setup),
+validation remains authoritative. See [declaration/configuration discovery](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/manifest.md#discover-declarations-before-setup),
 [recorded filters and active policy](daemon.md#bounded-recorded-discovery-and-active-policy)
 and [finite log pages](evidence.md#finite-retained-log-pages).
 
@@ -1047,7 +1047,7 @@ These execution fields live under `instance.execution` (or
 collection or cleanup remains a nonzero run. A failed test can have a complete
 successful export. `native_cleanup.confidence: observed_empty` is bounded evidence
 that permits release under the documented missed-process risk, not universal
-absence; see [native supervision](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/daemon.md#native-execution).
+absence; see [native supervision](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/daemon.md#native-execution).
 
 For a finite log page, successful access may still return partial/unknown evidence:
 

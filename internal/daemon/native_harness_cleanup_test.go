@@ -5,7 +5,9 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
@@ -115,8 +117,18 @@ func nativeHarnessShutdownFailureRetainsNoPIDState(t *testing.T, mode string) {
 }
 
 func TestNativeHarnessShutdownBudgets(t *testing.T) {
+	t.Run("stop-deadline", func(t *testing.T) {
+		done := make(chan error, 1)
+		done <- nil
+		result := finishNativeHarnessOwner(func(ctx context.Context) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}, done, func() error { t.Error("joined owner killed"); return nil }, 20*time.Millisecond, 15*time.Second, 15*time.Second)
+		if !errors.Is(result.stopErr, context.DeadlineExceeded) || !result.joined || result.killed || result.ownerErr != nil {
+			t.Fatal("stop deadline lost owner join", result)
+		}
+	})
 	t.Run("stop-no-response", func(t *testing.T) {
-
 		socket := filepath.Join(shortTemp(t), "no-response.sock")
 		listener, err := net.Listen("unix", socket)
 		if err != nil {
@@ -125,14 +137,20 @@ func TestNativeHarnessShutdownBudgets(t *testing.T) {
 		if err := os.Chmod(socket, 0600); err != nil {
 			t.Fatal(err)
 		}
-		entered := make(chan struct{}, 1)
+		entered := make(chan struct{})
 		finished := make(chan struct{})
 		release := make(chan struct{})
 		var once sync.Once
 		releaseHandler := func() { once.Do(func() { close(release) }) }
 		defer releaseHandler()
 		server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			entered <- struct{}{}
+			// Reading the POST body lets net/http watch the connection for
+			// cancellation while this handler waits without sending a response.
+			if _, err := io.Copy(io.Discard, r.Body); err != nil {
+				t.Error(err)
+				return
+			}
+			close(entered)
 			select {
 			case <-r.Context().Done():
 			case <-release:
@@ -146,23 +164,49 @@ func TestNativeHarnessShutdownBudgets(t *testing.T) {
 		defer cli.Close()
 		done := make(chan error, 1)
 		done <- nil
-		start := time.Now()
-		result := finishNativeHarnessOwner(func(ctx context.Context) error { _, err := cli.Stop(ctx); return err }, done, func() error { t.Error("joined owner killed"); return nil }, 20*time.Millisecond, 20*time.Millisecond, 20*time.Millisecond)
+		requestCtx, cancelRequest := context.WithCancel(context.Background())
+		var result nativeHarnessShutdown
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			result = finishNativeHarnessOwner(func(ctx context.Context) error {
+				ctx, cancel := context.WithCancel(ctx)
+				defer cancel()
+				stopCancellation := context.AfterFunc(requestCtx, cancel)
+				defer stopCancellation()
+				_, err := cli.Stop(ctx)
+				return err
+			}, done, func() error { t.Error("joined owner killed"); return nil }, 15*time.Second, 15*time.Second, 15*time.Second)
+		}()
+		defer func() {
+			cancelRequest()
+			select {
+			case <-stopped:
+			case <-time.After(15 * time.Second):
+				t.Error("stop owner did not join")
+			}
+		}()
+		// Only the context-only case above has a tiny deadline: IPC setup must
+		// reach the handler before cancellation can prove request cleanup.
 		select {
 		case <-entered:
-		default:
+		case <-time.After(15 * time.Second):
 			t.Fatal("no actual authenticated stop request")
 		}
-		if result.stopErr == nil || !result.joined || time.Since(start) > 10*time.Second {
+		cancelRequest()
+		select {
+		case <-stopped:
+		case <-time.After(15 * time.Second):
+			t.Fatal("stop request unbounded")
+		}
+		if result.stopErr == nil || !result.joined || result.killed || result.ownerErr != nil {
 			t.Fatal("stop request unbounded", result)
 		}
-		releaseHandler()
 		select {
 		case <-finished:
-		case <-time.After(time.Second):
+		case <-time.After(15 * time.Second):
 			t.Fatal("cancelled stop handler did not join")
 		}
-
 	})
 	t.Run("unjoined-after-kill", func(t *testing.T) {
 		done := make(chan error)
@@ -177,7 +221,7 @@ func TestNativeHarnessShutdownBudgets(t *testing.T) {
 		done := make(chan error, 1)
 		cause := context.Canceled
 		done <- cause
-		result := finishNativeHarnessOwner(func(context.Context) error { return nil }, done, func() error { t.Error("joined owner killed"); return nil }, time.Second, time.Second, time.Second)
+		result := finishNativeHarnessOwner(func(context.Context) error { return nil }, done, func() error { t.Error("joined owner killed"); return nil }, 15*time.Second, 15*time.Second, 15*time.Second)
 		if result.ownerErr != cause || !result.joined {
 			t.Fatal("owner exit suppressed", result)
 		}

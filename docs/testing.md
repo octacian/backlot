@@ -206,7 +206,8 @@ The independent consumer is a manual
 browser shards or repeated lifecycle checks. It does not use path detection.
 
 The [race script](../.github/scripts/race.sh) runs all Go packages on each
-platform. One job runs every package except the daemon. Three jobs each run
+platform. The repository job runs every package except the daemon alongside
+static checks. Three jobs each run
 two independent daemon test processes and join both before reporting their
 result. Top-level tests stay with their subtests. One group covers the complement
 of the others, including new tests, fuzz seeds and examples. Keep new executable
@@ -418,7 +419,7 @@ BACKLOT_DOCKER_TEST_ENDPOINT=unix:///absolute/local/docker.sock \
 
 It checks real CLI/native/container environment, argv, readiness and SQL connection
 strings, original application failures, redaction and authenticated cleanup. The
-Docker job runs the early flow and the PostgreSQL job runs the shared SQL case.
+Docker job runs the early flow and the Recovery job runs the shared SQL case.
 
 ## HTTPS/mixed integration
 
@@ -852,9 +853,9 @@ BACKLOT_DOCKER_TEST_ENDPOINT=unix:///absolute/local/docker.sock \
 
 The complete suite covers lifecycle, permissions, interrupted SQL effects,
 bootstrap/credential drift, force/dependency fences, stalled connections and
-cancellation. The Linux PostgreSQL and Recovery jobs pre-pull PostgreSQL 17
-and split this suite between them. PostgreSQL also runs `TestCompositionSharedSQL`.
-Run the entire PostgreSQL suite locally with
+cancellation. The Linux PostgreSQL, Recovery and Gateway jobs pre-pull PostgreSQL 17
+and split this suite between them. Recovery also runs `TestCompositionSharedSQL`.
+Use this command for the entire local PostgreSQL suite.
 
 ```sh
 BACKLOT_DOCKER_TEST_ENDPOINT=unix:///absolute/local/docker.sock \

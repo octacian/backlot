@@ -13,6 +13,11 @@ concurrency:
   group: check-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The PostgreSQL wildcard excludes exactly the cases assigned to other hosts.
+env:
+  PG_GATEWAY_TESTS: '^TestSharedPostgreSQLDriftForce$'
+  PG_RECOVERY_TESTS: '^TestSharedPostgreSQL(SQLRecovery|Lifecycle)$'
+
 jobs:
   changes:
     uses: ./.github/workflows/changes.yml
@@ -25,7 +30,7 @@ jobs:
   static:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check == 'true') }}
-    name: Static (${{ matrix.os }})
+    name: Repository (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -39,10 +44,17 @@ jobs:
           cache-dependency-path: |
             go.sum
             Makefile
-      - name: Verify repository
-        run: make check-static
-      - name: Verify native identity adapter without cgo
-        run: CGO_ENABLED=0 go test ./internal/native ./internal/native/procidentity -count=1 -v
+            .golangci.yml
+      - name: Verify static checks, non-cgo identity and non-daemon race tests
+        run: |
+          # Finish both readers before module tidying can edit their inputs.
+          bash .github/scripts/race.sh packages &
+          packages=$!
+          status=0
+          make check-static || status=1
+          CGO_ENABLED=0 go test ./internal/native ./internal/native/procidentity -count=1 -v || status=1
+          wait "$packages" || status=1
+          exit "$status"
       - name: Verify module metadata
         run: |
           go mod tidy
@@ -56,7 +68,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, ubuntu-24.04]
-        shard: [native, lifecycle, remaining, packages]
+        shard: [native, lifecycle, remaining]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -79,7 +91,7 @@ jobs:
         os: [macos-15, ubuntu-24.04]
     runs-on: ubuntu-24.04
     steps:
-      - name: Require static checks and all race shards on both platforms
+      - name: Require repository checks and all daemon shards on both platforms
         run: |
           test "${{ needs.static.result }}" = success
           test "${{ needs.race.result }}" = success
@@ -109,6 +121,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/backlot-tools"
           GOBIN="$RUNNER_TEMP/backlot-tools" go install github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.7 &
           caddy=$!
+          go test -c -race -o "$RUNNER_TEMP/daemon.test" ./internal/daemon &
+          daemon=$!
           (
             if [[ "$SUITE" == HTTPS ]] || ! command -v lsof; then
               sudo apt-get update
@@ -123,14 +137,17 @@ jobs:
                 docker pull mcr.microsoft.com/playwright:v1.64.1-noble
                 docker build --pull=false -t backlot-container-chromium-https:local examples/container-chromium-https
                 ;;
-              Gateway) docker pull caddy:2.11.7 ;;
+              Gateway)
+                docker pull caddy:2.11.7
+                docker pull postgres:17
+                ;;
               *) exit 1 ;;
             esac
           ) &
           images=$!
           # A bare wait loses prerequisite failures. Join every owner before tests.
           status=0
-          for pid in "$caddy" "$host" "$images"; do
+          for pid in "$caddy" "$daemon" "$host" "$images"; do
             wait "$pid" || status=1
           done
           exit "$status"
@@ -141,8 +158,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/backlot-install"
           install -m 0755 bin/backlot-linux-amd64 "$RUNNER_TEMP/backlot-install/backlot"
           "$RUNNER_TEMP/backlot-install/backlot" version --json
+          cd internal/daemon
           BACKLOT_INSTALLED_TEST_BINARY="$RUNNER_TEMP/backlot-install/backlot" \
-            go test -race ./internal/daemon -run '^TestInstalledBinary$' -count=1 -v
+            "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.run '^TestInstalledBinary$' -test.count=1 -test.v -test.timeout=10m
       - name: Early native and bridge HTTPS trust and cleanup
         if: matrix.suite == 'HTTPS'
         env:
@@ -153,7 +171,8 @@ jobs:
         run: |
           export BACKLOT_CADDY_TEST_BINARY="$RUNNER_TEMP/backlot-tools/caddy"
           export BACKLOT_INSTALLED_TEST_BINARY="$RUNNER_TEMP/backlot-install/backlot"
-          go test -race ./internal/daemon -run '^(TestLinuxHTTPS|TestStartupLoadingRuntime)$' -count=1 -v -timeout=15m
+          cd internal/daemon
+          "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.run '^(TestLinuxHTTPS|TestStartupLoadingRuntime)$' -test.count=1 -test.v -test.timeout=15m
       - name: Gateway and HTTPS runtime gates
         if: matrix.suite == 'Gateway'
         env:
@@ -161,7 +180,22 @@ jobs:
         run: |
           export BACKLOT_CADDY_TEST_BINARY="$RUNNER_TEMP/backlot-tools/caddy"
           go test -race ./internal/gateway -count=1 -v -timeout=15m
-          go test -race ./internal/daemon -run '^(TestHTTPSRuntime|TestManagedHTTPSRuntime|TestManagedForceRestart|TestGatewayDefaultConfig|TestContainerManagedHTTPSRuntime|TestPublicationReadinessSignals|TestGatewayJournalRecovery|TestInfraManagedRuntime)$' -count=1 -v -timeout=40m
+          cd internal/daemon
+          "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.run '^(TestHTTPSRuntime|TestManagedHTTPSRuntime|TestManagedForceRestart|TestGatewayDefaultConfig|TestContainerManagedHTTPSRuntime|TestPublicationReadinessSignals|TestGatewayJournalRecovery|TestInfraManagedRuntime)$' -test.count=1 -test.v -test.timeout=40m
+      - name: Verify isolated Docker fixtures on the same engine
+        working-directory: internal/daemon
+        env:
+          SUITE: ${{ matrix.suite }}
+          BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
+        run: |
+          # These tests build their own race CLI. Keep the installed binary
+          # and browser opt-ins scoped to the earlier HTTPS step.
+          case "$SUITE" in
+            HTTPS) tests='^(TestBuildImagesDocker|TestContainerRecoveryEarly|TestSharedCreateRecoveryEarly|TestDisposableEvidenceDocker|TestConfigurationLayeringDocker|TestDestroyActiveKeptDocker)$' ;;
+            Gateway) tests="$PG_GATEWAY_TESTS" ;;
+            *) exit 1 ;;
+          esac
+          "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.run "$tests" -test.count=1 -test.v -test.timeout=40m
 
   # Each runner owns its Docker engine. Keep mutating fixtures serial within it.
   linux-providers:
@@ -182,36 +216,42 @@ jobs:
           cache-dependency-path: |
             go.sum
             go.mod
-      - name: Install disposable runner prerequisites
+      - name: Prepare provider images and race executable
         run: |
-          if ! command -v lsof; then
-            sudo apt-get update
-            sudo apt-get install -y lsof
-          fi
-          docker pull alpine:3.21
-          docker pull "${{ matrix.provider == 'Docker' && 'mariadb:11.4' || 'postgres:17' }}"
+          go test -c -race -o "$RUNNER_TEMP/daemon.test" ./internal/daemon &
+          daemon=$!
+          (
+            if ! command -v lsof; then
+              sudo apt-get update
+              sudo apt-get install -y lsof
+            fi
+            docker pull alpine:3.21
+            docker pull "${{ matrix.provider == 'Docker' && 'mariadb:11.4' || 'postgres:17' }}"
+          ) &
+          images=$!
+          status=0
+          wait "$daemon" || status=1
+          wait "$images" || status=1
+          exit "$status"
       - name: Provider lifecycle and recovery
+        working-directory: internal/daemon
         env:
           BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
           PROVIDER: ${{ matrix.provider }}
         run: |
-          # Keep new PostgreSQL tests in the wildcard. Only the named slow
-          # cases move to the runner with Alpine-only Docker fixtures.
-          recovery='^TestSharedPostgreSQL(SQLRecovery|DriftForce)$'
           case "$PROVIDER" in
             PostgreSQL)
-              set -- -run '^(TestSharedPostgreSQL.*|TestCompositionSharedSQL)$' -skip "$recovery" -timeout=30m
+              set -- -test.run '^TestSharedPostgreSQL.*$' -test.skip "$PG_GATEWAY_TESTS|$PG_RECOVERY_TESTS" -test.timeout=30m
               ;;
             Docker)
-              set -- -run '^(TestComposeEarlyFlow|TestDockerRuntime|TestCleanupSharedAllocationIsolation|TestCleanupRuntimeResourceOutcomes|TestSharedGenerationReuse|TestSharedTransitionsEarly|TestDoctorControlledProbeRuntime)$' -timeout=40m
+              set -- -test.run '^(TestComposeEarlyFlow|TestDockerRuntime|TestCleanupSharedAllocationIsolation|TestCleanupRuntimeResourceOutcomes|TestSharedGenerationReuse|TestSharedTransitionsEarly|TestDoctorControlledProbeRuntime)$' -test.timeout=40m
               ;;
             Recovery)
-              alpine='^(TestBuildImagesDocker|TestContainerRecoveryEarly|TestSharedCreateRecoveryEarly|TestDisposableEvidenceDocker|TestConfigurationLayeringDocker|TestDestroyActiveKeptDocker)$'
-              set -- -run "$recovery|$alpine" -timeout=40m
+              set -- -test.run "$PG_RECOVERY_TESTS|^TestCompositionSharedSQL$" -test.timeout=40m
               ;;
             *) exit 1 ;;
           esac
-          go test -race ./internal/daemon -count=1 -v "$@"
+          "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.count=1 -test.v "$@"
 
   linux-runtime:
     needs: [changes, linux-https, linux-providers]

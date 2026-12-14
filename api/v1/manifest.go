@@ -222,6 +222,8 @@ type Publication struct {
 
 // Scene explicitly selects all work and resources for one workflow.
 type Scene struct {
+	// ArgsComponent receives literal invocation arguments after its declared argv.
+	ArgsComponent string `json:"args_component,omitempty" yaml:"args_component,omitempty" jsonschema_description:"Selected persistent startup service or each-start job receiving literal forwarded arguments."`
 	// Tasks enables finite native each-start jobs for explicit invocation.
 	Tasks          []string                 `json:"tasks,omitempty" yaml:"tasks,omitempty" jsonschema_description:"Native each-start jobs explicitly enabled on a persistent scene; never added to startup work."`
 	StartupDetails []StartupDetailSelection `json:"startup_details,omitempty" yaml:"startup_details,omitempty" jsonschema_description:"Ordered fixtures automatically displayed after persistent startup, including selected sensitive values."`

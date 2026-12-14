@@ -329,7 +329,7 @@ func TestContractVariants(t *testing.T) {
 			{`{kind: service, runtime: container, image: {literal: alpine}, ports: {http: {resource: web_port, container_port: 65536}}, readiness: {kind: tcp, target: {literal: 'localhost:8080'}, timeout: 1s}}`, false},
 			{`{kind: service, runtime: container, image: {literal: alpine}, ports: {http: {resource: web_port}}, readiness: {kind: tcp, target: {literal: 'localhost:8080'}, timeout: 1s}}`, false},
 		},
-		"Scene":      {{`{lifetime: persistent, components: [web]}`, true}, {`{lifetime: disposable, components: [test], terminal_job: test}`, true}, {`{lifetime: persistent, components: [web], terminal_job: test}`, false}, {`{lifetime: forever, components: [web]}`, false}},
+		"Scene":      {{`{lifetime: persistent, components: [web]}`, true}, {`{lifetime: persistent, components: [web], args_component: web}`, true}, {`{lifetime: disposable, components: [test], terminal_job: test, args_component: test}`, false}, {`{lifetime: disposable, components: [test], terminal_job: test}`, true}, {`{lifetime: persistent, components: [web], terminal_job: test}`, false}, {`{lifetime: forever, components: [web]}`, false}},
 		"Dependency": {{`{component: web, condition: ready}`, true}, {`{component: build, condition: completed}`, true}, {`{component: web, condition: started}`, false}},
 	} {
 		s, err := c.Compile("manifest.json#/$defs/" + typ)

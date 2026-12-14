@@ -12,7 +12,7 @@ Backlot performs no shell expansion and rejects sensitive manifest argv before e
 
 In the tables, `SCENE`, `ID`, `SERVICE_ID`, `NAME` and `PATH` are placeholders.
 Options belong to the implementing action; `--json` and `--verbose` (`-v`) are global. Examples place
-Backlot options before `--`, which protects terminal-job arguments. Commands do
+Backlot options before `--`, which protects forwarded arguments. Commands do
 not autostart a missing daemon. Unless stated otherwise, daemon-backed actions
 accept `--state-dir PATH` and operate only in that daemon's scope.
 
@@ -28,9 +28,9 @@ accept `--state-dir PATH` and operate only in that daemon's scope.
 | `prepare SCENE [--project PATH] [--config PATH]` | Daemon records metadata only; returns disposable lease when applicable |
 | `run SCENE [--project PATH] [--config PATH] [-- ARGS...]` | Execute; persistent returns at readiness, disposable after collection/cleanup |
 | `task run TASK --scene SCENE [--project PATH] [-- ARGS...]` / `task run TASK --instance ID [-- ARGS...]` | Explicit finite native task against an already-ready persistent parent; returns its independent leased execution result |
-| `scene start SCENE [--detached/-d] [--project PATH] [--config PATH]` | Human interactive terminals own a new persistent attempt; detached/machine mode ensures readiness in the selected checkout |
-| `restart ID [--config PATH]` / `scene restart SCENE [--project PATH] [--config PATH]` | Persistent only; read current recorded project/config sources and apply compatible drift, retaining data |
-| `reset ID [--config PATH]` / `scene reset SCENE [--project PATH] [--config PATH]` | Persistent only; stop, remove old owned generation, then start fresh; destructive |
+| `scene start SCENE [--detached/-d] [--project PATH] [--config PATH] [-- ARGS...]` | Human interactive terminals own a new persistent attempt; detached/machine mode ensures readiness in the selected checkout |
+| `restart ID [--config PATH] [-- ARGS...]` / `scene restart SCENE [--project PATH] [--config PATH] [-- ARGS...]` | Persistent only; read current recorded project/config sources and apply compatible drift, retaining data |
+| `reset ID [--config PATH] [-- ARGS...]` / `scene reset SCENE [--project PATH] [--config PATH] [-- ARGS...]` | Persistent only; stop, remove old owned generation, then start fresh; destructive |
 | `stop ID` / `scene stop SCENE [--project PATH]` | Stop selected runtime/routes, release verified-unused instance networks and retain data; named stop uses recorded selection |
 | `activity [--limit 100] [--after CURSOR]` | One bounded scope-wide activity page, exact infrastructure blockers and recorded/observed provenance |
 | `stop --all` | Fence workload admission and attempt all safely identifiable workloads with live compact outcomes; retain data and infrastructure; no ID or force |
@@ -807,21 +807,41 @@ Use `backlot --help` or `backlot COMMAND --help` for targets, flags and defaults
 options and duplicate singleton flags fail. Project setup's `--generate`,
 `--remove-input` and `--remove-tool` are repeatable.
 
-`plan` and `run` take the scene first and forward remaining positionals to its
-terminal job, with or without `--`. Use `--` to protect application flags. Spaces
-and empty arguments stay intact; Backlot performs no shell expansion:
+`plan`, `run`, `scene start`, `restart` and `reset` forward remaining
+positionals after the target, with or without `--`. Use `--` to protect application
+flags. The receiver is the disposable scene's `terminal_job` or the persistent
+scene's explicit [`args_component`](manifest.md#persistent-scene-arguments).
+Arguments append after declared argv. Spaces and empty arguments stay intact;
+Backlot performs no shell expansion and rejects NUL:
 
 ```sh
 backlot --json plan test --project . -- -run TestExample
 backlot run test --project . -- -run TestExample
+backlot scene start dev --detached --project . -- --mode preview
+backlot scene restart dev --project . -- --mode preview
 backlot run test focus
 ```
 
-The last command forwards `focus`. Persistent scenes and attached starts reject
-terminal tails. `restart` and `reset` take one recorded instance ID and derive its
-project; they reject `--project` and terminal tails. `--allow-image-change` is
-restart-only. `--keep-on-failure` requires disposable `run`; `--attached` requires
-`run` or `scene start` without terminal arguments or `--keep-on-failure`.
+The last command forwards `focus`. A persistent scene without `args_component`
+rejects nonempty tails. Attached persistent starts accept the same tails.
+An ordinary `run` or `scene start` with a nonempty tail refuses an already-starting,
+ready or intervening accepted attempt with `conflict`, even for identical arguments.
+It neither restarts that attempt nor queues arguments. Use explicit restart, or
+stop before starting with different arguments. Starts without tails keep existing
+join behavior.
+
+Accepted plans record effective argv, which is visible through plan/inspection;
+do not put secrets in forwarded arguments. Every new attempt uses only its current
+invocation's tail. Later starts, restarts and resets without a tail use manifest
+arguments, never a previous tail. Existing retained-data compatibility checks still
+apply: changing argv on a container with retained mounts can require reset/destroy,
+including when dropping an earlier tail. Reset remains destructive.
+
+`restart` and `reset` take a recorded instance ID and derive its project; their
+`scene` variants select a recorded scene by name. Exact-ID commands reject
+`--project`. `--allow-image-change` is restart-only. `--keep-on-failure` requires
+disposable `run`; `--attached` requires persistent `run` or `scene start` without
+`--keep-on-failure`.
 
 Inspection can succeed for a failed execution; doctor returns nonzero for failed
 checks while retaining findings. Application exits and collection/cleanup outcomes

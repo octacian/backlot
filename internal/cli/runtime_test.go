@@ -9,7 +9,7 @@ import (
 )
 
 func TestRuntimeRejectsInapplicableOptions(t *testing.T) {
-	for _, args := range [][]string{{"backlot", "run", "dev", "--job-timeout"}, {"backlot", "run", "dev", "--unknown"}, {"backlot", "restart", "id", "--", "extra"}, {"backlot", "restart", "id", "--attached"}, {"backlot", "reset", "id", "--attached"}, {"backlot", "run", "dev", "--attached", "--keep-on-failure"}, {"backlot", "run", "dev", "--attached", "--", "arg"}} {
+	for _, args := range [][]string{{"backlot", "run", "dev", "--job-timeout"}, {"backlot", "run", "dev", "--unknown"}, {"backlot", "restart", "id", "--attached"}, {"backlot", "reset", "id", "--attached"}, {"backlot", "run", "dev", "--attached", "--keep-on-failure"}} {
 		var stdout, stderr bytes.Buffer
 		command := NewCommand(v1.VersionResponse{APIVersion: v1.Version}, &stdout, &stderr)
 		if err := command.Run(context.Background(), args); err == nil {

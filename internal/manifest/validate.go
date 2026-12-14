@@ -654,6 +654,12 @@ func scene(m v1.Manifest, name string, s v1.Scene) error {
 			}
 		}
 	}
+	if s.ArgsComponent != "" {
+		c, ok := m.Components[s.ArgsComponent]
+		if s.Lifetime != v1.Persistent || !ok || !slices.Contains(s.Components, s.ArgsComponent) || (c.Kind != v1.Service && (c.Kind != v1.Job || c.Policy != v1.EachStart)) {
+			return invalid(f+".args_component", "select one persistent startup service or each-start job")
+		}
+	}
 	if s.Lifetime == v1.Disposable {
 		c, ok := m.Components[s.TerminalJob]
 		if !ok || c.Kind != v1.Job || c.Policy != v1.EachStart || !slices.Contains(s.Components, s.TerminalJob) {

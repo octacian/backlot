@@ -16,7 +16,7 @@ func TestSceneCLIRejectsInvalidArgumentsAndBudgets(t *testing.T) {
 		{"scene", "status", "--follow", "--duration", "0s", "dev"},
 		{"scene", "status", "--follow", "--interval", "99ms", "dev"},
 		{"scene", "status", "--duration", "1s", "dev"},
-		{"scene", "start", "dev", "extra"},
+		{"scene", "status", "dev", "extra"},
 	} {
 		var out, stderr bytes.Buffer
 		c := NewCommand(v1.VersionResponse{APIVersion: v1.Version}, &out, &stderr)

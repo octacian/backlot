@@ -290,7 +290,7 @@ func TestLifecycleEscapeRetainsIntermediateFailure(t *testing.T) {
 						return applyCleanup(ctx, c, cli, v1.CleanupRequest{APIVersion: v1.Version, Contract: v1.CleanupContract, Control: identity, CheckoutID: id, ApplyPreview: id})
 					}
 					if family == "scene" {
-						return startScene(ctx, c, cli, v1.SceneTarget{Scene: "dev", CWD: root, ProjectPath: root}, nil, identity)
+						return startScene(ctx, c, cli, v1.SceneTarget{Scene: "dev", CWD: root, ProjectPath: root}, nil, nil, identity)
 					}
 					return waitExecution(ctx, c, cli, v1.ExecutionOptions{}, starting, func() int { return 130 })
 				}, signals)

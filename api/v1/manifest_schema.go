@@ -243,7 +243,7 @@ func (Scene) JSONSchemaExtend(s *jsonschema.Schema) {
 	schemaProperty(s, "resources").UniqueItems = true
 	schemaProperty(s, "tasks").UniqueItems = true
 	schemaProperty(s, "tasks").Items.Pattern = schemaIdentifier
-	s.AllOf = append(s.AllOf, schemaWhen("lifetime", string(Disposable), schemaProperties(map[string]*jsonschema.Schema{"tasks": {MaxItems: schemaZero()}})))
+	s.AllOf = append(s.AllOf, schemaWhen("lifetime", string(Disposable), schemaProperties(map[string]*jsonschema.Schema{"tasks": {MaxItems: schemaZero()}, "args_component": {Const: ""}})))
 	s.AllOf = append(s.AllOf, []*jsonschema.Schema{schemaWhen("lifetime", string(Disposable), &jsonschema.Schema{AllOf: []*jsonschema.Schema{schemaRequire("terminal_job"), schemaProperties(map[string]*jsonschema.Schema{"startup_details": {MaxItems: schemaZero()}}), schemaProperties(map[string]*jsonschema.Schema{"terminal_job": {MinLength: schemaOne()}})}}), schemaWhen("lifetime", string(Persistent), schemaProperties(map[string]*jsonschema.Schema{"terminal_job": {Const: ""}}))}...)
 }
 

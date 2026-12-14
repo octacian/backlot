@@ -1728,6 +1728,9 @@
           },
           "then": {
             "properties": {
+              "args_component": {
+                "const": ""
+              },
               "tasks": {
                 "maxItems": 0
               }
@@ -1790,6 +1793,10 @@
         }
       ],
       "properties": {
+        "args_component": {
+          "type": "string",
+          "description": "Selected persistent startup service or each-start job receiving literal forwarded arguments."
+        },
         "tasks": {
           "items": {
             "type": "string",

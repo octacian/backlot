@@ -28,7 +28,7 @@ func TestDiscoveryApplicabilityBeforeAccess(t *testing.T) {
 func TestCheckoutAndNamedLifecycleArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{"checkout", "list", "extra"}, {"checkout", "list", "--checkout"}, {"checkout", "list", "--project", "/project"}, {"checkout", "list", "--here"}, {"checkout", "list", "--limit", "0"},
-		{"scene", "restart"}, {"scene", "reset", "dev", "extra"}, {"scene", "destroy", "dev", "extra"},
+		{"scene", "restart"}, {"scene", "reset"}, {"scene", "destroy", "dev", "extra"},
 		{"scene", "restart", "dev", "--attached"}, {"scene", "reset", "dev", "--allow-image-change"}, {"scene", "restart", "dev", "--force"}, {"scene", "destroy", "dev", "--config", "/config"},
 	} {
 		var out, diagnostic bytes.Buffer

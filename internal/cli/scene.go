@@ -28,13 +28,21 @@ func sceneCommand() *urfave.Command {
 		if name == "status" {
 			flags = append(flags, statusFollowFlags()...)
 		}
-		children = append(children, &urfave.Command{Name: name, Description: "Example: backlot scene " + name + " dev\nNamed scenes resolve within the selected checkout; use status/inspect with an instance ID for exact recorded state. Interruption cancels initiated work at safe checkpoints; joining an existing start only observes it. Second Ctrl-C leaves initiated-work observation while cleanup may continue.", ArgsUsage: "<scene>", Usage: map[string]string{"start": "Start attached in a human terminal; --detached returns at readiness", "status": "Read a named persistent scene; --follow observes without lifecycle ownership", "stop": "Stop a recorded persistent scene, releasing unused instance networks and retaining data; cleanup failures can be retried; current manifest is not required"}[name], Flags: flags, Action: sceneAction})
+		argsUsage, argumentHelp := "<scene>", ""
+		if name == "start" {
+			argsUsage += " [-- args...]"
+			argumentHelp = "Arguments append literally to args_component for this invocation only; a nonempty tail refuses active work. "
+		}
+		children = append(children, &urfave.Command{Name: name, Description: "Example: backlot scene " + name + " dev\n" + argumentHelp + "Named scenes resolve within the selected checkout; use status/inspect with an instance ID for exact recorded state. Interruption cancels initiated work at safe checkpoints; joining an existing start only observes it. Second Ctrl-C leaves initiated-work observation while cleanup may continue.", ArgsUsage: argsUsage, Usage: map[string]string{"start": "Start attached in a human terminal; --detached returns at readiness", "status": "Read a named persistent scene; --follow observes without lifecycle ownership", "stop": "Stop a recorded persistent scene, releasing unused instance networks and retaining data; cleanup failures can be retried; current manifest is not required"}[name], Flags: flags, Action: sceneAction})
 	}
 	for _, command := range runtimeCommands() {
 		if command.Name != "restart" && command.Name != "reset" && command.Name != "destroy" {
 			continue
 		}
 		command.ArgsUsage = "<scene>"
+		if command.Name != "destroy" {
+			command.ArgsUsage += " [-- args...]"
+		}
 		command.Description = strings.Replace(command.Description, "backlot "+command.Name+" INSTANCE_ID", "backlot scene "+command.Name+" dev", 1)
 		if command.Name == "destroy" {
 			filtered := command.Flags[:0]
@@ -60,7 +68,7 @@ func sceneAction(ctx context.Context, c *urfave.Command) error {
 	if c.Name == "start" && c.IsSet("attached") && c.IsSet("detached") {
 		return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "--attached and --detached cannot be combined"})
 	}
-	if c.Args().Len() != 1 {
+	if c.Args().Len() == 0 || c.Name != "start" && c.Args().Len() != 1 {
 		return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "scene command requires one scene name"})
 	}
 	target := v1.SceneTarget{Scene: c.Args().First()}
@@ -121,7 +129,7 @@ func sceneAction(ctx context.Context, c *urfave.Command) error {
 		return sceneOutput(c, response, nil)
 	}
 	return observeLifecycle(ctx, c, cli, "scene/start", func(ctx context.Context, c *urfave.Command, id *v1.LifecycleIdentity) error {
-		return startScene(ctx, c, cli, target, nil, id)
+		return startScene(ctx, c, cli, target, c.Args().Tail(), nil, id)
 	})
 }
 
@@ -246,8 +254,8 @@ func sceneOutput(c *urfave.Command, response v1.SceneResponse, err error) error 
 	return nil
 }
 
-func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, target v1.SceneTarget, signals <-chan os.Signal, controls ...*v1.LifecycleIdentity) error {
-	request := v1.SceneStartRequest{Attached: selectedAttachment(ctx, c), APIVersion: v1.Version, CWD: target.CWD, Plan: v1.PlanRequest{Scene: target.Scene, ProjectPath: target.ProjectPath}, Options: v1.ExecutionOptions{StartupTimeout: c.String("startup-timeout"), JobTimeout: c.String("job-timeout"), StopGrace: c.String("stop-grace")}}
+func startScene(ctx context.Context, c *urfave.Command, cli *client.Client, target v1.SceneTarget, terminal []string, signals <-chan os.Signal, controls ...*v1.LifecycleIdentity) error {
+	request := v1.SceneStartRequest{Attached: selectedAttachment(ctx, c), APIVersion: v1.Version, CWD: target.CWD, Plan: v1.PlanRequest{Scene: target.Scene, ProjectPath: target.ProjectPath, TerminalArgs: terminal}, Options: v1.ExecutionOptions{StartupTimeout: c.String("startup-timeout"), JobTimeout: c.String("job-timeout"), StopGrace: c.String("stop-grace")}}
 	if c.String("config") != "" {
 		var err error
 		request.Plan.ConfigPath, err = filepath.Abs(c.String("config"))

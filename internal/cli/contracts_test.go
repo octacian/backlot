@@ -105,7 +105,7 @@ func TestUsageHooksPreserveSafeContextAndOneDocument(t *testing.T) {
 func TestSemanticFailuresAndGroupErrorsUseGlobalJSON(t *testing.T) {
 	for _, args := range [][]string{
 		{"version", "extra"}, {"licenses", "extra"}, {"plan"}, {"project", "setup", "extra"},
-		{"run"}, {"restart", "id", "tail"}, {"reset", "id", "tail"}, {"stop"}, {"destroy"}, {"logs"}, {"fixtures"}, {"secret", "id"},
+		{"run"}, {"restart"}, {"reset"}, {"stop"}, {"destroy"}, {"logs"}, {"fixtures"}, {"secret", "id"},
 		{"prepare"}, {"inspect"}, {"status"}, {"cancel"}, {"renew"}, {"doctor", "extra"}, {"list", "extra"},
 		{"scene", "start"}, {"scene", "status"}, {"scene", "stop"},
 		{"daemon", "serve", "extra"}, {"daemon", "start", "extra"}, {"daemon", "stop", "extra"}, {"daemon", "status", "extra"},
@@ -131,7 +131,7 @@ func TestHumanTextExceptionsAndUsefulHelp(t *testing.T) {
 			t.Fatal(args, err, out.String())
 		}
 		if len(args) > 1 && args[0] == "run" {
-			for _, text := range []string{"<scene>", "terminal-job args", "--startup-timeout", "--attached"} {
+			for _, text := range []string{"<scene>", "-- args...", "--startup-timeout", "--attached"} {
 				if !strings.Contains(out.String(), text) {
 					t.Fatal("missing help", text)
 				}

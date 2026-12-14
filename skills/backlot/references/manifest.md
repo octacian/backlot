@@ -199,6 +199,33 @@ every selected component must transitively gate that job. Persistent scenes
 cannot designate a terminal job. All reusable declarations and scene graphs are
 validated before reading seeds or checking tool availability.
 
+### Persistent scene arguments
+
+A persistent scene may declare `args_component` naming one component in its
+startup `components` selection:
+
+```yaml
+scenes:
+  dev:
+    lifetime: persistent
+    components: [prepare, server]
+    args_component: server
+```
+
+The receiver must be a native/container service or each-start job. Fresh-only
+initializers, task-only declarations and MCP stdio components cannot receive scene
+arguments. Disposable scenes use `terminal_job` and cannot set `args_component`.
+Without `args_component`, persistent scenes reject nonempty invocation tails.
+
+Forwarded arguments append literally to the receiver's native `command.args` or
+container `args`; other components and readiness commands keep their declared argv.
+The declaration adds no shell expansion or secret handling. See the
+[CLI argument contract](cli.md#cli-invocation-and-results) for commands, active-start
+refusal and later attempts without a tail. Existing retained-mount argv compatibility
+checks still apply; this declaration grants no reset or replacement authority.
+
+### Persistent startup details
+
 Persistent scenes may declare ordered startup fixture selections:
 
 ```yaml

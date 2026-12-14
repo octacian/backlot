@@ -119,7 +119,7 @@ func TestStartupAdapterAttemptAndSignalBoundaries(t *testing.T) {
 				err = NewCommand(v1.VersionResponse{APIVersion: v1.Version}, &out, &stderr).Run(ctx, []string{"backlot", "run", "dev", "--project", root, "--state-dir", root, "--json"})
 			} else {
 				command := &urfave.Command{Name: "scene-start", Writer: &out, ErrWriter: &stderr, Flags: []urfave.Flag{&urfave.BoolFlag{Name: "json"}}, Action: func(ctx context.Context, c *urfave.Command) error {
-					return startScene(ctx, c, cli, v1.SceneTarget{Scene: "dev", CWD: root}, signals)
+					return startScene(ctx, c, cli, v1.SceneTarget{Scene: "dev", CWD: root}, nil, signals)
 				}}
 				err = command.Run(ctx, []string{"scene-start", "--json"})
 			}

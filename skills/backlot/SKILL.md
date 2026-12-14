@@ -32,8 +32,10 @@ sessions and discovery after setup. An accessible daemon remains required.
    manifest exists, explain that setup is needed; this skill does not require the
    separate setup skill to be installed. Read [operations](references/operations.md)
    for missing inputs/tools and caller-versus-daemon selection.
-2. Plan the selected scene and exact terminal argument vector:
-   `backlot plan NAME --json -- TEST_ARGS`. Omit the tail for persistent work.
+2. Plan the selected scene and exact forwarded argument vector. Persistent tails
+   require `args_component`; active starts refuse tails and later attempts do not
+   inherit them. See the [CLI contract](references/cli.md#cli-invocation-and-results):
+   `backlot plan NAME --json -- TEST_ARGS`. Omit the tail when no invocation-specific arguments are needed.
    Check daemon capabilities before daemon operations; explicitly start a missing
    daemon only when authorized. `doctor --scene NAME --json` checks the selected
    daemon context/providers; deferred/unsupported checks do not establish readiness.

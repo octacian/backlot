@@ -131,6 +131,12 @@ jobs:
           ) &
           host=$!
           (
+            if [[ "$SUITE" == HTTPS ]]; then
+              make release-build RELEASE_GOOS=linux RELEASE_GOARCH=amd64
+            fi
+          ) &
+          release=$!
+          (
             docker pull alpine:3.21
             case "$SUITE" in
               HTTPS)
@@ -147,14 +153,13 @@ jobs:
           images=$!
           # A bare wait loses prerequisite failures. Join every owner before tests.
           status=0
-          for pid in "$caddy" "$daemon" "$host" "$images"; do
+          for pid in "$caddy" "$daemon" "$host" "$images" "$release"; do
             wait "$pid" || status=1
           done
           exit "$status"
       - name: Verify Linux installation
         if: matrix.suite == 'HTTPS'
         run: |
-          make release-build RELEASE_GOOS=linux RELEASE_GOARCH=amd64
           mkdir -p "$RUNNER_TEMP/backlot-install"
           install -m 0755 bin/backlot-linux-amd64 "$RUNNER_TEMP/backlot-install/backlot"
           "$RUNNER_TEMP/backlot-install/backlot" version --json
@@ -191,7 +196,7 @@ jobs:
           # These tests build their own race CLI. Keep the installed binary
           # and browser opt-ins scoped to the earlier HTTPS step.
           case "$SUITE" in
-            HTTPS) tests='^(TestBuildImagesDocker|TestContainerRecoveryEarly|TestSharedCreateRecoveryEarly|TestDisposableEvidenceDocker|TestConfigurationLayeringDocker|TestDestroyActiveKeptDocker)$' ;;
+            HTTPS) tests='^(TestContainerRecoveryEarly|TestSharedCreateRecoveryEarly|TestConfigurationLayeringDocker)$' ;;
             Gateway) tests="$PG_GATEWAY_TESTS" ;;
             *) exit 1 ;;
           esac
@@ -247,7 +252,7 @@ jobs:
               set -- -test.run '^(TestComposeEarlyFlow|TestDockerRuntime|TestCleanupSharedAllocationIsolation|TestCleanupRuntimeResourceOutcomes|TestSharedGenerationReuse|TestSharedTransitionsEarly|TestDoctorControlledProbeRuntime)$' -test.timeout=40m
               ;;
             Recovery)
-              set -- -test.run "$PG_RECOVERY_TESTS|^TestCompositionSharedSQL$" -test.timeout=40m
+              set -- -test.run "$PG_RECOVERY_TESTS|^(TestCompositionSharedSQL|TestBuildImagesDocker|TestDisposableEvidenceDocker|TestDestroyActiveKeptDocker)$" -test.timeout=40m
               ;;
             *) exit 1 ;;
           esac

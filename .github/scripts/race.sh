@@ -23,7 +23,7 @@ daemon_pair() {
 
 # Keep subtests together. The complement includes new tests, fuzz seeds and
 # examples without a second inventory. Six groups share the 900s daemon budget.
-native='^TestNative'
+native='^TestNativeRuntime$'
 bulk='^TestB'
 discovery='^Test[AD]'
 logs='^Test[ELM]'

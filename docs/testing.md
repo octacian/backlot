@@ -134,10 +134,10 @@ Shorten or split the suite; raise the timeout only with a reason.
 ## CI and platform evidence
 
 GitHub Actions runs shared checks on macOS ARM64 and Ubuntu 24.04 amd64. The Linux
-runtime check requires five Ubuntu runners. The HTTPS job installs a reproducible
+runtime check requires six Ubuntu runners. The HTTPS job installs a reproducible
 Linux binary and exercises native, HTTPS and disposable-browser paths. Separate
-jobs cover gateways, Docker, PostgreSQL and recovery. Each runner owns its Docker
-engine and runs mutating fixtures serially.
+jobs cover gateways, Docker, PostgreSQL contracts, lifecycle and recovery.
+Each runner owns its Docker engine and runs mutating fixtures serially.
 Debian actual-host results are distinct from Ubuntu CI; routine releases do not
 require a new Debian run. WSL is configuration guidance only. See [platform policy](platforms.md).
 Workflows start on every PR and push to `main` (the independent consumer

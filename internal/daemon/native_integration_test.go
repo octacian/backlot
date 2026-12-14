@@ -61,6 +61,11 @@ func TestNativeFixtureProcess(t *testing.T) {
 		return
 	case "child":
 		signal.Ignore(syscall.SIGTERM)
+		ready := os.NewFile(3, "child-ready")
+		if _, err := ready.Write([]byte{1}); err != nil {
+			t.Fatal(err)
+		}
+		_ = ready.Close()
 		for {
 			time.Sleep(time.Hour)
 		}
@@ -107,12 +112,28 @@ func TestNativeFixtureProcess(t *testing.T) {
 		os.Exit(0)
 	}
 	child := exec.Command(os.Args[0], "-test.run=TestNativeFixtureProcess", "--", "child")
+	// Starting the process does not mean it has installed its TERM disposition.
+	// Wait for that witness before publishing PIDs or serving readiness probes.
+	ready, notify, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child.ExtraFiles = []*os.File{notify}
 	child.Env = os.Environ()
 	child.Stdout = os.Stdout
 	child.Stderr = os.Stderr
 	if err := child.Start(); err != nil {
 		os.Exit(20)
 	}
+	_ = notify.Close()
+	if err := ready.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var witness [1]byte
+	if _, err := io.ReadFull(ready, witness[:]); err != nil {
+		t.Fatal(err)
+	}
+	_ = ready.Close()
 	if err := os.WriteFile(os.Getenv("PIDFILE"), []byte(fmt.Sprintf("%d %d %d", os.Getpid(), child.Process.Pid, syscall.Getpgrp())), 0600); err != nil {
 		os.Exit(21)
 	}

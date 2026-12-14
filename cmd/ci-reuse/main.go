@@ -43,6 +43,7 @@ var gates = map[string][]string{
 		"Race (remaining, macos-15)", "Race (remaining, ubuntu-24.04)",
 		"Linux runtime (Ubuntu 24.04 amd64)", "Linux HTTPS (Ubuntu 24.04 amd64)",
 		"Linux Gateway (Ubuntu 24.04 amd64)", "Linux Recovery (Ubuntu 24.04 amd64)",
+		"Linux Lifecycle (Ubuntu 24.04 amd64)",
 		"Linux Docker (Ubuntu 24.04 amd64)", "Linux PostgreSQL (Ubuntu 24.04 amd64)",
 		"Owned host trust (ubuntu-24.04)",
 	},

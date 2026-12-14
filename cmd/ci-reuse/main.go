@@ -35,7 +35,16 @@ type job struct {
 }
 
 var gates = map[string][]string{
-	"check":          {"Check (macos-15)", "Check (ubuntu-24.04)", "Linux runtime (Ubuntu 24.04 amd64)", "Owned host trust (ubuntu-24.04)"},
+	"check": {
+		"Check (macos-15)", "Check (ubuntu-24.04)",
+		"Static (macos-15)", "Static (ubuntu-24.04)",
+		"Race (native, macos-15)", "Race (native, ubuntu-24.04)",
+		"Race (bulk, macos-15)", "Race (bulk, ubuntu-24.04)",
+		"Race (remaining, macos-15)", "Race (remaining, ubuntu-24.04)",
+		"Linux runtime (Ubuntu 24.04 amd64)", "Linux HTTPS (Ubuntu 24.04 amd64)",
+		"Linux Docker (Ubuntu 24.04 amd64)", "Linux PostgreSQL (Ubuntu 24.04 amd64)",
+		"Owned host trust (ubuntu-24.04)",
+	},
 	"scenes":         {"Chromium scene (1/2)", "Chromium scene (2/2)"},
 	"recipes":        {"recipes"},
 	"project-inputs": {"project-inputs"},

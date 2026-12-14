@@ -44,7 +44,8 @@ Run these from the repository root:
 | `make schema-generate` | Regenerate committed editor schemas from `api/v1` |
 | `make skills-generate`, `make skills-check` | Generate/verify independent installed skill references, schemas and examples |
 | `make schema-check` | Reject stale generated schemas without writing |
-| `make check-implementation` | Run TODO and generated-output checks, formatting, vet, lint, Go race tests, and build |
+| `make check-static` | Run TODO and generated-output checks, formatting, vet, lint and build |
+| `make check-implementation` | Run `make check-static` and the full race suite |
 | `make check-docs` | Run the pinned Corestack record and local file-link checker |
 | `make check` | Run both implementation and documentation checks |
 
@@ -127,13 +128,16 @@ functions in `internal/daemon`, `internal/native` and `internal/acceptance` do;
 the default one-second exit sleep otherwise dominates their runtime.
 
 `make race` fails when any package takes more than half its timeout (900 of
-1800 seconds). Shorten or split the suite; raise the timeout only with a reason.
+1800 seconds). CI divides that budget equally across three race shards.
+Shorten or split the suite; raise the timeout only with a reason.
 
 ## CI and platform evidence
 
-GitHub Actions runs shared checks on macOS ARM64 and Ubuntu 24.04 amd64. A separate
-Ubuntu runtime job installs a reproducible Linux binary and runs real native,
-Docker, Caddy and disposable-browser gates.
+GitHub Actions runs shared checks on macOS ARM64 and Ubuntu 24.04 amd64. The Linux
+runtime check requires three separate Ubuntu runners. One installs a reproducible
+Linux binary and exercises native, HTTPS, Caddy and disposable-browser paths.
+The others run Docker and PostgreSQL regressions. Each runner owns its Docker
+engine and runs mutating fixtures serially.
 Debian actual-host results are distinct from Ubuntu CI; routine releases do not
 require a new Debian run. WSL is configuration guidance only. See [platform policy](platforms.md).
 Workflows start on every PR and push to `main` (the independent consumer
@@ -193,13 +197,20 @@ to v0.2.0 in Makefile, AGENTS.md and workflows; it is a public Go tool rather th
 a runtime dependency. The equivalent Gitea workflow is
 [docs-check.yml](../.gitea/workflows/docs-check.yml). Mixed changes run applicable
 implementation gates independently. The Check workflow runs
-`make check-implementation`, including the linked-TODO check, and does not validate
-ADR records. The independent consumer is a manual
+the components of `make check-implementation` in parallel on both platforms.
+Each required Check result depends on both platforms passing `make check-static`,
+the non-cgo identity and module checks, and all uncached race shards.
+
+The independent consumer is a manual
 [current-commit packaging smoke test](ci.md#independent-action-consumer), without
 browser shards or repeated lifecycle checks. It does not use path detection.
-Go package tests remain together: shared packages and separately built subprocesses
-make narrower package selection unreliable. Keep new executable inputs covered
-by the filters when adding directories or build configuration. Local `make check`
+
+Every race shard builds all packages because shared code and separately built
+subprocesses make path-based package selection unreliable. The
+[race script](../.github/scripts/race.sh) assigns whole top-level tests to
+shards. The remaining shard excludes only the selections of the other shards, so
+new tests, fuzz seeds and examples are covered automatically. Keep new
+executable inputs covered by the filters when adding directories or build configuration. Local `make check`
 continues to run the complete contributor gate.
 
 Schema tests use a maintained JSON Schema validator on the real YAML examples
@@ -407,7 +418,7 @@ BACKLOT_DOCKER_TEST_ENDPOINT=unix:///absolute/local/docker.sock \
 
 It checks real CLI/native/container environment, argv, readiness and SQL connection
 strings, original application failures, redaction and authenticated cleanup. The
-Linux runtime job includes it in the existing provider gate; HTTPS remains separate.
+Docker job runs the early flow and the PostgreSQL job runs the shared SQL case.
 
 ## HTTPS/mixed integration
 
@@ -840,7 +851,8 @@ BACKLOT_DOCKER_TEST_ENDPOINT=unix:///absolute/local/docker.sock \
 
 The complete suite covers lifecycle, permissions, interrupted SQL effects,
 bootstrap/credential drift, force/dependency fences, stalled connections and
-cancellation. The Linux runtime job pre-pulls PostgreSQL 17 and runs:
+cancellation. The Linux PostgreSQL job pre-pulls PostgreSQL 17 and runs
+this suite alongside `TestCompositionSharedSQL`:
 
 ```sh
 BACKLOT_DOCKER_TEST_ENDPOINT=unix:///absolute/local/docker.sock \
@@ -910,5 +922,5 @@ and fresh containers on repeated disposable runs. This safety regression shares
 the existing daemon/gateway fixture; the extra browser launches protect independent
 trust/isolation boundaries rather than adding a browser matrix. Image provisioning
 and the provider fixture can exceed 30 seconds; they run only in the existing
-Ubuntu runtime job. Explicit `CGO_ENABLED=0` permits local non-race fixture builds;
+Ubuntu HTTPS job. Explicit `CGO_ENABLED=0` permits local non-race fixture builds;
 CI retains race builds. Report these separately.

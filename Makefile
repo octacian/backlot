@@ -9,7 +9,7 @@ RELEASE_TIME := $(shell TZ=UTC git show -s --date=format-local:%Y-%m-%dT%H:%M:%S
 LINT := .tools/bin/golangci-lint-$(GOLANGCI_LINT_VERSION)
 GORELEASER := .tools/bin/goreleaser-$(GORELEASER_VERSION)
 
-.PHONY: build release-build release-snapshot release-package notices notices-check fmt fmt-check vet test race tools lint todo-check adr-create adr-verify schema-generate schema-check skills-generate skills-check check-implementation check-docs check
+.PHONY: build release-build release-snapshot release-package notices notices-check fmt fmt-check vet test race tools lint todo-check adr-create adr-verify schema-generate schema-check skills-generate skills-check check-static check-implementation check-docs check
 
 build:
 	go build -o bin/backlot ./cmd/backlot
@@ -52,13 +52,8 @@ vet:
 test:
 	go test ./...
 
-# The native integration suite builds an external CLI; its sources are not
-# dependencies of Go's cached parent test binary. Always execute this gate.
-# The pipe fails the gate when a package takes more than half its timeout;
-# pipefail keeps a failing `go test` fatal.
 race:
-	bash .github/scripts/test-budget.sh --self-test
-	bash -o pipefail -c 'go test -race -count=1 -timeout=30m ./... 2>&1 | bash .github/scripts/test-budget.sh 900'
+	bash .github/scripts/race.sh
 
 tools: $(LINT)
 
@@ -91,7 +86,9 @@ skills-generate:
 skills-check:
 	go run ./cmd/skills -check
 
-check-implementation: todo-check skills-check schema-check notices-check fmt-check vet lint race build
+check-static: todo-check skills-check schema-check notices-check fmt-check vet lint build
+
+check-implementation: check-static race
 
 check-docs:
 	$(DOCS) check

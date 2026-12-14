@@ -211,7 +211,7 @@ func TestBrowserReadinessAndAttachedWarnings(t *testing.T) {
 					})
 				}
 				if strings.HasPrefix(mode, "scene") {
-					return startScene(ctx, c, peer, v1.SceneTarget{Scene: "dev", CWD: root}, nil)
+					return startScene(ctx, c, peer, v1.SceneTarget{Scene: "dev", CWD: root}, nil, nil)
 				}
 				return waitExecution(ctx, c, peer, v1.ExecutionOptions{}, response, func() int { return 130 })
 			}}

@@ -20,9 +20,6 @@ func (s *service) startScene(ctx context.Context, request v1.SceneStartRequest) 
 	if err := target.Validate(); err != nil {
 		return result, err
 	}
-	if len(request.Plan.TerminalArgs) > 0 {
-		return result, problem("invalid_request", "persistent scene start does not accept terminal arguments")
-	}
 	ctx, finish, err := s.beginWorkload(ctx)
 	if err != nil {
 		return result, err

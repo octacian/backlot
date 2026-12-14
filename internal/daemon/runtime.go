@@ -121,8 +121,8 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 		if err := v1.ValidateMutationTarget(request.InstanceID, request.Target); err != nil {
 			return empty, err
 		}
-		if request.Attached || request.Options.KeepOnFailure || request.Plan.Scene != "" || request.Plan.ProjectPath != "" || len(request.Plan.TerminalArgs) != 0 {
-			return empty, problem("invalid_request", "named restart/reset accepts only config and execution options alongside target")
+		if request.Attached || request.Options.KeepOnFailure || request.Plan.Scene != "" || request.Plan.ProjectPath != "" {
+			return empty, problem("invalid_request", "named restart/reset accepts only config, arguments and execution options alongside target")
 		}
 		var err error
 		selected, err = s.selectMutation(*request.Target)
@@ -143,8 +143,8 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 		request.Plan.Scene = previous.Plan.Scene
 		request.Plan.ProjectPath = associatedProject(previous)
 	}
-	if request.Attached && (request.InstanceID != "" || reset || request.Options.KeepOnFailure || len(request.Plan.TerminalArgs) > 0) {
-		return empty, problem("invalid_request", "attached mode requires a persistent start without terminal arguments or keep-on-failure")
+	if request.Attached && (request.InstanceID != "" || reset || request.Options.KeepOnFailure) {
+		return empty, problem("invalid_request", "attached mode requires a persistent start without keep-on-failure")
 	}
 	persistentOnly = persistentOnly || request.Attached
 	if err := validatePlanRequest(request.Plan); err != nil {
@@ -259,6 +259,10 @@ func (s *service) runSelected(ctx context.Context, request v1.RunRequest, reset,
 		response.ManifestDrift = plan.ManifestDrift(current.Plan, snapshot.Plan)
 		response.ConfigDrift = plan.ConfigurationDrift(current.Plan, snapshot.Plan)
 		if bound {
+			// invariant: a join cannot acknowledge arguments that its accepted attempt never consumed.
+			if len(request.Plan.TerminalArgs) > 0 {
+				return empty, problem("conflict", "forwarded arguments require a new persistent attempt; use explicit restart or stop first")
+			}
 			s.bindLifecycleJoin(ctx, id)
 			if err := s.checkWorkload(ctx); err != nil {
 				return empty, err

@@ -51,8 +51,12 @@ func resolveSelected(request v1.PlanRequest, snapshot *Snapshot, source Source, 
 	if !ok {
 		return result, problem("unknown_scene", "scene", "scene is not declared; choose a name from scenes")
 	}
-	if len(request.TerminalArgs) > 0 && scene.TerminalJob == "" {
-		return result, problem("invalid_arguments", "terminal_args", "arguments after -- require a disposable scene with a terminal job")
+	argsComponent := scene.TerminalJob
+	if scene.Lifetime == v1.Persistent {
+		argsComponent = scene.ArgsComponent
+	}
+	if len(request.TerminalArgs) > 0 && argsComponent == "" {
+		return result, problem("invalid_arguments", "terminal_args", "arguments require a disposable terminal job or persistent args_component")
 	}
 	for _, arg := range request.TerminalArgs {
 		if strings.ContainsRune(arg, 0) {
@@ -150,7 +154,7 @@ func resolveSelected(request v1.PlanRequest, snapshot *Snapshot, source Source, 
 			command.Args = slices.Clone(command.Args)
 			planned.Command = &command
 		}
-		if name == scene.TerminalJob {
+		if task == "" && name == argsComponent {
 			if planned.Command != nil {
 				planned.Command.Args = append(planned.Command.Args, v1.StringArguments(request.TerminalArgs...)...)
 			} else {
@@ -265,7 +269,14 @@ func resolveSelected(request v1.PlanRequest, snapshot *Snapshot, source Source, 
 			if snapshot.Tasks == nil {
 				snapshot.Tasks = map[string]TaskCapture{}
 			}
-			capture, err := captureTask(m, config, project, planned, snapshot.Secrets, scene)
+			taskComponent := planned
+			if task == "" && name == argsComponent && len(request.TerminalArgs) > 0 {
+				// Scene invocation arguments do not become defaults for explicit tasks.
+				command := *planned.Command
+				command.Args = command.Args[:len(command.Args)-len(request.TerminalArgs)]
+				taskComponent.Command = &command
+			}
+			capture, err := captureTask(m, config, project, taskComponent, snapshot.Secrets, scene)
 			if err != nil {
 				return v1.PlanResponse{}, err
 			}

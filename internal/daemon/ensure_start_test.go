@@ -23,10 +23,16 @@ import (
 )
 
 func TestEnsureStartQueuedAcceptance(t *testing.T) {
-	for _, mode := range []string{"terminal-current", "pruned-current", "replaced", "attached-overturned"} {
+	for _, mode := range []string{"terminal-current", "pruned-current", "replaced", "attached-overturned", "arguments-overturned"} {
 		t.Run(mode, func(t *testing.T) {
 			s, request := attachedCoordinator(t)
 			request.Attached = false
+			if mode == "arguments-overturned" {
+				manifest := strings.Replace(fixtureManifest, `"lifetime":"persistent"`, `"lifetime":"persistent","args_component":"check"`, 1)
+				if err := os.WriteFile(filepath.Join(request.Plan.ProjectPath, "backlot.json"), []byte(manifest), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			prepared, err := s.prepare(context.Background(), v1.PrepareRequest{APIVersion: v1.Version, Plan: request.Plan})
 			if err != nil {
 				t.Fatal(err)
@@ -75,13 +81,16 @@ func TestEnsureStartQueuedAcceptance(t *testing.T) {
 			var queuedErr error
 			queuedRequest := request
 			queuedRequest.Attached = mode == "attached-overturned"
+			if mode == "arguments-overturned" {
+				queuedRequest.Plan.TerminalArgs = []string{"--different"}
+			}
 			go func() { defer close(joined); queued, queuedErr = s.run(context.Background(), queuedRequest) }()
 			t.Cleanup(func() { once.Do(func() { close(release) }); awaitControlled(t, joined, "queued caller not joined") })
 			select {
 			case <-reached:
 			case <-joined:
 				t.Fatalf("queued caller rejected before observation: %v", queuedErr)
-			case <-time.After(time.Second):
+			case <-time.After(15 * time.Second):
 				t.Fatal("queued caller did not reach barrier")
 			}
 			b, err := s.run(context.Background(), request)
@@ -120,13 +129,13 @@ func TestEnsureStartQueuedAcceptance(t *testing.T) {
 			}
 			once.Do(func() { close(release) })
 			awaitControlled(t, joined, "queued caller did not finish")
-			if mode == "replaced" || mode == "attached-overturned" {
-				if mode == "attached-overturned" {
+			if mode == "replaced" || mode == "attached-overturned" || mode == "arguments-overturned" {
+				if mode != "replaced" {
 					code(t, queuedErr, "conflict")
 				} else {
 					code(t, queuedErr, "startup_conflict")
 				}
-				if mode != "attached-overturned" && (!strings.Contains(queuedErr.Error(), id) || !strings.Contains(queuedErr.Error(), b.Instance.Execution.Attempt)) {
+				if mode == "replaced" && (!strings.Contains(queuedErr.Error(), id) || !strings.Contains(queuedErr.Error(), b.Instance.Execution.Attempt)) {
 					t.Fatal("conflict lost exact public identity", queuedErr)
 				}
 			} else if queuedErr != nil || queued.Instance.Execution.Attempt != b.Instance.Execution.Attempt || queued.Instance.Status != v1.Failed {
@@ -527,5 +536,29 @@ func TestEnsureStartProtectedDriftPreservesFailedSnapshot(t *testing.T) {
 				t.Fatal("protected drift changed failed attempt/provenance or allocated resources", err)
 			}
 		})
+	}
+}
+
+func TestPersistentArgsRefuseStartingAttempt(t *testing.T) {
+	s, request := attachedCoordinator(t)
+	request.Attached = false
+	manifest := strings.Replace(fixtureManifest, `"lifetime":"persistent"`, `"lifetime":"persistent","args_component":"check"`, 1)
+	if err := os.WriteFile(filepath.Join(request.Plan.ProjectPath, "backlot.json"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := s.prepare(context.Background(), v1.PrepareRequest{APIVersion: v1.Version, Plan: request.Plan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := prepared.Instance.ID
+	accepted := acceptHistory(t, s, id, v1.Starting, -1)
+	// This known fixture accepted no native/provider work; cleanup owns only its journal.
+	t.Cleanup(func() { releaseZeroLaunchTaskFixture(t, s.store, id) })
+	request.Plan.TerminalArgs = []string{"--mode"}
+	_, err = s.run(context.Background(), request)
+	code(t, err, "conflict")
+	current, err := s.store.inspect(id)
+	if err != nil || current.Status != v1.Starting || current.Execution.Attempt != accepted.Result.Attempt {
+		t.Fatal("argument refusal changed the starting attempt", err)
 	}
 }

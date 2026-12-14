@@ -2,11 +2,12 @@ package v1
 
 import "strconv"
 
-// PlanRequest selects an offline scene and arguments for its terminal job.
+// PlanRequest selects an offline scene and literal arguments for its declared receiver.
 type PlanRequest struct {
-	Scene        string   `json:"scene"`
-	ProjectPath  string   `json:"project_path,omitempty"`
-	ConfigPath   string   `json:"config_path,omitempty"`
+	Scene       string `json:"scene"`
+	ProjectPath string `json:"project_path,omitempty"`
+	ConfigPath  string `json:"config_path,omitempty"`
+	// TerminalArgs appends to the disposable terminal job or persistent args_component.
 	TerminalArgs []string `json:"terminal_args,omitempty"`
 }
 

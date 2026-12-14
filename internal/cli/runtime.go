@@ -21,11 +21,11 @@ func runtimeCommands() []*urfave.Command {
 	for _, name := range []string{"run", "restart", "reset"} {
 		flags := append(daemonFlags(false), &urfave.StringFlag{Name: "config", Usage: "Machine configuration path"}, &urfave.StringFlag{Name: "startup-timeout", Value: defaultStartupTimeout, Usage: "Startup budget; 0s is unlimited"}, &urfave.StringFlag{Name: "job-timeout", Value: defaultJobTimeout, Usage: "Job budget; 0s is unlimited"}, &urfave.StringFlag{Name: "stop-grace", Value: defaultStopGrace, Usage: "Grace before cleanup escalation"})
 		flags = append(flags, browserFlags()...)
-		usage, args := "Ensure a persistent scene is running, or wait for disposable completion", "<scene> [terminal-job args...]"
+		usage, args := "Ensure a persistent scene is running, or wait for disposable completion", "<scene> [-- args...]"
 		if name == "run" {
 			flags = append(flags, &urfave.BoolFlag{Name: "attached", Usage: "Own a persistent attempt until this client ends; pin terminal status above the Ctrl+C legend"}, &urfave.BoolFlag{Name: "keep-on-failure", Usage: "Keep disposable resources after failure"}, &urfave.StringFlag{Name: "project", Usage: "Project directory or manifest path"})
 		} else {
-			usage, args = "Restart a recorded persistent instance, retaining data", "<instance-id>"
+			usage, args = "Restart a recorded persistent instance, retaining data", "<instance-id> [-- args...]"
 			if name == "restart" {
 				flags = append(flags, &urfave.BoolFlag{Name: "allow-image-change", Usage: "Accept changed build-image IDs with retained-data compatibility risk"})
 			} else {
@@ -33,7 +33,7 @@ func runtimeCommands() []*urfave.Command {
 				flags = append(flags, nativeSurvivorFlag())
 			}
 		}
-		commands = append(commands, &urfave.Command{Name: name, Usage: usage, ArgsUsage: args, Description: map[string]string{"run": "Persistent runs return at readiness and remain running; disposable runs wait, collect evidence and clean up. SIGINT/SIGTERM cancels initiated work before acceptance or at safe checkpoints; a joined persistent start only stops observing. Clean interruption uses 130/143; failures or unknown outcomes use 1. Second Ctrl-C leaves observation while cleanup may continue. --attached owns a persistent attempt and stops it on client loss.\nExample: backlot run test -- -run TestExample", "restart": "Example: backlot restart INSTANCE_ID\nInterruption stops later independent steps, including replacement startup; current cleanup settles. Second Ctrl-C leaves observation.", "reset": "Example: backlot reset INSTANCE_ID\nInterruption stops later independent steps, including replacement startup; completed data deletion is not undone. Second Ctrl-C leaves observation."}[name], Flags: flags, Action: runNative})
+		commands = append(commands, &urfave.Command{Name: name, Usage: usage, ArgsUsage: args, Description: map[string]string{"run": "Persistent runs return at readiness and remain running; disposable runs wait, collect evidence and clean up. Arguments append literally to the disposable terminal job or persistent args_component; nonempty tails refuse active persistent work and are not reused by later invocations. SIGINT/SIGTERM cancels initiated work before acceptance or at safe checkpoints; a joined persistent start only stops observing. Clean interruption uses 130/143; failures or unknown outcomes use 1. Second Ctrl-C leaves observation while cleanup may continue. --attached owns a persistent attempt and stops it on client loss.\nExample: backlot run test -- -run TestExample", "restart": "Example: backlot restart INSTANCE_ID -- --mode preview\nArguments append literally to args_component for this attempt only; retained-data compatibility checks still apply.\nInterruption stops later independent steps, including replacement startup; current cleanup settles. Second Ctrl-C leaves observation.", "reset": "Example: backlot reset INSTANCE_ID -- --mode preview\nArguments append literally to args_component for this attempt only.\nInterruption stops later independent steps, including replacement startup; completed data deletion is not undone. Second Ctrl-C leaves observation."}[name], Flags: flags, Action: runNative})
 	}
 	commands = append(commands, &urfave.Command{Name: "stop", ArgsUsage: "<instance-id> | --all", Description: "With --all: no ID or force; attempt all safely identifiable workloads, stream compact outcomes, retain disposable and persistent data, leave infrastructure running. SIGINT/SIGTERM requests cooperative cancellation and safe settlement (130/143 when clean); second Ctrl-C exits observation while cleanup may continue. Unknown acknowledgement/completion and failures return 1. Disconnect alone does not cancel. JSON emits typed NDJSON acceptance, target outcomes, summary and cancellation observations. Individual failures return nonzero without skipping independent workloads; inspect activity before explicit recovery.\nRetain persistent data; release verified-unused instance networks, including already-stopped records. Cleanup failure retains unresolved networks; restore provider/ownership or remove foreign consumers and retry stop.\nExample: backlot stop INSTANCE_ID", Usage: "Stop runtime; --force acknowledges potentially live native survivors", Flags: append(daemonFlags(false), &urfave.BoolFlag{Name: "all", Usage: "Stop all eligible workloads with live progress, retaining data and infrastructure"}, &urfave.BoolFlag{Name: "force", Usage: "Relinquish unresolved native claims; survivors may still run/write"}), Action: func(ctx context.Context, c *urfave.Command) error {
 		if c.Bool("all") {
@@ -165,12 +165,12 @@ func runNative(ctx context.Context, c *urfave.Command) error {
 	if err := validateBrowserFlags(c); err != nil {
 		return output(c, nil, err)
 	}
-	if c.Args().Len() == 0 || c.Name != "run" && c.Args().Len() != 1 {
-		return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "run requires a scene; restart/reset require one recorded instance ID without terminal arguments"})
+	if c.Args().Len() == 0 {
+		return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "run requires a scene; restart/reset require a recorded instance ID or scene target"})
 	}
 	terminal := c.Args().Tail()
-	if c.Bool("attached") && (c.Bool("keep-on-failure") || len(terminal) != 0) {
-		return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "--attached cannot combine with terminal arguments or --keep-on-failure"})
+	if c.Bool("attached") && c.Bool("keep-on-failure") {
+		return output(c, nil, &v1.PlanError{Code: "invalid_arguments", Message: "--attached cannot combine with --keep-on-failure"})
 	}
 	args := c.Args().Slice()
 	target, err := namedLifecycleTarget(c)
@@ -204,8 +204,9 @@ func runNative(ctx context.Context, c *urfave.Command) error {
 		if err != nil {
 			return output(c, nil, err)
 		}
-		request.Plan = v1.PlanRequest{Scene: args[0], ProjectPath: project, TerminalArgs: terminal}
+		request.Plan = v1.PlanRequest{Scene: args[0], ProjectPath: project}
 	}
+	request.Plan.TerminalArgs = terminal
 	if c.Bool("open") {
 		if target != nil {
 			previous, err := cli.SceneStatus(ctx, v1.SceneRequest{APIVersion: v1.Version, Target: *target})

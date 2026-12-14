@@ -213,7 +213,8 @@ Human interactive `scene start` selects attachment by default; `--detached` / `-
 selects readiness-return behavior. Machine, pipe and dumb-terminal defaults, `run`
 defaults and API defaults remain detached. See [CLI attachment controls](cli.md#commands-and-defaults)
 for terminal selection, the ready-only `d` key and unknown release outcomes. Disposable
-scenes, terminal arguments, `--keep-on-failure`, restart and reset reject attached mode.
+scenes, `--keep-on-failure`, restart and reset reject attached mode. Persistent
+argument tails use the declared receiver; see the [CLI argument contract](cli.md#cli-invocation-and-results).
 
 An attached start refuses existing runtime rather than adopting it. Ordinary
 starts may join without gaining authority. SIGINT/SIGTERM stop/join the exact
@@ -476,7 +477,9 @@ bin/backlot restart INSTANCE_ID --state-dir /absolute/private/backlot --json
 ```
 
 `run` and `restart` accept flags before or after the target. Arguments after `--`
-are forwarded to a disposable terminal job; `task run` forwards them to its selected task. The finite JSON result is one
+are forwarded to a disposable terminal job or persistent `args_component`; `task run`
+forwards them to its selected task. See the [CLI argument contract](cli.md#cli-invocation-and-results)
+for active-start refusal and omission on later attempts. The finite JSON result is one
 `InstanceResponse`; the original terminal-job exit code is under
 `instance.execution.components[].exit_code`. Any orchestration, cancellation,
 collection or cleanup failure returns nonzero. Following logs emits one typed

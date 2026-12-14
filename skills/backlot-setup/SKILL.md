@@ -40,7 +40,8 @@ after creating a manifest without restarting the host. An accessible daemon rema
    application. Use `command.working_directory` for package-local native entry
    points; keep tool/output/artifact/seed anchors at the manifest. Its [seed](assets/examples/adoption/defaults.env) is literal data.
    Declare selected dependencies/resources explicitly, terminal_job for disposable
-   tests, and output concurrency groups for generated files. Use
+   tests, optional `args_component` for one persistent startup receiver, and output
+   concurrency groups for generated files. See [scene arguments](references/manifest.md#persistent-scene-arguments). Use
    `empty_before_execution: true` only with explicit authority to erase the whole
    scratch directory; see [output preparation](references/manifest.md#project-declarations). Offline schema success
    does not replace `backlot plan` or actual execution.

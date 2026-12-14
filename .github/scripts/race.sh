@@ -25,7 +25,7 @@ daemon_pair() {
 # examples without a second inventory. Six groups share the 900s daemon budget.
 native='^TestNativeRuntime$'
 bulk='^TestB'
-discovery='^Test[AD]'
+discovery='^Test([AD]|NativeSurvivorAcknowledgementRuntime$)'
 logs='^Test[ELM]'
 scenes='^Test[ST]'
 case "${1:-all}" in

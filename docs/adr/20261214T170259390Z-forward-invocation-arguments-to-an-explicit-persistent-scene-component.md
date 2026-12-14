@@ -2,14 +2,14 @@
 title: "Forward invocation arguments to an explicit persistent scene component"
 date: 2026-12-14
 status: accepted
-implementation: in-progress
+implementation: implemented
 summary: "Append literal invocation arguments to one declared persistent startup component without implicitly replacing active work or reusing arguments on later attempts."
 tags: [cli, manifest, lifecycle, contracts]
 supersedes: []
 superseded_by: []
 related: [/docs/adr/20261027T183153280Z-use-framework-parsing-and-preserve-truthful-cli-results.md, /docs/adr/20261028T234801291Z-ensure-persistent-start-accepts-one-eligible-current-attempt.md]
 tracking: [https://github.com/octacian/backlot/issues/237]
-implemented_by: []
+implemented_by: [https://github.com/octacian/backlot/pull/238]
 ---
 
 # Forward invocation arguments to an explicit persistent scene component

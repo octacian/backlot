@@ -48,7 +48,11 @@ func installPut(t *testing.T, path string, data []byte, mode os.FileMode) {
 func installArchive(t *testing.T, binary []byte, attack string) []byte {
 	t.Helper()
 	var data bytes.Buffer
-	compressed := gzip.NewWriter(&data)
+	// The installer verifies the archive and executable bytes at any gzip level.
+	compressed, err := gzip.NewWriterLevel(&data, gzip.BestSpeed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	archive := tar.NewWriter(compressed)
 	for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES.md", "backlot"} {
 		body := []byte("fixture notices")
@@ -242,7 +246,7 @@ func TestInstaller(t *testing.T) {
 	paths := []string{}
 	for _, version := range []string{"v0.3.0", "v0.4.0"} {
 		path := filepath.Join(binaries, version)
-		command := exec.Command("go", "build", "-race", "-buildvcs=false", "-ldflags=-X main.version="+version, "-o", path, ".")
+		command := exec.Command("go", "build", "-race", "-buildvcs=false", "-ldflags=-w -X main.version="+version, "-o", path, ".")
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("build: %v %s", err, output)
 		}

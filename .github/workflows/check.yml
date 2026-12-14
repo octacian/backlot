@@ -56,7 +56,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, ubuntu-24.04]
-        shard: [native, bulk, remaining]
+        shard: [native, lifecycle, remaining, packages]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -87,7 +87,11 @@ jobs:
   linux-https:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check == 'true') }}
-    name: Linux HTTPS (Ubuntu 24.04 amd64)
+    name: Linux ${{ matrix.suite }} (Ubuntu 24.04 amd64)
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [HTTPS, Gateway]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -97,18 +101,41 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
-            .github/workflows/check.yml
+            actions/setup/setup.mjs
       - name: Install disposable runner prerequisites
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y lsof libnss3-tools
           mkdir -p "$RUNNER_TEMP/backlot-tools"
-          GOBIN="$RUNNER_TEMP/backlot-tools" go install github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.7
-          docker pull mcr.microsoft.com/playwright:v1.64.1-noble
-          docker build --pull=false -t backlot-container-chromium-https:local examples/container-chromium-https
-          docker pull alpine:3.21
-          docker pull caddy:2.11.7
+          GOBIN="$RUNNER_TEMP/backlot-tools" go install github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.7 &
+          caddy=$!
+          (
+            if [[ "$SUITE" == HTTPS ]] || ! command -v lsof; then
+              sudo apt-get update
+              sudo apt-get install -y lsof libnss3-tools
+            fi
+          ) &
+          host=$!
+          (
+            docker pull alpine:3.21
+            case "$SUITE" in
+              HTTPS)
+                docker pull mcr.microsoft.com/playwright:v1.64.1-noble
+                docker build --pull=false -t backlot-container-chromium-https:local examples/container-chromium-https
+                ;;
+              Gateway) docker pull caddy:2.11.7 ;;
+              *) exit 1 ;;
+            esac
+          ) &
+          images=$!
+          # A bare wait loses prerequisite failures. Join every owner before tests.
+          status=0
+          for pid in "$caddy" "$host" "$images"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
       - name: Verify Linux installation
+        if: matrix.suite == 'HTTPS'
         run: |
           make release-build RELEASE_GOOS=linux RELEASE_GOARCH=amd64
           mkdir -p "$RUNNER_TEMP/backlot-install"
@@ -117,6 +144,7 @@ jobs:
           BACKLOT_INSTALLED_TEST_BINARY="$RUNNER_TEMP/backlot-install/backlot" \
             go test -race ./internal/daemon -run '^TestInstalledBinary$' -count=1 -v
       - name: Early native and bridge HTTPS trust and cleanup
+        if: matrix.suite == 'HTTPS'
         env:
           BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
           BACKLOT_CONTAINER_CHROMIUM_IMAGE: backlot-container-chromium-https:local
@@ -127,6 +155,7 @@ jobs:
           export BACKLOT_INSTALLED_TEST_BINARY="$RUNNER_TEMP/backlot-install/backlot"
           go test -race ./internal/daemon -run '^(TestLinuxHTTPS|TestStartupLoadingRuntime)$' -count=1 -v -timeout=15m
       - name: Gateway and HTTPS runtime gates
+        if: matrix.suite == 'Gateway'
         env:
           BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
         run: |
@@ -142,15 +171,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - provider: PostgreSQL
-            image: postgres:17
-            timeout: 30m
-            tests: '^(TestSharedPostgreSQL.*|TestCompositionSharedSQL)$'
-          - provider: Docker
-            image: mariadb:11.4
-            timeout: 40m
-            tests: '^(TestComposeEarlyFlow|TestDockerRuntime|TestDisposableEvidenceDocker|TestBuildImagesDocker|TestCleanupSharedAllocationIsolation|TestCleanupRuntimeResourceOutcomes|TestConfigurationLayeringDocker|TestContainerRecoveryEarly|TestSharedCreateRecoveryEarly|TestSharedGenerationReuse|TestDestroyActiveKeptDocker|TestSharedTransitionsEarly|TestDoctorControlledProbeRuntime)$'
+        provider: [PostgreSQL, Docker, Recovery]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -163,15 +184,34 @@ jobs:
             go.mod
       - name: Install disposable runner prerequisites
         run: |
-          sudo apt-get update
-          sudo apt-get install -y lsof
+          if ! command -v lsof; then
+            sudo apt-get update
+            sudo apt-get install -y lsof
+          fi
           docker pull alpine:3.21
-          docker pull "${{ matrix.image }}"
+          docker pull "${{ matrix.provider == 'Docker' && 'mariadb:11.4' || 'postgres:17' }}"
       - name: Provider lifecycle and recovery
         env:
           BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
-          TESTS: ${{ matrix.tests }}
-        run: go test -race ./internal/daemon -run "$TESTS" -count=1 -v -timeout=${{ matrix.timeout }}
+          PROVIDER: ${{ matrix.provider }}
+        run: |
+          # Keep new PostgreSQL tests in the wildcard. Only the named slow
+          # cases move to the runner with Alpine-only Docker fixtures.
+          recovery='^TestSharedPostgreSQL(SQLRecovery|DriftForce)$'
+          case "$PROVIDER" in
+            PostgreSQL)
+              set -- -run '^(TestSharedPostgreSQL.*|TestCompositionSharedSQL)$' -skip "$recovery" -timeout=30m
+              ;;
+            Docker)
+              set -- -run '^(TestComposeEarlyFlow|TestDockerRuntime|TestCleanupSharedAllocationIsolation|TestCleanupRuntimeResourceOutcomes|TestSharedGenerationReuse|TestSharedTransitionsEarly|TestDoctorControlledProbeRuntime)$' -timeout=40m
+              ;;
+            Recovery)
+              alpine='^(TestBuildImagesDocker|TestContainerRecoveryEarly|TestSharedCreateRecoveryEarly|TestDisposableEvidenceDocker|TestConfigurationLayeringDocker|TestDestroyActiveKeptDocker)$'
+              set -- -run "$recovery|$alpine" -timeout=40m
+              ;;
+            *) exit 1 ;;
+          esac
+          go test -race ./internal/daemon -count=1 -v "$@"
 
   linux-runtime:
     needs: [changes, linux-https, linux-providers]
@@ -201,7 +241,7 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: |
             go.sum
-            .github/workflows/check.yml
+            actions/setup/setup.mjs
       - name: Install stock Caddy in runner temporary storage
         shell: bash
         run: |

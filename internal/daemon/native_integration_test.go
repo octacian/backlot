@@ -590,6 +590,9 @@ func TestNativeRuntime(t *testing.T) {
 	})
 	for _, action := range []string{"stop", "restart", "shutdown"} {
 		t.Run("accepted-16s-grace-"+action, func(t *testing.T) {
+			// Each harness owns its daemon and workload. Overlap the full
+			// grace periods while retaining independent shutdown witnesses.
+			t.Parallel()
 			h := newNativeHarness(t, binary)
 			request := h.request("dev")
 			request.Options.StopGrace = "16s"

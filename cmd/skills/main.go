@@ -19,7 +19,7 @@ import (
 )
 
 // Supplemental links use the reviewed runtime/docs baseline, never an inferred binary identity.
-const sourceURL = "https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/"
+const sourceURL = "https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/"
 
 var guides = map[string][]string{
 	"adoption": nil, "cli": nil, "platforms": nil, "evidence": nil, "mcp": nil,

@@ -4,10 +4,10 @@
 
 Keep the commands that already work. Backlot supplies lifecycle, allocated values,
 readiness, isolation and evidence; your tools still build, migrate, serve and test.
-Install Backlot using the [README](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/README.md#install-backlot) and check the
+Install Backlot using the [README](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/README.md#install-backlot) and check the
 [platform limits](platforms.md). This path starts with native unpublished work;
-use the short [HTTPS](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/README.md#enable-local-https) and
-[container](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/README.md#enable-containers) paths when your application needs them.
+use the short [HTTPS](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/README.md#enable-local-https) and
+[container](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/README.md#enable-containers) paths when your application needs them.
 
 ## Translate existing commands
 
@@ -29,8 +29,8 @@ Commands are direct executable/argument vectors, without shell expansion. For
 own conventions. Keep the process in the foreground. Ordinary Air/npm watchers
 may create groups inside the supervised session; daemonization, `setsid`, privilege
 changes and delegation to unrelated supervisors are unsupported. See the
-[native contract](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/daemon.md#native-execution) and the existing
-[watcher example](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/native-watchers/README.md).
+[native contract](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/daemon.md#native-execution) and the existing
+[watcher example](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/native-watchers/README.md).
 
 ## Start with a port and one service
 
@@ -90,7 +90,7 @@ The test script must consume `APP_PORT` (and loopback host) to address that serv
 Backlot does not invent application environment names or concatenate URLs.
 If no build is needed, remove that component and its dependency from both scenes.
 If commands write `dist` or reports, declare their outputs/groups before concurrent
-use; [the existing adoption manifest](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/adoption/backlot.yaml) shows
+use; [the existing adoption manifest](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/adoption/backlot.yaml) shows
 build outputs. For disposable report directories, explicitly opt into
 `empty_before_execution: true` to remove previous files before any component
 starts; see [output preparation](manifest.md#project-declarations). Backlot cannot
@@ -99,7 +99,7 @@ must be listed in the scene; a reference alone does not select or wait for it.
 
 A TCP probe observes a listener, not schema or credential correctness. Use a
 native command readiness probe when the application needs an authenticated query
-or other application-level check. The [Go/MariaDB recipe](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/native-go-mariadb/README.md)
+or other application-level check. The [Go/MariaDB recipe](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/native-go-mariadb/README.md)
 provides one; run migrations as your own preparation job after database readiness,
 then make the application/tests depend on its successful completion. For a
 fresh-only job, `initializes` must name attached directory/volume/allocation
@@ -154,9 +154,9 @@ one new attempt; follow [conflict and missing-reply guidance](cli.md#commands-an
 Test failures keep their original exit independently of
 orchestration, collection and cleanup.
 
-Use the existing [loopback Playwright recipe](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/native-playwright/README.md)
+Use the existing [loopback Playwright recipe](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/native-playwright/README.md)
 for direct test arguments and collected reports, or
-[Go tests with disposable MariaDB](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/native-go-mariadb/README.md) for
+[Go tests with disposable MariaDB](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/native-go-mariadb/README.md) for
 private data and environment-only credentials. They contain runnable application
 code; the manifest above is an adaptation outline. Add
 [HTTPS publication/application trust](https.md) or [containers/state](containers.md)

@@ -7,7 +7,7 @@ Ubuntu 24.04 amd64 and Debian 13.4 amd64, with a local rootful Docker Engine and
 IPv4 bridge containers. Ubuntu has a fresh-runner runtime CI gate; Debian
 actual-machine results remain distinct evidence, without a mandatory per-release
 rerun. Select platform-specific manual checks for changed guarantees lacking CI
-coverage under the [release policy](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/preparing-a-release.md). Reports must identify
+coverage under the [release policy](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/preparing-a-release.md). Reports must identify
 the tested revision, dependency versions, failures/skips and cleanup; a target in
 this policy is not evidence that an untested release passed. Other distributions,
 architectures, rootless/remote engines and alternative container runtimes are
@@ -20,14 +20,14 @@ macOS host-trust retirement has an owner-accepted manual acceptance boundary;
 unattended headless completion is unproven. Follow the
 [interactive verification/recovery procedure](https.md#manual-macos-verification-and-recovery)
 for stock Security authorization and the
-[platform evidence limits](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/testing.md#disposable-host-trust-acceptance) for CI scope.
+[platform evidence limits](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/testing.md#disposable-host-trust-acceptance) for CI scope.
 
 macOS and Linux use permissioned Unix sockets and authenticated guardians.
 Application native work may create process groups inside its guardian's session,
 with bounded identity-safe cleanup and explicit observed-empty confidence. New
 sessions, privilege changes, hostile workloads and unrelated supervisors remain
 unsupported. Managed Caddy/system helpers retain strict process groups. See the
-[session supervision contract](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/docs/adr/20261021T002507834Z-allow-cooperative-native-process-groups-within-an-owned-session.md) for missed-process risk and guardian-loss
+[session supervision contract](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/docs/adr/20261021T002507834Z-allow-cooperative-native-process-groups-within-an-owned-session.md) for missed-process risk and guardian-loss
 uncertainty. Host-only selected scenes remain independent of Docker, and offline
 or container-only work does not scan processes or load the Darwin identity FFI.
 Linux uses pidfds; Darwin ARM64 uses pinned purego bindings to system task audit
@@ -55,7 +55,7 @@ For container scenes, configure the local rootful Unix socket explicitly, normal
 `unix:///var/run/docker.sock`. Docker group membership grants broad host access;
 follow your machine's administrative policy. Backlot does not configure Docker or
 pull images. Pre-pull/build declared images using Docker tooling. The representative
-managed consumer is the [Go/Alpine application](https://github.com/octacian/backlot/blob/6177c64f60654657a914857edbffb69b8316a41b/examples/container-https/README.md).
+managed consumer is the [Go/Alpine application](https://github.com/octacian/backlot/blob/ab8c1702dc59fb0fb913d32fee7f51b952179766/examples/container-https/README.md).
 
 Build/install using [operations](operations.md), then start with a short private
 state directory and run `doctor`. Directory mode must be 0700 and private files and

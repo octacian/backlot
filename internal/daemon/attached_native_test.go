@@ -22,10 +22,7 @@ import (
 )
 
 func TestAttachedNativeCLI(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "backlot")
-	if out, err := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot").CombinedOutput(); err != nil {
-		t.Fatal(err, string(out))
-	}
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
 	t.Setenv("BACKLOT_PROJECT_CONFIG_DIR", filepath.Join(shortTemp(t), "registry"))
 	t.Run("detach-shared-terminal", func(t *testing.T) { testAttachedSharedTerminal(t, binary) })
 	t.Run("api-detach", func(t *testing.T) {

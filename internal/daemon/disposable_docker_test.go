@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -23,11 +22,7 @@ func TestDisposableEvidenceDocker(t *testing.T) {
 	if endpoint == "" {
 		t.Skip("requires explicit Docker endpoint and pre-pulled alpine:3.21")
 	}
-	binary := filepath.Join(t.TempDir(), "backlot")
-	build := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, output)
-	}
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
 	for _, mode := range []string{"success", "job-failure", "cancellation", "collection-failure", "cleanup-failure", "shutdown"} {
 		t.Run(mode, func(t *testing.T) {
 			h := newDockerHarness(t, binary, endpoint)

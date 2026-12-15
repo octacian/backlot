@@ -38,11 +38,7 @@ func TestNativeWatchers(t *testing.T) {
 	if root == "" {
 		t.Fatal("set an exclusive private BACKLOT_WATCHER_TEST_ROOT")
 	}
-	binary := filepath.Join(root, "backlot")
-	build := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot")
-	if data, err := build.CombinedOutput(); err != nil {
-		t.Fatal(err, string(data))
-	}
+	binary := buildFixtureBinary(t, root, "../../cmd/backlot")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	state := filepath.Join(root, "state")

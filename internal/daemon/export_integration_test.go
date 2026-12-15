@@ -19,10 +19,7 @@ import (
 )
 
 func TestExportNativeFlow(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "backlot")
-	if output, err := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, output)
-	}
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
 	h := newNativeHarness(t, binary, "3s")
 	h.manifest.Tools["sh"] = "/bin/sh"
 	job := h.manifest.Components["job"]
@@ -118,10 +115,7 @@ func TestExportNativeFlow(t *testing.T) {
 }
 
 func TestExportNativeInterruption(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "backlot")
-	if output, err := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, output)
-	}
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
 	h := newNativeHarness(t, binary)
 	t.Logf("owned-native-root=%s", filepath.Dir(h.dir))
 	started, err := h.cli.Run(context.Background(), h.request("dev"))

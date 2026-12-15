@@ -196,19 +196,14 @@ jobs:
           cd internal/daemon
           "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.run '^(TestHTTPSRuntime|TestManagedHTTPSRuntime|TestManagedForceRestart|TestGatewayDefaultConfig|TestContainerManagedHTTPSRuntime|TestPublicationReadinessSignals|TestGatewayJournalRecovery|TestInfraManagedRuntime)$' -test.count=1 -test.v -test.timeout=40m
       - name: Verify isolated Docker fixtures on the same engine
+        if: matrix.suite == 'HTTPS'
         working-directory: internal/daemon
         env:
-          SUITE: ${{ matrix.suite }}
           BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
         run: |
-          # These tests build their own race CLI. Keep installed binary,
-          # Caddy and browser opt-ins scoped to the earlier steps.
-          case "$SUITE" in
-            HTTPS) tests='^(TestContainerRecoveryEarly|TestSharedCreateRecoveryEarly|TestConfigurationLayeringDocker|TestDisposableEvidenceDocker)$' ;;
-            Gateway) tests='^(TestBuildImagesDocker|TestDestroyActiveKeptDocker)$' ;;
-            *) exit 1 ;;
-          esac
-          "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.run "$tests" -test.count=1 -test.v -test.timeout=40m
+          # These tests build their own race CLI. Keep the installed binary
+          # and browser opt-ins scoped to the earlier HTTPS step.
+          "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.run '^(TestContainerRecoveryEarly|TestSharedCreateRecoveryEarly|TestConfigurationLayeringDocker|TestDisposableEvidenceDocker)$' -test.count=1 -test.v -test.timeout=40m
 
   # Each runner owns its Docker engine. Keep mutating fixtures serial within it.
   linux-providers:
@@ -260,7 +255,7 @@ jobs:
               set -- -test.run '^(TestComposeEarlyFlow|TestDockerRuntime|TestCleanupSharedAllocationIsolation|TestCleanupRuntimeResourceOutcomes|TestSharedGenerationReuse|TestSharedTransitionsEarly|TestDoctorControlledProbeRuntime)$' -test.timeout=40m
               ;;
             Lifecycle)
-              set -- -test.run "$PG_LIFECYCLE_TESTS" -test.timeout=40m
+              set -- -test.run "$PG_LIFECYCLE_TESTS|^(TestBuildImagesDocker|TestDestroyActiveKeptDocker)$" -test.timeout=40m
               ;;
             Recovery)
               set -- -test.run "$PG_RECOVERY_TESTS" -test.timeout=40m

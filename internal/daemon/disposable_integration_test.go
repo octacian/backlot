@@ -19,11 +19,7 @@ import (
 )
 
 func TestDisposableEvidenceNative(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "backlot")
-	build := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, output)
-	}
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
 	for _, mode := range []string{"success", "job-failure", "collection-failure", "cancellation", "client-loss", "shutdown", "crash"} {
 		t.Run(mode, func(t *testing.T) {
 			lease := "2s"
@@ -271,10 +267,7 @@ func waitComponentLog(t *testing.T, h *nativeHarness, id, component, needle stri
 }
 
 func TestCancelledOutputWaiterArtifacts(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "backlot")
-	if output, err := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, output)
-	}
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
 	h := newNativeHarness(t, binary, "30s")
 	h.manifest.Tools["sh"] = "/bin/sh"
 	h.manifest.Outputs = map[string]v1.Output{"evidence": {Path: "evidence", ConcurrencyGroup: "reports", EmptyBeforeExecution: true}}

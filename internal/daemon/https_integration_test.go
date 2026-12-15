@@ -89,13 +89,8 @@ func TestHTTPSRuntime(t *testing.T) {
 		t.Skip("set BACKLOT_DOCKER_TEST_ENDPOINT and BACKLOT_CADDY_TEST_BINARY")
 	}
 	directory := t.TempDir()
-	binary, app := filepath.Join(directory, "backlot"), filepath.Join(directory, "fixture")
-	for _, build := range []struct{ path, source string }{{binary, "../../cmd/backlot"}, {app, "../gateway/testdata/fixture"}} {
-		command := exec.Command("go", "build", "-race", "-o", build.path, build.source)
-		if output, err := command.CombinedOutput(); err != nil {
-			t.Fatal(err, string(output))
-		}
-	}
+	binary := buildFixtureBinary(t, directory, "../../cmd/backlot")
+	app := buildFixtureBinary(t, directory, "../gateway/testdata/fixture")
 	image := gatewaytest.FixtureImage(t, endpoint, "../gateway/testdata/fixture")
 	// This external fixture uses explicit dialing with URL-host TLS verification.
 	// Observe Engine expansion instead of relying on Desktop-only DNS aliases.

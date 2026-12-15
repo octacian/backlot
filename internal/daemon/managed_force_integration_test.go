@@ -22,10 +22,7 @@ func TestManagedForceRestart(t *testing.T) {
 	if caddy == "" {
 		t.Skip("explicit native Caddy required")
 	}
-	binary := filepath.Join(t.TempDir(), "backlot")
-	if output, err := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot").CombinedOutput(); err != nil {
-		t.Fatal(err, string(output))
-	}
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
 	h := newNativeHarness(t, binary)
 	ctx := context.Background()
 	port, admin := managedFixturePort(t), managedFixturePort(t)

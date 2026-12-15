@@ -396,11 +396,7 @@ func TestDockerRuntime(t *testing.T) {
 	if endpoint == "" {
 		t.Skip("requires explicit BACKLOT_DOCKER_TEST_ENDPOINT and pre-pulled mariadb:11.4/alpine:3.21; no provider resources used by default")
 	}
-	binary := filepath.Join(t.TempDir(), "backlot")
-	build := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot")
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, out)
-	}
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
 	t.Run("default-grace-retains-final-output", func(t *testing.T) {
 		h := newDockerHarness(t, binary, endpoint)
 		h.alpine()

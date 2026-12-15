@@ -671,16 +671,10 @@ func TestNativeRuntime(t *testing.T) {
 			c := h.manifest.Components["server"]
 			c.Environment.Assign["BIND_HOST"] = v1.Value{Literal: ptr("::")}
 			if kind == "http" {
-				listener, err := net.Listen("tcp4", "127.0.0.1:0")
-				if err != nil {
-					t.Fatal(err)
-				}
-				port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-				if err := listener.Close(); err != nil {
-					t.Fatal(err)
-				}
-				c.Environment.Assign["PORT"] = v1.Value{Literal: ptr(port)}
-				c.Readiness = &v1.Probe{Kind: "http", Target: &v1.Value{Literal: ptr("http://127.0.0.1:" + port + "/")}, Timeout: "2s"}
+				// Keep the probe on the server's allocated port, including after
+				// reallocation. An independently chosen literal can go stale.
+				target := composeFormat("http://127.0.0.1:%s/", c.Environment.Assign["PORT"])
+				c.Readiness = &v1.Probe{Kind: "http", Target: &target, Timeout: "2s"}
 			}
 			h.manifest.Components["server"] = c
 			h.write()

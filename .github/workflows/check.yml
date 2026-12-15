@@ -45,7 +45,16 @@ jobs:
             go.sum
             Makefile
             .golangci.yml
+      - name: Restore pinned linter and analysis cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .tools/bin/golangci-lint-*
+            ${{ runner.temp }}/golangci-lint
+          key: lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile', '.golangci.yml') }}
       - name: Verify static checks, non-cgo identity and non-daemon race tests
+        env:
+          GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
         run: |
           # Finish both readers before module tidying can edit their inputs.
           bash .github/scripts/race.sh packages &

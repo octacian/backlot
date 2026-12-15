@@ -13,6 +13,11 @@ concurrency:
   group: check-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The PostgreSQL wildcard excludes exactly the cases assigned to the other PostgreSQL jobs.
+env:
+  PG_RECOVERY_TESTS: '^TestSharedPostgreSQL(SQLRecovery|BootstrapRecovery|MaintenanceDrift)$'
+  PG_LIFECYCLE_TESTS: '^TestSharedPostgreSQL(Lifecycle|DriftForce|MainContracts)$'
+
 jobs:
   changes:
     uses: ./.github/workflows/changes.yml
@@ -22,10 +27,10 @@ jobs:
       contents: read
       actions: read
 
-  check:
+  static:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check == 'true') }}
-    name: Check (${{ matrix.os }})
+    name: Repository (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -36,20 +41,78 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache: true
-      - name: Verify repository
-        run: make check-implementation
-      - name: Verify native identity adapter without cgo
-        run: CGO_ENABLED=0 go test ./internal/native ./internal/native/procidentity -count=1 -v
+          cache-dependency-path: |
+            go.sum
+            Makefile
+            .golangci.yml
+      - name: Restore pinned linter and analysis cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            .tools/bin/golangci-lint-*
+            ${{ runner.temp }}/golangci-lint
+          key: lint-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum', 'Makefile', '.golangci.yml') }}
+      - name: Verify static checks, non-cgo identity and non-daemon race tests
+        env:
+          GOLANGCI_LINT_CACHE: ${{ runner.temp }}/golangci-lint
+        run: |
+          # Finish both readers before module tidying can edit their inputs.
+          bash .github/scripts/race.sh packages &
+          packages=$!
+          status=0
+          make check-static || status=1
+          CGO_ENABLED=0 go test ./internal/native ./internal/native/procidentity -count=1 -v || status=1
+          wait "$packages" || status=1
+          exit "$status"
       - name: Verify module metadata
         run: |
           go mod tidy
           git diff --exit-code -- go.mod go.sum
 
-  linux-runtime:
+  race:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check == 'true') }}
-    name: Linux runtime (Ubuntu 24.04 amd64)
+    name: Race (${{ matrix.shard }}, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+        shard: [native, lifecycle, remaining]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            go.mod
+      - name: Verify uncached race tests
+        run: bash .github/scripts/race.sh "${{ matrix.shard }}"
+
+  check:
+    needs: [changes, static, race]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check == 'true') }}
+    name: Check (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require repository checks and all daemon shards on both platforms
+        run: |
+          test "${{ needs.static.result }}" = success
+          test "${{ needs.race.result }}" = success
+
+  linux-https:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check == 'true') }}
+    name: Linux ${{ matrix.suite }} (Ubuntu 24.04 amd64)
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [HTTPS, Gateway]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -57,28 +120,62 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache-dependency-path: |
+            go.sum
+            actions/setup/setup.mjs
       - name: Install disposable runner prerequisites
+        env:
+          SUITE: ${{ matrix.suite }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y lsof libnss3-tools
           mkdir -p "$RUNNER_TEMP/backlot-tools"
-          GOBIN="$RUNNER_TEMP/backlot-tools" go install github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.7
-          docker pull mcr.microsoft.com/playwright:v1.64.1-noble
-          docker build --pull=false -t backlot-container-chromium-https:local examples/container-chromium-https
-          docker pull alpine:3.21
-          docker pull mariadb:11.4
-          docker pull postgres:17
-          docker pull caddy:2.11.7
+          GOBIN="$RUNNER_TEMP/backlot-tools" go install github.com/caddyserver/caddy/v2/cmd/caddy@v2.11.7 &
+          caddy=$!
+          go test -c -race -o "$RUNNER_TEMP/daemon.test" ./internal/daemon &
+          daemon=$!
+          (
+            if [[ "$SUITE" == HTTPS ]] || ! command -v lsof; then
+              sudo apt-get update
+              sudo apt-get install -y lsof libnss3-tools
+            fi
+          ) &
+          host=$!
+          (
+            if [[ "$SUITE" == HTTPS ]]; then
+              make release-build RELEASE_GOOS=linux RELEASE_GOARCH=amd64
+            fi
+          ) &
+          release=$!
+          (
+            docker pull alpine:3.21
+            case "$SUITE" in
+              HTTPS)
+                docker pull mcr.microsoft.com/playwright:v1.64.1-noble
+                docker build --pull=false -t backlot-container-chromium-https:local examples/container-chromium-https
+                ;;
+              Gateway)
+                docker pull caddy:2.11.7
+                ;;
+              *) exit 1 ;;
+            esac
+          ) &
+          images=$!
+          # A bare wait loses prerequisite failures. Join every owner before tests.
+          status=0
+          for pid in "$caddy" "$daemon" "$host" "$images" "$release"; do
+            wait "$pid" || status=1
+          done
+          exit "$status"
       - name: Verify Linux installation
+        if: matrix.suite == 'HTTPS'
         run: |
-          make release-build RELEASE_GOOS=linux RELEASE_GOARCH=amd64
           mkdir -p "$RUNNER_TEMP/backlot-install"
           install -m 0755 bin/backlot-linux-amd64 "$RUNNER_TEMP/backlot-install/backlot"
           "$RUNNER_TEMP/backlot-install/backlot" version --json
+          cd internal/daemon
           BACKLOT_INSTALLED_TEST_BINARY="$RUNNER_TEMP/backlot-install/backlot" \
-            go test -race ./internal/daemon -run '^TestInstalledBinary$' -count=1 -v
+            "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.run '^TestInstalledBinary$' -test.count=1 -test.v -test.timeout=10m
       - name: Early native and bridge HTTPS trust and cleanup
+        if: matrix.suite == 'HTTPS'
         env:
           BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
           BACKLOT_CONTAINER_CHROMIUM_IMAGE: backlot-container-chromium-https:local
@@ -87,19 +184,96 @@ jobs:
         run: |
           export BACKLOT_CADDY_TEST_BINARY="$RUNNER_TEMP/backlot-tools/caddy"
           export BACKLOT_INSTALLED_TEST_BINARY="$RUNNER_TEMP/backlot-install/backlot"
-          go test -race ./internal/daemon -run '^(TestLinuxHTTPS|TestStartupLoadingRuntime)$' -count=1 -v -timeout=15m
-      - name: Shared PostgreSQL lifecycle and recovery
-        env:
-          BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
-        run: |
-          go test -race ./internal/daemon -run '^TestSharedPostgreSQL.*$' -count=1 -v -timeout=30m
-      - name: Complete provider and HTTPS runtime gates
+          cd internal/daemon
+          "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.run '^(TestLinuxHTTPS|TestStartupLoadingRuntime)$' -test.count=1 -test.v -test.timeout=15m
+      - name: Gateway and HTTPS runtime gates
+        if: matrix.suite == 'Gateway'
         env:
           BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
         run: |
           export BACKLOT_CADDY_TEST_BINARY="$RUNNER_TEMP/backlot-tools/caddy"
           go test -race ./internal/gateway -count=1 -v -timeout=15m
-          go test -race ./internal/daemon -run '^(TestComposeEarlyFlow|TestCompositionSharedSQL|TestDockerRuntime|TestDisposableEvidenceDocker|TestHTTPSRuntime|TestManagedHTTPSRuntime|TestManagedForceRestart|TestGatewayDefaultConfig|TestContainerManagedHTTPSRuntime|TestBuildImagesDocker|TestCleanupSharedAllocationIsolation|TestCleanupRuntimeResourceOutcomes|TestConfigurationLayeringDocker|TestContainerRecoveryEarly|TestSharedCreateRecoveryEarly|TestSharedGenerationReuse|TestInfraManagedRuntime|TestDestroyActiveKeptDocker|TestPublicationReadinessSignals|TestGatewayJournalRecovery|TestSharedTransitionsEarly|TestDoctorControlledProbeRuntime)$' -count=1 -v -timeout=40m
+          cd internal/daemon
+          "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.run '^(TestHTTPSRuntime|TestManagedHTTPSRuntime|TestManagedForceRestart|TestGatewayDefaultConfig|TestContainerManagedHTTPSRuntime|TestPublicationReadinessSignals|TestGatewayJournalRecovery|TestInfraManagedRuntime)$' -test.count=1 -test.v -test.timeout=40m
+      - name: Verify isolated Docker fixtures on the same engine
+        if: matrix.suite == 'HTTPS'
+        working-directory: internal/daemon
+        env:
+          BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
+        run: |
+          # These tests build their own race CLI. Keep the installed binary
+          # and browser opt-ins scoped to the earlier HTTPS step.
+          "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.run '^(TestContainerRecoveryEarly|TestSharedCreateRecoveryEarly|TestConfigurationLayeringDocker|TestDisposableEvidenceDocker)$' -test.count=1 -test.v -test.timeout=40m
+
+  # Each runner owns its Docker engine. Keep mutating fixtures serial within it.
+  linux-providers:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check == 'true') }}
+    name: Linux ${{ matrix.provider }} (Ubuntu 24.04 amd64)
+    strategy:
+      fail-fast: false
+      matrix:
+        provider: [PostgreSQL, Docker, Recovery, Lifecycle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            go.mod
+      - name: Prepare provider images and race executable
+        run: |
+          go test -c -race -o "$RUNNER_TEMP/daemon.test" ./internal/daemon &
+          daemon=$!
+          (
+            if ! command -v lsof; then
+              sudo apt-get update
+              sudo apt-get install -y lsof
+            fi
+            docker pull alpine:3.21
+            docker pull "${{ matrix.provider == 'Docker' && 'mariadb:11.4' || 'postgres:17' }}"
+          ) &
+          images=$!
+          status=0
+          wait "$daemon" || status=1
+          wait "$images" || status=1
+          exit "$status"
+      - name: Provider lifecycle and recovery
+        working-directory: internal/daemon
+        env:
+          BACKLOT_DOCKER_TEST_ENDPOINT: unix:///var/run/docker.sock
+          PROVIDER: ${{ matrix.provider }}
+        run: |
+          case "$PROVIDER" in
+            PostgreSQL)
+              set -- -test.run '^(TestSharedPostgreSQL.*|TestCompositionSharedSQL)$' -test.skip "$PG_RECOVERY_TESTS|$PG_LIFECYCLE_TESTS" -test.timeout=30m
+              ;;
+            Docker)
+              set -- -test.run '^(TestComposeEarlyFlow|TestDockerRuntime|TestCleanupSharedAllocationIsolation|TestCleanupRuntimeResourceOutcomes|TestSharedGenerationReuse|TestSharedTransitionsEarly|TestDoctorControlledProbeRuntime)$' -test.timeout=40m
+              ;;
+            Lifecycle)
+              set -- -test.run "$PG_LIFECYCLE_TESTS|^(TestBuildImagesDocker|TestDestroyActiveKeptDocker)$" -test.timeout=40m
+              ;;
+            Recovery)
+              set -- -test.run "$PG_RECOVERY_TESTS" -test.timeout=40m
+              ;;
+            *) exit 1 ;;
+          esac
+          "$RUNNER_TEMP/daemon.test" -test.paniconexit0 -test.count=1 -test.v "$@"
+
+  linux-runtime:
+    needs: [changes, linux-https, linux-providers]
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.check == 'true') }}
+    name: Linux runtime (Ubuntu 24.04 amd64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require all Linux runtime jobs
+        run: |
+          test "${{ needs.linux-https.result }}" = success
+          test "${{ needs.linux-providers.result }}" = success
 
   host-trust:
     needs: changes
@@ -116,7 +290,9 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
-          cache: true
+          cache-dependency-path: |
+            go.sum
+            actions/setup/setup.mjs
       - name: Install stock Caddy in runner temporary storage
         shell: bash
         run: |

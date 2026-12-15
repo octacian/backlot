@@ -44,7 +44,8 @@ Run these from the repository root:
 | `make schema-generate` | Regenerate committed editor schemas from `api/v1` |
 | `make skills-generate`, `make skills-check` | Generate/verify independent installed skill references, schemas and examples |
 | `make schema-check` | Reject stale generated schemas without writing |
-| `make check-implementation` | Run TODO and generated-output checks, formatting, vet, lint, Go race tests, and build |
+| `make check-static` | Run TODO and generated-output checks, formatting, vet, lint and build |
+| `make check-implementation` | Run `make check-static` and the full race suite |
 | `make check-docs` | Run the pinned Corestack record and local file-link checker |
 | `make check` | Run both implementation and documentation checks |
 
@@ -127,13 +128,16 @@ functions in `internal/daemon`, `internal/native` and `internal/acceptance` do;
 the default one-second exit sleep otherwise dominates their runtime.
 
 `make race` fails when any package takes more than half its timeout (900 of
-1800 seconds). Shorten or split the suite; raise the timeout only with a reason.
+1800 seconds). CI divides the daemon budget equally across six test processes.
+Shorten or split the suite; raise the timeout only with a reason.
 
 ## CI and platform evidence
 
-GitHub Actions runs shared checks on macOS ARM64 and Ubuntu 24.04 amd64. A separate
-Ubuntu runtime job installs a reproducible Linux binary and runs real native,
-Docker, Caddy and disposable-browser gates.
+GitHub Actions runs shared checks on macOS ARM64 and Ubuntu 24.04 amd64. The Linux
+runtime check requires six Ubuntu runners. The HTTPS job installs a reproducible
+Linux binary and exercises native, HTTPS and disposable-browser paths. Separate
+jobs cover gateways, Docker, PostgreSQL contracts, lifecycle and recovery.
+Each runner owns its Docker engine and runs mutating fixtures serially.
 Debian actual-host results are distinct from Ubuntu CI; routine releases do not
 require a new Debian run. WSL is configuration guidance only. See [platform policy](platforms.md).
 Workflows start on every PR and push to `main` (the independent consumer
@@ -182,7 +186,7 @@ successful execution.
 | `actions/` implementation | Current-head scenes and project inputs |
 | `examples/ci-scenes/` implementation | Scenes |
 | `examples/ci-inputs/` implementation | Project inputs |
-| Native recipe/runtime implementation or `.github/workflows/recipes.yml` | One serial native recipe job; one Chromium and DB-only compatibility checks |
+| Native recipe/runtime implementation or `.github/workflows/recipes.yml` | Separate Playwright and MariaDB jobs with serial database compatibility checks |
 | An automatic workflow | Its own gates; shared change-detection edits run all automatic gates |
 
 Markdown inside implementation/example directories stays documentation-only.
@@ -193,14 +197,22 @@ to v0.2.0 in Makefile, AGENTS.md and workflows; it is a public Go tool rather th
 a runtime dependency. The equivalent Gitea workflow is
 [docs-check.yml](../.gitea/workflows/docs-check.yml). Mixed changes run applicable
 implementation gates independently. The Check workflow runs
-`make check-implementation`, including the linked-TODO check, and does not validate
-ADR records. The independent consumer is a manual
+the components of `make check-implementation` in parallel on both platforms.
+Each required Check result depends on both platforms passing `make check-static`,
+the non-cgo identity and module checks, and all uncached race shards.
+
+The independent consumer is a manual
 [current-commit packaging smoke test](ci.md#independent-action-consumer), without
 browser shards or repeated lifecycle checks. It does not use path detection.
-Go package tests remain together: shared packages and separately built subprocesses
-make narrower package selection unreliable. Keep new executable inputs covered
-by the filters when adding directories or build configuration. Local `make check`
-continues to run the complete contributor gate.
+
+The [race script](../.github/scripts/race.sh) runs all Go packages on each
+platform. The repository job runs every package except the daemon alongside
+static checks. Three jobs each run
+two independent daemon test processes and join both before reporting their
+result. Top-level tests stay with their subtests. One group covers the complement
+of the others, including new tests, fuzz seeds and examples. Keep new executable
+inputs covered by the path filters. Local `make check` runs the complete suite
+without partitioning.
 
 Schema tests use a maintained JSON Schema validator on the real YAML examples
 and negative/variant cases, in addition to checking deterministic generated output.
@@ -407,7 +419,7 @@ BACKLOT_DOCKER_TEST_ENDPOINT=unix:///absolute/local/docker.sock \
 
 It checks real CLI/native/container environment, argv, readiness and SQL connection
 strings, original application failures, redaction and authenticated cleanup. The
-Linux runtime job includes it in the existing provider gate; HTTPS remains separate.
+Docker job runs the early flow and the Recovery job runs the shared SQL case.
 
 ## HTTPS/mixed integration
 
@@ -706,7 +718,7 @@ replace applicable required CI at the exact published revision.
 
 ## Linux Playwright browser trust
 
-The serial native recipe workflow installs stock NSS certutil, stock Caddy and
+The Playwright recipe job installs stock NSS certutil, stock Caddy and
 Playwright 1.64.1 Chromium/Headless Shell and Firefox. It runs
 `go test -race ./internal/trust -run '^TestBrowserTrust' -count=1 -v` for receipt
 continuity, external identical-root preservation, interruption and drift fencing.
@@ -758,9 +770,10 @@ authentication rejection. It verifies exact owned Docker objects are absent afte
 destroy.
 
 `BACKLOT_RECIPE_MARIADB_IMAGES` selects a comma-separated image list, defaulting
-to the single adopter image. The [serial workflow](../.github/workflows/recipes.yml)
-selects `mariadb:10.11.19,mariadb:11.4.13,mariadb:11.8.9,mariadb:12.3.3`, builds
-the CLI/readiness/test executables once and installs one pinned Chromium.
+to the single adopter image. The [MariaDB job](../.github/workflows/recipes.yml)
+checks `mariadb:10.11.19,mariadb:11.4.13,mariadb:11.8.9,mariadb:12.3.3`
+serially and builds its readiness executable once. Each recipe job builds
+its own CLI and test executable and uploads its audited exports separately.
 `BACKLOT_INSTALLED_TEST_BINARY` and `BACKLOT_RECIPE_READY_BINARY` reuse those
 explicit executables; absent overrides build private fixture binaries.
 `BACKLOT_RECIPE_EXPORT_ROOT` can select an existing private evidence parent;
@@ -840,7 +853,9 @@ BACKLOT_DOCKER_TEST_ENDPOINT=unix:///absolute/local/docker.sock \
 
 The complete suite covers lifecycle, permissions, interrupted SQL effects,
 bootstrap/credential drift, force/dependency fences, stalled connections and
-cancellation. The Linux runtime job pre-pulls PostgreSQL 17 and runs:
+cancellation. The Linux PostgreSQL, Recovery and Gateway jobs pre-pull PostgreSQL 17
+and split this suite between them. Recovery also runs `TestCompositionSharedSQL`.
+Use this command for the entire local PostgreSQL suite.
 
 ```sh
 BACKLOT_DOCKER_TEST_ENDPOINT=unix:///absolute/local/docker.sock \
@@ -910,5 +925,5 @@ and fresh containers on repeated disposable runs. This safety regression shares
 the existing daemon/gateway fixture; the extra browser launches protect independent
 trust/isolation boundaries rather than adding a browser matrix. Image provisioning
 and the provider fixture can exceed 30 seconds; they run only in the existing
-Ubuntu runtime job. Explicit `CGO_ENABLED=0` permits local non-race fixture builds;
+Ubuntu HTTPS job. Explicit `CGO_ENABLED=0` permits local non-race fixture builds;
 CI retains race builds. Report these separately.

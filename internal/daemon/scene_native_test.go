@@ -18,10 +18,7 @@ import (
 )
 
 func TestSceneNativeCLI(t *testing.T) {
-	binary := filepath.Join(t.TempDir(), "backlot")
-	if out, err := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot").CombinedOutput(); err != nil {
-		t.Fatal(err, string(out))
-	}
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
 
 	t.Run("infra", func(t *testing.T) { testInfraCLI(t, binary) })
 	t.Run("cleanup", func(t *testing.T) { testCleanupNativeCLI(t, binary) })

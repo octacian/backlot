@@ -5,8 +5,6 @@ package daemon
 import (
 	"context"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"testing"
 
 	v1 "github.com/octacian/backlot/api/v1"
@@ -18,11 +16,7 @@ func TestConfigurationLayeringDocker(t *testing.T) {
 	if endpoint == "" {
 		t.Skip("requires explicit owned Docker fixture endpoint")
 	}
-	binary := filepath.Join(t.TempDir(), "backlot")
-	build := exec.Command("go", "build", "-race", "-o", binary, "../../cmd/backlot")
-	if data, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, data)
-	}
+	binary := buildFixtureBinary(t, t.TempDir(), "../../cmd/backlot")
 	home := shortTemp(t)
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", home)

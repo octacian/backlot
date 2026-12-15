@@ -30,10 +30,11 @@ import (
 )
 
 type installFixture struct {
-	t                                *testing.T
-	root, script, old, target, asset string
-	env                              []string
-	retain                           bool
+	t                        *testing.T
+	root, script, old, asset string
+	oldData, targetData      []byte
+	env                      []string
+	retain                   bool
 }
 
 func installPut(t *testing.T, path string, data []byte, mode os.FileMode) {
@@ -48,7 +49,11 @@ func installPut(t *testing.T, path string, data []byte, mode os.FileMode) {
 func installArchive(t *testing.T, binary []byte, attack string) []byte {
 	t.Helper()
 	var data bytes.Buffer
-	compressed := gzip.NewWriter(&data)
+	// The installer verifies the archive and executable bytes at any gzip level.
+	compressed, err := gzip.NewWriterLevel(&data, gzip.BestSpeed)
+	if err != nil {
+		t.Fatal(err)
+	}
 	archive := tar.NewWriter(compressed)
 	for _, name := range []string{"LICENSE", "THIRD_PARTY_NOTICES.md", "backlot"} {
 		body := []byte("fixture notices")
@@ -103,7 +108,7 @@ func installArchive(t *testing.T, binary []byte, attack string) []byte {
 	}
 	return data.Bytes()
 }
-func newInstallFixture(t *testing.T, old, target string, asset []byte) *installFixture {
+func newInstallFixture(t *testing.T, asset []byte) *installFixture {
 	t.Helper()
 	root, err := os.MkdirTemp("/tmp", "bl-install-")
 	if err != nil {
@@ -127,7 +132,7 @@ func newInstallFixture(t *testing.T, old, target string, asset []byte) *installF
 	if err != nil {
 		t.Fatal(err)
 	}
-	f = &installFixture{t: t, root: root, script: script, old: old, target: target, asset: "backlot_v0.4.0_" + runtime.GOOS + "_" + runtime.GOARCH + ".tar.gz"}
+	f = &installFixture{t: t, root: root, script: script, asset: "backlot_v0.4.0_" + runtime.GOOS + "_" + runtime.GOARCH + ".tar.gz"}
 	f.putAsset(asset)
 	f.write("tools/curl", `#!/bin/sh
 set -eu
@@ -219,20 +224,12 @@ func (f *installFixture) run(ok bool, extra ...string) string {
 }
 func (f *installFixture) installOld() {
 	f.t.Helper()
-	data, err := os.ReadFile(f.old)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	installPut(f.t, f.root+"/bin/backlot", data, 0755)
+	installPut(f.t, f.root+"/bin/backlot", f.oldData, 0755)
 }
 func (f *installFixture) preserved() {
 	f.t.Helper()
-	a, err := os.ReadFile(f.old)
-	if err != nil {
-		f.t.Fatal(err)
-	}
 	b, err := os.ReadFile(f.root + "/bin/backlot")
-	if err != nil || !bytes.Equal(a, b) {
+	if err != nil || !bytes.Equal(f.oldData, b) {
 		f.t.Fatal("old executable not preserved", err)
 	}
 }
@@ -242,18 +239,21 @@ func TestInstaller(t *testing.T) {
 	paths := []string{}
 	for _, version := range []string{"v0.3.0", "v0.4.0"} {
 		path := filepath.Join(binaries, version)
-		command := exec.Command("go", "build", "-race", "-buildvcs=false", "-ldflags=-X main.version="+version, "-o", path, ".")
+		command := exec.Command("go", "build", "-race", "-buildvcs=false", "-ldflags=-w -X main.version="+version, "-o", path, ".")
 		if output, err := command.CombinedOutput(); err != nil {
 			t.Fatalf("build: %v %s", err, output)
 		}
 		paths = append(paths, path)
 	}
-	data, err := os.ReadFile(paths[1])
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Share immutable inputs, but write and verify each private destination.
+	oldData := mustInstallRead(t, paths[0])
+	data := mustInstallRead(t, paths[1])
 	asset := installArchive(t, data, "")
-	fixture := func(t *testing.T) *installFixture { return newInstallFixture(t, paths[0], paths[1], asset) }
+	fixture := func(t *testing.T) *installFixture {
+		f := newInstallFixture(t, asset)
+		f.old, f.oldData, f.targetData = paths[0], oldData, data
+		return f
+	}
 	t.Run("defaults", func(t *testing.T) {
 		f := fixture(t)
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -459,7 +459,7 @@ func TestInstaller(t *testing.T) {
 			case "unknown-existing":
 				f.write("bin/backlot", "#!/bin/sh\ntouch '"+f.root+"/executed'\n")
 			case "identity-mismatch":
-				f.putAsset(installArchive(t, mustInstallRead(t, f.old), ""))
+				f.putAsset(installArchive(t, f.oldData, ""))
 			case "helperless":
 				f.putAsset(installArchive(t, []byte("#!/bin/sh\nexit 1\n"), ""))
 			default:
@@ -483,8 +483,16 @@ func TestInstaller(t *testing.T) {
 			}
 		})
 	}
-	t.Run("handoff", func(t *testing.T) { testInstallHandoff(t, fixture) })
-	t.Run("terminal", func(t *testing.T) { testInstallTerminal(t, fixture) })
+	// Both groups share only read-only release inputs. Each case owns its
+	// destination, daemon state and process cleanup within a private fixture.
+	t.Run("handoff", func(t *testing.T) {
+		t.Parallel()
+		testInstallHandoff(t, fixture)
+	})
+	t.Run("terminal", func(t *testing.T) {
+		t.Parallel()
+		testInstallTerminal(t, fixture)
+	})
 }
 
 func testInstallHandoff(t *testing.T, fixture func(*testing.T) *installFixture) {
@@ -493,18 +501,10 @@ func testInstallHandoff(t *testing.T, fixture func(*testing.T) *installFixture) 
 			f := fixture(t)
 			f.installOld()
 			stage := f.root + "/bin/.stage/backlot"
-			data, err := os.ReadFile(f.target)
-			if err != nil {
-				t.Fatal(err)
-			}
-			installPut(t, stage, data, 0755)
+			installPut(t, stage, f.targetData, 0755)
 			if mode == "downgrade" {
-				data, err = os.ReadFile(f.old)
-				if err != nil {
-					t.Fatal(err)
-				}
-				installPut(t, stage, data, 0755)
-				installPut(t, f.root+"/bin/backlot", mustInstallRead(t, f.target), 0755)
+				installPut(t, stage, f.oldData, 0755)
+				installPut(t, f.root+"/bin/backlot", f.targetData, 0755)
 			}
 			state := f.root + "/state"
 			if err := os.Mkdir(state, 0700); err != nil {
@@ -707,7 +707,7 @@ func testInstallHandoff(t *testing.T, fixture func(*testing.T) *installFixture) 
 				t.Fatal("unexpected shutdown request count", shutdownCalls.Load())
 			}
 			if success {
-				if !bytes.Equal(mustInstallRead(t, f.root+"/bin/backlot"), mustInstallRead(t, f.target)) {
+				if !bytes.Equal(mustInstallRead(t, f.root+"/bin/backlot"), f.targetData) {
 					t.Fatal("target not replaced")
 				}
 			} else if mode != "destination-changed" && mode != "downgrade" {
@@ -869,7 +869,7 @@ func TestInstallerShellExitStatus(t *testing.T) {
 	for _, status := range []int{0, 23} {
 		t.Run(fmt.Sprint(status), func(t *testing.T) {
 			helper := []byte(fmt.Sprintf("#!/bin/sh\nfor arg do [ \"$arg\" != --receipt ] || exit 2; done\n[ \"$2\" != --help ] || exit 0\nexit %d\n", status))
-			f := newInstallFixture(t, "", "", installArchive(t, helper, ""))
+			f := newInstallFixture(t, installArchive(t, helper, ""))
 			command := exec.Command("sh", f.args()...)
 			command.Env = f.env
 			output, err := command.CombinedOutput()
@@ -901,7 +901,7 @@ if [ "$cancelled" = 1 ]; then
 fi
 if [ "$(cat "$FIXTURE_ROOT/answer")" = y ]; then printf effect > "$FIXTURE_ROOT/effect"; fi
 `)
-			f := newInstallFixture(t, "", "", installArchive(t, helper, ""))
+			f := newInstallFixture(t, installArchive(t, helper, ""))
 			master, slave := installPTY(t)
 			t.Cleanup(func() { _ = master.Close(); _ = slave.Close() })
 			command := exec.Command("sh", f.args()...)

@@ -61,6 +61,11 @@ func TestNativeFixtureProcess(t *testing.T) {
 		return
 	case "child":
 		signal.Ignore(syscall.SIGTERM)
+		ready := os.NewFile(3, "child-ready")
+		if _, err := ready.Write([]byte{1}); err != nil {
+			t.Fatal(err)
+		}
+		_ = ready.Close()
 		for {
 			time.Sleep(time.Hour)
 		}
@@ -107,12 +112,28 @@ func TestNativeFixtureProcess(t *testing.T) {
 		os.Exit(0)
 	}
 	child := exec.Command(os.Args[0], "-test.run=TestNativeFixtureProcess", "--", "child")
+	// Starting the process does not mean it has installed its TERM disposition.
+	// Wait for that witness before publishing PIDs or serving readiness probes.
+	ready, notify, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	child.ExtraFiles = []*os.File{notify}
 	child.Env = os.Environ()
 	child.Stdout = os.Stdout
 	child.Stderr = os.Stderr
 	if err := child.Start(); err != nil {
 		os.Exit(20)
 	}
+	_ = notify.Close()
+	if err := ready.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	var witness [1]byte
+	if _, err := io.ReadFull(ready, witness[:]); err != nil {
+		t.Fatal(err)
+	}
+	_ = ready.Close()
 	if err := os.WriteFile(os.Getenv("PIDFILE"), []byte(fmt.Sprintf("%d %d %d", os.Getpid(), child.Process.Pid, syscall.Getpgrp())), 0600); err != nil {
 		os.Exit(21)
 	}
@@ -590,6 +611,9 @@ func TestNativeRuntime(t *testing.T) {
 	})
 	for _, action := range []string{"stop", "restart", "shutdown"} {
 		t.Run("accepted-16s-grace-"+action, func(t *testing.T) {
+			// Each harness owns its daemon and workload. Overlap the full
+			// grace periods while retaining independent shutdown witnesses.
+			t.Parallel()
 			h := newNativeHarness(t, binary)
 			request := h.request("dev")
 			request.Options.StopGrace = "16s"
@@ -647,16 +671,10 @@ func TestNativeRuntime(t *testing.T) {
 			c := h.manifest.Components["server"]
 			c.Environment.Assign["BIND_HOST"] = v1.Value{Literal: ptr("::")}
 			if kind == "http" {
-				listener, err := net.Listen("tcp4", "127.0.0.1:0")
-				if err != nil {
-					t.Fatal(err)
-				}
-				port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
-				if err := listener.Close(); err != nil {
-					t.Fatal(err)
-				}
-				c.Environment.Assign["PORT"] = v1.Value{Literal: ptr(port)}
-				c.Readiness = &v1.Probe{Kind: "http", Target: &v1.Value{Literal: ptr("http://127.0.0.1:" + port + "/")}, Timeout: "2s"}
+				// Keep the probe on the server's allocated port, including after
+				// reallocation. An independently chosen literal can go stale.
+				target := composeFormat("http://127.0.0.1:%s/", c.Environment.Assign["PORT"])
+				c.Readiness = &v1.Probe{Kind: "http", Target: &target, Timeout: "2s"}
 			}
 			h.manifest.Components["server"] = c
 			h.write()

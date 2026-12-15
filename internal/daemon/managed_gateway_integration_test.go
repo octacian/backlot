@@ -52,12 +52,8 @@ func TestManagedHTTPSRuntime(t *testing.T) {
 		t.Skip("set BACKLOT_CADDY_TEST_BINARY to an explicit stock native executable")
 	}
 	buildDir := t.TempDir()
-	binary, app := filepath.Join(buildDir, "backlot"), filepath.Join(buildDir, "fixture")
-	for _, build := range []struct{ path, source string }{{binary, "../../cmd/backlot"}, {app, "../gateway/testdata/fixture"}} {
-		if output, err := exec.Command("go", "build", "-race", "-o", build.path, build.source).CombinedOutput(); err != nil {
-			t.Fatal(err, string(output))
-		}
-	}
+	binary := buildFixtureBinary(t, buildDir, "../../cmd/backlot")
+	app := buildFixtureBinary(t, buildDir, "../gateway/testdata/fixture")
 	trust := filepath.Join(buildDir, "trust.pem")
 	t.Setenv("SSL_CERT_FILE", trust)
 	t.Setenv("SSL_CERT_DIR", buildDir)
